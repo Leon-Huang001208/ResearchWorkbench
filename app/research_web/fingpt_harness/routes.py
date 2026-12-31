@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Path, Query, Request, UploadFile
@@ -14,6 +14,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from core.observability import get_logger
 
+from ..runtime_telemetry import (
+    SSE_HEARTBEAT_FRAME,
+    iter_sse_with_heartbeat,
+    resolve_sse_heartbeat_seconds,
+)
 from ..store import StoreError
 from .compare_prefetch import run_compare_prefetch
 from .events import HarnessRuntimeError, validate_as_of_date
@@ -22,6 +27,45 @@ from .orchestrator import FinGPTHarnessOrchestrator, require_external_harness_ac
 from .workspace import MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILES
 
 log = get_logger(__name__)
+
+
+async def _format_sse_stream_with_keepalive(
+    source: AsyncIterator[tuple[str, dict[str, Any] | None]],
+    *,
+    is_disconnected: Callable[[], Awaitable[bool]],
+    error_event_name: str,
+    session_id: str,
+    branch_id: str | None = None,
+) -> AsyncIterator[str]:
+    """Format orchestrator events as SSE frames with configurable `: ping\\n\\n` keep-alive ticks."""
+    interval = resolve_sse_heartbeat_seconds()
+    try:
+        async for is_tick, item in iter_sse_with_heartbeat(
+            source,
+            interval_seconds=interval,
+            is_disconnected=is_disconnected,
+        ):
+            if is_tick or item is None:
+                yield SSE_HEARTBEAT_FRAME
+                continue
+            event_name, payload = item
+            if event_name == "heartbeat":
+                yield SSE_HEARTBEAT_FRAME
+            else:
+                seq = payload.get("seq") if isinstance(payload, dict) else None
+                encoded = json.dumps(payload, ensure_ascii=False)
+                prefix = f"id: {seq}\n" if seq is not None else ""
+                yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
+    except StoreError as exc:
+        extra: dict[str, Any] = {"session_id": session_id, "code": exc.code}
+        if branch_id is not None:
+            extra["branch_id"] = branch_id
+        log.warning(error_event_name, **extra)
+        err_json = json.dumps(
+            {"code": exc.code, "message": str(exc)},
+            ensure_ascii=False,
+        )
+        yield f"event: error\ndata: {err_json}\n\n"
 
 
 class CreateHarnessSessionRequest(BaseModel):
@@ -752,31 +796,22 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-        async def review_stream():
-            try:
-                async for event_name, payload in orch.stream_session_events(
-                    sid,
-                    after_seq=start_after_seq,
-                    turn_id=new_turn_id,
-                    is_disconnected=request.is_disconnected,
-                ):
-                    if event_name == "heartbeat":
-                        yield ": heartbeat\n\n"
-                    else:
-                        seq = payload.get("seq") if isinstance(payload, dict) else None
-                        encoded = json.dumps(payload, ensure_ascii=False)
-                        prefix = f"id: {seq}\n" if seq is not None else ""
-                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
-            except StoreError as exc:
-                log.warning("fingpt_harness_cross_review_sse_error", session_id=sid, code=exc.code)
-                err_json = json.dumps(
-                    {"code": exc.code, "message": str(exc)},
-                    ensure_ascii=False,
-                )
-                yield f"event: error\ndata: {err_json}\n\n"
+        heartbeat = resolve_sse_heartbeat_seconds()
+        review_stream = _format_sse_stream_with_keepalive(
+            orch.stream_session_events(
+                sid,
+                after_seq=start_after_seq,
+                turn_id=new_turn_id,
+                is_disconnected=request.is_disconnected,
+                heartbeat_seconds=heartbeat,
+            ),
+            is_disconnected=request.is_disconnected,
+            error_event_name="fingpt_harness_cross_review_sse_error",
+            session_id=sid,
+        )
 
         return StreamingResponse(
-            review_stream(),
+            review_stream,
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-store",
@@ -815,36 +850,23 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-        async def rerun_stream():
-            try:
-                async for event_name, ev_payload in orch.stream_session_events(
-                    sid,
-                    after_seq=start_after_seq,
-                    turn_id=target_turn_id,
-                    is_disconnected=request.is_disconnected,
-                ):
-                    if event_name == "heartbeat":
-                        yield ": heartbeat\n\n"
-                    else:
-                        seq = ev_payload.get("seq") if isinstance(ev_payload, dict) else None
-                        encoded = json.dumps(ev_payload, ensure_ascii=False)
-                        prefix = f"id: {seq}\n" if seq is not None else ""
-                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
-            except StoreError as exc:
-                log.warning(
-                    "fingpt_harness_branch_rerun_sse_error",
-                    session_id=sid,
-                    branch_id=branch_id,
-                    code=exc.code,
-                )
-                err_json = json.dumps(
-                    {"code": exc.code, "message": str(exc)},
-                    ensure_ascii=False,
-                )
-                yield f"event: error\ndata: {err_json}\n\n"
+        heartbeat = resolve_sse_heartbeat_seconds()
+        rerun_stream = _format_sse_stream_with_keepalive(
+            orch.stream_session_events(
+                sid,
+                after_seq=start_after_seq,
+                turn_id=target_turn_id,
+                is_disconnected=request.is_disconnected,
+                heartbeat_seconds=heartbeat,
+            ),
+            is_disconnected=request.is_disconnected,
+            error_event_name="fingpt_harness_branch_rerun_sse_error",
+            session_id=sid,
+            branch_id=branch_id,
+        )
 
         return StreamingResponse(
-            rerun_stream(),
+            rerun_stream,
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-store",
@@ -900,31 +922,22 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-        async def steer_stream():
-            try:
-                async for event_name, payload in orch.stream_session_events(
-                    sid,
-                    after_seq=start_after_seq,
-                    turn_id=new_turn_id,
-                    is_disconnected=request.is_disconnected,
-                ):
-                    if event_name == "heartbeat":
-                        yield ": heartbeat\n\n"
-                    else:
-                        seq = payload.get("seq") if isinstance(payload, dict) else None
-                        encoded = json.dumps(payload, ensure_ascii=False)
-                        prefix = f"id: {seq}\n" if seq is not None else ""
-                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
-            except StoreError as exc:
-                log.warning("fingpt_harness_steer_sse_error", session_id=sid, code=exc.code)
-                err_json = json.dumps(
-                    {"code": exc.code, "message": str(exc)},
-                    ensure_ascii=False,
-                )
-                yield f"event: error\ndata: {err_json}\n\n"
+        heartbeat = resolve_sse_heartbeat_seconds()
+        steer_stream = _format_sse_stream_with_keepalive(
+            orch.stream_session_events(
+                sid,
+                after_seq=start_after_seq,
+                turn_id=new_turn_id,
+                is_disconnected=request.is_disconnected,
+                heartbeat_seconds=heartbeat,
+            ),
+            is_disconnected=request.is_disconnected,
+            error_event_name="fingpt_harness_steer_sse_error",
+            session_id=sid,
+        )
 
         return StreamingResponse(
-            steer_stream(),
+            steer_stream,
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-store",
@@ -954,31 +967,22 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-        async def resume_stream():
-            try:
-                async for event_name, payload in orch.stream_session_events(
-                    sid,
-                    after_seq=start_after_seq,
-                    turn_id=new_turn_id,
-                    is_disconnected=request.is_disconnected,
-                ):
-                    if event_name == "heartbeat":
-                        yield ": heartbeat\n\n"
-                    else:
-                        seq = payload.get("seq") if isinstance(payload, dict) else None
-                        encoded = json.dumps(payload, ensure_ascii=False)
-                        prefix = f"id: {seq}\n" if seq is not None else ""
-                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
-            except StoreError as exc:
-                log.warning("fingpt_harness_resume_sse_error", session_id=sid, code=exc.code)
-                err_json = json.dumps(
-                    {"code": exc.code, "message": str(exc)},
-                    ensure_ascii=False,
-                )
-                yield f"event: error\ndata: {err_json}\n\n"
+        heartbeat = resolve_sse_heartbeat_seconds()
+        resume_stream = _format_sse_stream_with_keepalive(
+            orch.stream_session_events(
+                sid,
+                after_seq=start_after_seq,
+                turn_id=new_turn_id,
+                is_disconnected=request.is_disconnected,
+                heartbeat_seconds=heartbeat,
+            ),
+            is_disconnected=request.is_disconnected,
+            error_event_name="fingpt_harness_resume_sse_error",
+            session_id=sid,
+        )
 
         return StreamingResponse(
-            resume_stream(),
+            resume_stream,
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-store",
@@ -1011,31 +1015,22 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-        async def resumable_stream():
-            try:
-                async for event_name, payload in orch.stream_session_events(
-                    sid,
-                    after_seq=after_seq,
-                    turn_id=turn_id,
-                    is_disconnected=request.is_disconnected,
-                ):
-                    if event_name == "heartbeat":
-                        yield ": heartbeat\n\n"
-                    else:
-                        seq = payload.get("seq") if isinstance(payload, dict) else None
-                        encoded = json.dumps(payload, ensure_ascii=False)
-                        prefix = f"id: {seq}\n" if seq is not None else ""
-                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
-            except StoreError as exc:
-                log.warning("fingpt_harness_resumable_sse_error", session_id=sid, code=exc.code)
-                err_json = json.dumps(
-                    {"code": exc.code, "message": str(exc)},
-                    ensure_ascii=False,
-                )
-                yield f"event: error\ndata: {err_json}\n\n"
+        heartbeat = resolve_sse_heartbeat_seconds()
+        resumable_stream = _format_sse_stream_with_keepalive(
+            orch.stream_session_events(
+                sid,
+                after_seq=after_seq,
+                turn_id=turn_id,
+                is_disconnected=request.is_disconnected,
+                heartbeat_seconds=heartbeat,
+            ),
+            is_disconnected=request.is_disconnected,
+            error_event_name="fingpt_harness_resumable_sse_error",
+            session_id=sid,
+        )
 
         return StreamingResponse(
-            resumable_stream(),
+            resumable_stream,
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-store",
@@ -1054,29 +1049,20 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-        async def event_stream():
-            try:
-                async for event_name, payload in orch.subscribe_events(
-                    sid,
-                    is_disconnected=request.is_disconnected,
-                ):
-                    if event_name == "heartbeat":
-                        yield ": heartbeat\n\n"
-                    else:
-                        seq = payload.get("seq") if isinstance(payload, dict) else None
-                        encoded = json.dumps(payload, ensure_ascii=False)
-                        prefix = f"id: {seq}\n" if seq is not None else ""
-                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
-            except StoreError as exc:
-                log.warning("fingpt_harness_sse_error", session_id=sid, code=exc.code)
-                err_json = json.dumps(
-                    {"code": exc.code, "message": str(exc)},
-                    ensure_ascii=False,
-                )
-                yield f"event: error\ndata: {err_json}\n\n"
+        heartbeat = resolve_sse_heartbeat_seconds()
+        event_stream = _format_sse_stream_with_keepalive(
+            orch.subscribe_events(
+                sid,
+                is_disconnected=request.is_disconnected,
+                heartbeat_seconds=heartbeat,
+            ),
+            is_disconnected=request.is_disconnected,
+            error_event_name="fingpt_harness_sse_error",
+            session_id=sid,
+        )
 
         return StreamingResponse(
-            event_stream(),
+            event_stream,
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-store",

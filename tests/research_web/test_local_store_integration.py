@@ -2778,3 +2778,235 @@ def test_unified_lake_index_sh_csi_equivalence_and_sw1_without_total_return_alia
     assert plan_tr.local_result.provider_id == "akshare"
     assert len(plan_tr.local_result.rows) == 2
     assert plan_tr.local_result.rows[-1]["close"] == 12238.22
+
+
+def test_metadata_ttl_cache_jitter_negative_caching_and_slow_query_logging(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verify ±15% TTL jitter, short-TTL negative caching, and >200ms slow lake query logging."""
+    import logging
+
+    from app.research_web.local_store.lake_reader.cache import (
+        DEFAULT_TTL_JITTER_RATIO,
+        MetadataTTLCache,
+        apply_ttl_jitter,
+    )
+    from app.research_web.local_store.lake_reader.helpers import log_slow_lake_query
+    from app.research_web.runtime_telemetry import bind_request_id, reset_request_id
+
+    assert DEFAULT_TTL_JITTER_RATIO == 0.15
+    samples = [apply_ttl_jitter(10.0) for _ in range(100)]
+    assert all(8.5 <= s <= 11.5 for s in samples)
+    assert len({round(s, 6) for s in samples}) > 1
+
+    # Deterministic jitter: verify exact lower-bound (-15% => 8.5s) expiry
+    low_cache = MetadataTTLCache(
+        default_ttl_seconds=10.0,
+        ttl_jitter_ratio=0.15,
+        jitter_rng=lambda lo, _hi: lo,
+    )
+    calls = 0
+
+    def _compute_val() -> dict[str, int]:
+        nonlocal calls
+        calls += 1
+        return {"v": calls}
+
+    assert low_cache.get_or_compute(("k", 1), _compute_val, now_ts=100.0) == {"v": 1}
+    assert low_cache.get_or_compute(("k", 1), _compute_val, now_ts=108.4) == {"v": 1}
+    assert calls == 1
+    # At +8.5s, -15% jittered entry has expired
+    assert low_cache.get_or_compute(("k", 1), _compute_val, now_ts=108.6) == {"v": 2}
+    assert calls == 2
+
+    # Short-TTL negative caching via get_or_compute(..., negative_ttl_seconds=5.0) & store_negative
+    neg_cache = MetadataTTLCache(
+        default_ttl_seconds=10.0,
+        ttl_jitter_ratio=0.0,
+    )
+    miss_calls = 0
+
+    def _compute_miss() -> dict[str, Any] | None:
+        nonlocal miss_calls
+        miss_calls += 1
+        return None if miss_calls == 1 else {"recovered": True}
+
+    assert (
+        neg_cache.get_or_compute(
+            ("missing", "000000.SZ"),
+            _compute_miss,
+            now_ts=200.0,
+            negative_ttl_seconds=5.0,
+        )
+        is None
+    )
+    assert miss_calls == 1
+    # Repeated lookup within 5.0s negative TTL must hit negative cache (0 compute calls)
+    assert (
+        neg_cache.get_or_compute(
+            ("missing", "000000.SZ"),
+            _compute_miss,
+            now_ts=204.0,
+            negative_ttl_seconds=5.0,
+        )
+        is None
+    )
+    assert miss_calls == 1
+    assert neg_cache.stats()["negative_hits"] == 1
+    assert neg_cache.stats()["negative_entries"] == 1
+
+    # After negative TTL expires, compute runs again and caches positive result
+    assert neg_cache.get_or_compute(
+        ("missing", "000000.SZ"),
+        _compute_miss,
+        now_ts=205.5,
+        negative_ttl_seconds=5.0,
+    ) == {"recovered": True}
+    assert miss_calls == 2
+
+    # Explicit store_negative prevents penetration immediately
+    stored_ttl = neg_cache.store_negative(("explicit", "999999.SZ"), now_ts=300.0, ttl_seconds=5.0)
+    assert stored_ttl == 5.0
+    explicit_calls = 0
+
+    def _should_not_run() -> str:
+        nonlocal explicit_calls
+        explicit_calls += 1
+        return "unexpected"
+
+    assert (
+        neg_cache.get_or_compute(("explicit", "999999.SZ"), _should_not_run, now_ts=302.0) is None
+    )
+    assert explicit_calls == 0
+
+    # Slow lake query warning logger (>200ms threshold)
+    from app.research_web.local_store.lake_reader import helpers as lake_helpers
+
+    recorded_warnings: list[tuple[str, dict[str, Any]]] = []
+    orig_warning = lake_helpers.log.warning
+
+    def _capture_warning(event: str, **kwargs: Any) -> Any:
+        recorded_warnings.append((event, kwargs))
+        return orig_warning(event, **kwargs)
+
+    token = bind_request_id("slow-q-trace-1")
+    try:
+        lake_helpers.log.warning = _capture_warning
+        with caplog.at_level(logging.WARNING):
+            assert log_slow_lake_query("bars_daily_range", 199.9, symbol="600519.SH") is False
+            assert (
+                log_slow_lake_query(
+                    "bars_daily_range",
+                    245.67,
+                    symbol="600519.SH",
+                    rows=500,
+                )
+                is True
+            )
+    finally:
+        lake_helpers.log.warning = orig_warning
+        reset_request_id(token)
+
+    assert len(recorded_warnings) == 1
+    ev_name, ev_fields = recorded_warnings[0]
+    assert ev_name == "lake_slow_query"
+    assert ev_fields["op"] == "bars_daily_range"
+    assert ev_fields["elapsed_ms"] == 245.67
+    assert ev_fields["threshold_ms"] == 200.0
+    assert ev_fields["symbol"] == "600519.SH"
+    assert ev_fields["rows"] == 500
+    assert ev_fields["request_id"] == "slow-q-trace-1"
+
+
+def test_sqlite_bars_daily_raw_explain_query_plan_uses_primary_key_index(tmp_path: Path) -> None:
+    """Offline EXPLAIN QUERY PLAN regression: symbol+date range queries must use PK index, never SCAN."""
+    import sqlite3
+
+    db_path = tmp_path / "lake_explain_plan.sqlite3"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+            CREATE TABLE bars_daily_raw (
+                symbol TEXT NOT NULL,
+                trade_date TEXT NOT NULL,
+                asset_type TEXT NOT NULL DEFAULT 'stock',
+                open REAL NOT NULL,
+                high REAL NOT NULL,
+                low REAL NOT NULL,
+                close REAL NOT NULL,
+                preclose REAL,
+                volume REAL,
+                amount REAL,
+                turnover_rate_pct REAL,
+                pct_chg REAL,
+                pe_ttm REAL,
+                pb_mrq REAL,
+                ps_ttm REAL,
+                is_st INTEGER NOT NULL DEFAULT 0,
+                available_at TEXT NOT NULL,
+                pit_basis TEXT NOT NULL DEFAULT 'vendor_native',
+                source TEXT NOT NULL,
+                extra_json TEXT,
+                PRIMARY KEY (symbol, trade_date)
+            );
+            CREATE INDEX idx_bars_daily_raw_date ON bars_daily_raw(trade_date);
+            CREATE INDEX idx_bars_daily_raw_type_date ON bars_daily_raw(asset_type, trade_date);
+            """)
+        rows = [
+            (
+                sym,
+                f"2026-03-{day:02d}",
+                "stock",
+                100.0,
+                102.0,
+                99.0,
+                101.0,
+                100.0,
+                10000.0,
+                1010000.0,
+                0.5,
+                1.0,
+                20.0,
+                3.0,
+                5.0,
+                0,
+                f"2026-03-{day:02d}T15:00:00+08:00",
+                "eod_close",
+                "akshare",
+                None,
+            )
+            for sym in ("600519.SH", "000001.SZ", "300750.SZ")
+            for day in range(1, 20)
+        ]
+        conn.executemany(
+            "INSERT INTO bars_daily_raw VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+        conn.execute("ANALYZE")
+
+        queries = [
+            (
+                (
+                    "SELECT symbol, trade_date, close FROM bars_daily_raw "
+                    "WHERE symbol = ? AND trade_date >= ? AND trade_date <= ? "
+                    "ORDER BY trade_date ASC"
+                ),
+                ("600519.SH", "2026-03-05", "2026-03-15"),
+            ),
+            (
+                (
+                    "SELECT symbol, trade_date, close FROM bars_daily_raw "
+                    "WHERE symbol IN (?, ?) AND trade_date BETWEEN ? AND ?"
+                ),
+                ("600519.SH", "000001.SZ", "2026-03-05", "2026-03-15"),
+            ),
+        ]
+        for sql, params in queries:
+            plan_lines = [
+                str(row[-1]) for row in conn.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()
+            ]
+            combined = "\n".join(plan_lines)
+            assert "SEARCH bars_daily_raw USING INDEX" in combined, combined
+            assert "SCAN bars_daily_raw" not in combined, combined
+    finally:
+        conn.close()

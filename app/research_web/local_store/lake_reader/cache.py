@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import os
+import random
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -17,6 +18,28 @@ log = get_logger(__name__)
 T = TypeVar("T")
 
 DEFAULT_METADATA_TTL_SECONDS: float = 10.0
+DEFAULT_TTL_JITTER_RATIO: float = 0.15
+DEFAULT_NEGATIVE_TTL_SECONDS: float = 5.0
+_NEGATIVE_SENTINEL: Any = object()
+
+
+def apply_ttl_jitter(
+    base_ttl_seconds: float,
+    *,
+    jitter_ratio: float = DEFAULT_TTL_JITTER_RATIO,
+    rng: Callable[[float, float], float] | None = None,
+) -> float:
+    """Apply symmetric `±jitter_ratio` (default `±15%`) TTL jitter to prevent cache avalanches."""
+    base = max(0.0, float(base_ttl_seconds))
+    if base <= 0.0:
+        return 0.0
+    ratio = max(0.0, min(float(jitter_ratio), 0.5))
+    if ratio <= 0.0:
+        return base
+    uniform_fn = rng if rng is not None else random.uniform
+    factor = float(uniform_fn(1.0 - ratio, 1.0 + ratio))
+    factor = max(1.0 - ratio, min(factor, 1.0 + ratio))
+    return base * factor
 
 
 def resolve_metadata_ttl_seconds(default: float = DEFAULT_METADATA_TTL_SECONDS) -> float:
@@ -76,6 +99,8 @@ class MetadataTTLCache:
     Keyed by `(namespace, db_fingerprint, extra_key)` so any SQLite main or non-empty WAL
     mutation immediately invalidates cached metadata even within the short TTL window.
     Concurrent callers requesting the same uncached/expired key share a single execution pass.
+    Supports `±15%` TTL jitter and short-TTL negative caching to prevent cache avalanches
+    and repeated miss penetration.
     """
 
     def __init__(
@@ -83,6 +108,8 @@ class MetadataTTLCache:
         *,
         default_ttl_seconds: float | None = None,
         max_entries: int = 128,
+        ttl_jitter_ratio: float = DEFAULT_TTL_JITTER_RATIO,
+        jitter_rng: Callable[[float, float], float] | None = None,
     ) -> None:
         self._default_ttl = (
             float(default_ttl_seconds)
@@ -90,13 +117,47 @@ class MetadataTTLCache:
             else resolve_metadata_ttl_seconds()
         )
         self._max_entries = max(8, int(max_entries))
+        self._ttl_jitter_ratio = max(0.0, min(float(ttl_jitter_ratio), 0.5))
+        self._jitter_rng = jitter_rng
         self._lock = threading.Lock()
-        self._entries: dict[Any, tuple[float, Any]] = {}
+        # key -> (stored_ts, expires_ts, stored_val, is_negative)
+        self._entries: dict[Any, tuple[float, float, Any, bool]] = {}
         self._inflight: dict[Any, _InFlightCall] = {}
+        self._hits: int = 0
+        self._misses: int = 0
+        self._negative_hits: int = 0
 
     @property
     def default_ttl_seconds(self) -> float:
         return self._default_ttl
+
+    @property
+    def ttl_jitter_ratio(self) -> float:
+        return self._ttl_jitter_ratio
+
+    def _effective_ttl(self, base_ttl_seconds: float) -> float:
+        return apply_ttl_jitter(
+            base_ttl_seconds,
+            jitter_ratio=self._ttl_jitter_ratio,
+            rng=self._jitter_rng,
+        )
+
+    def store_negative(
+        self,
+        key: Any,
+        *,
+        now_ts: float,
+        ttl_seconds: float = DEFAULT_NEGATIVE_TTL_SECONDS,
+    ) -> float:
+        """Explicitly cache a short-TTL negative (miss/`None`) entry with jitter."""
+        jittered = self._effective_ttl(max(0.0, float(ttl_seconds)))
+        if jittered <= 0.0:
+            return 0.0
+        with self._lock:
+            if len(self._entries) >= self._max_entries and key not in self._entries:
+                self._evict_oldest_locked()
+            self._entries[key] = (now_ts, now_ts + jittered, _NEGATIVE_SENTINEL, True)
+        return jittered
 
     def get_or_compute(
         self,
@@ -107,16 +168,26 @@ class MetadataTTLCache:
         ttl_seconds: float | None = None,
         clone: Callable[[Any], Any] | None = copy.deepcopy,
         cache_none: bool = False,
+        negative_ttl_seconds: float | None = None,
     ) -> T:
         """Return a cached value or coalesce concurrent misses into a single `compute_fn()` call."""
-        eff_ttl = self._default_ttl if ttl_seconds is None else max(0.0, float(ttl_seconds))
+        base_ttl = self._default_ttl if ttl_seconds is None else max(0.0, float(ttl_seconds))
+        neg_ttl = (
+            max(0.0, float(negative_ttl_seconds))
+            if negative_ttl_seconds is not None
+            else (base_ttl if cache_none else 0.0)
+        )
 
         while True:
             with self._lock:
                 cached = self._entries.get(key)
                 if cached is not None:
-                    stored_ts, stored_val = cached
-                    if eff_ttl > 0.0 and 0.0 <= (now_ts - stored_ts) < eff_ttl:
+                    stored_ts, expires_ts, stored_val, is_negative = cached
+                    if stored_ts <= now_ts < expires_ts:
+                        if is_negative:
+                            self._negative_hits += 1
+                            return None  # type: ignore[return-value]
+                        self._hits += 1
                         return clone(stored_val) if clone is not None else stored_val
                     # Expired entry: remove so stale snapshots do not linger
                     self._entries.pop(key, None)
@@ -125,6 +196,7 @@ class MetadataTTLCache:
                 if existing_flight is None:
                     flight = _InFlightCall()
                     self._inflight[key] = flight
+                    self._misses += 1
                     is_leader = True
                 else:
                     flight = existing_flight
@@ -151,13 +223,29 @@ class MetadataTTLCache:
             with self._lock:
                 flight.value = result
                 flight.has_value = True
-                if eff_ttl > 0.0 and (result is not None or cache_none):
-                    if len(self._entries) >= self._max_entries:
-                        self._evict_oldest_locked()
-                    self._entries[key] = (
-                        now_ts,
-                        clone(result) if clone is not None else result,
-                    )
+                if result is None:
+                    if neg_ttl > 0.0:
+                        jittered_neg = self._effective_ttl(neg_ttl)
+                        if jittered_neg > 0.0:
+                            if len(self._entries) >= self._max_entries and key not in self._entries:
+                                self._evict_oldest_locked()
+                            self._entries[key] = (
+                                now_ts,
+                                now_ts + jittered_neg,
+                                _NEGATIVE_SENTINEL,
+                                True,
+                            )
+                elif base_ttl > 0.0:
+                    jittered_pos = self._effective_ttl(base_ttl)
+                    if jittered_pos > 0.0:
+                        if len(self._entries) >= self._max_entries and key not in self._entries:
+                            self._evict_oldest_locked()
+                        self._entries[key] = (
+                            now_ts,
+                            now_ts + jittered_pos,
+                            clone(result) if clone is not None else result,
+                            False,
+                        )
                 self._inflight.pop(key, None)
                 flight.event.set()
 
@@ -182,7 +270,12 @@ class MetadataTTLCache:
     def stats(self) -> dict[str, int]:
         """Return lightweight observability counters for diagnostics and unit tests."""
         with self._lock:
+            negative_entries = sum(1 for entry in self._entries.values() if entry[3])
             return {
                 "cached_entries": len(self._entries),
+                "negative_entries": negative_entries,
                 "in_flight": len(self._inflight),
+                "hits": self._hits,
+                "misses": self._misses,
+                "negative_hits": self._negative_hits,
             }
