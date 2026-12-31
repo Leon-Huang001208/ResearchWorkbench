@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from ... import report_handoff_bridge
 from ...mcp_facade.config import MACHINE_PATHS
@@ -16,11 +16,19 @@ from ...shared_reports import SharedReportsError
 from ...shared_templates import SharedTemplatesError
 from ...shared_watchlists import SharedWatchlistsError
 from ..accounts import AccountError
-from ..collaboration_policy import REQUEST_ID_HEADER, resolve_request_id
+from ..collaboration_policy import (
+    REQUEST_ID_HEADER,
+    OptimisticLockConflictError,
+    resolve_request_id,
+)
 from ..data_bridge import DataBridgeError
 from ..fingpt import MACHINE as FINGPT_MACHINE
 from ..security import STATIC_ASSET_PREFIXES, classify_rate_limit_tier
+from ..share_links import ShareLinkError
+from ..sso_oauth import SsoOAuthError
+from ..webhook_notify import WebhookSecurityError
 from .context import GatewayContext, gateway_facade
+from .idor_guard import IdorAccessError, optimistic_conflict_response
 from .static_shell import IMMUTABLE_CHUNK_CACHE_CONTROL
 
 
@@ -52,6 +60,30 @@ def register_exception_handlers(app: FastAPI, ctx: GatewayContext) -> None:
     async def shared_reports_error(request, exc):
         return gw.error(exc.code, exc.status, message=getattr(exc, "message", None))
 
+    @app.exception_handler(ShareLinkError)
+    async def share_link_error(request, exc):
+        return gw.error(exc.code, exc.status, message=str(exc))
+
+    @app.exception_handler(SsoOAuthError)
+    async def sso_oauth_error(request, exc):
+        return gw.error(exc.code, exc.status, message=str(exc))
+
+    @app.exception_handler(WebhookSecurityError)
+    async def webhook_security_error(request, exc):
+        return gw.error(exc.code, exc.status, message=exc.message)
+
+    @app.exception_handler(IdorAccessError)
+    async def idor_access_error(request, exc):
+        return JSONResponse(
+            {"error": exc.to_payload()},
+            status_code=exc.status,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.exception_handler(OptimisticLockConflictError)
+    async def optimistic_lock_conflict(request, exc):
+        return optimistic_conflict_response(exc)
+
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
         return gw.error("invalid_request", 422)
@@ -72,6 +104,11 @@ def register_boundary_middleware(app: FastAPI, ctx: GatewayContext) -> None:
         request.state.request_id = request_id
         response = await _boundary_dispatch(request, call_next)
         response.headers[REQUEST_ID_HEADER] = request_id
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault(
+            "Referrer-Policy",
+            "no-referrer" if request.url.path == "/auth" else "strict-origin-when-cross-origin",
+        )
         return response
 
     async def _boundary_dispatch(request: Request, call_next):
@@ -118,6 +155,26 @@ def register_boundary_middleware(app: FastAPI, ctx: GatewayContext) -> None:
         fingpt_navigation = ctx.fingpt is not None and ctx.fingpt.navigation(request)
         document_navigation = cross_site and gw.documentation_navigation(request)
         home_entry = cross_site and gw.home_navigation(request)
+        sso_callback_navigation = (
+            cross_site
+            and request.method == "GET"
+            and supplied_origin is None
+            and request.headers.get("sec-fetch-mode") == "navigate"
+            and request.headers.get("sec-fetch-dest") == "document"
+            and request.url.path.startswith("/api/server/sso/")
+            and request.url.path.endswith("/callback")
+        )
+        share_link_navigation = (
+            cross_site
+            and request.method == "GET"
+            and supplied_origin is None
+            and request.headers.get("sec-fetch-mode") == "navigate"
+            and request.headers.get("sec-fetch-dest") == "document"
+            and (
+                request.url.path == "/api/server/share-links/verify"
+                or request.url.path.startswith("/api/server/share-links/public/")
+            )
+        )
         if (
             (supplied_origin is not None and supplied_origin != ctx.origin)
             or (
@@ -126,6 +183,8 @@ def register_boundary_middleware(app: FastAPI, ctx: GatewayContext) -> None:
                 and not fingpt_navigation
                 and not document_navigation
                 and not home_entry
+                and not sso_callback_navigation
+                and not share_link_navigation
             )
             or (
                 not machine
@@ -157,13 +216,32 @@ def register_boundary_middleware(app: FastAPI, ctx: GatewayContext) -> None:
                     "Referrer-Policy": "no-referrer",
                 },
             )
-        public = request.url.path in {
-            "/auth",
-            "/robots.txt",
-            "/api/server/login",
-            "/api/server/logout",
-            "/api/server/health",
-        } or request.url.path.startswith(("/static/", "/server-static/"))
+        public = (
+            request.url.path
+            in {
+                "/auth",
+                "/robots.txt",
+                "/api/server/login",
+                "/api/server/logout",
+                "/api/server/health",
+                "/api/server/share-links/verify",
+                "/api/server/sso/providers",
+            }
+            or request.url.path.startswith(
+                (
+                    "/static/",
+                    "/server-static/",
+                    "/api/server/share-links/public/",
+                )
+            )
+            or (
+                request.url.path.startswith("/api/server/sso/")
+                and (
+                    request.url.path.endswith("/authorize")
+                    or request.url.path.endswith("/callback")
+                )
+            )
+        )
         try:
             if machine:
                 request.state.user = None
@@ -271,12 +349,16 @@ def register_boundary_middleware(app: FastAPI, ctx: GatewayContext) -> None:
                         11 * 1024 * 1024
                         if request.url.path.startswith("/api/server/plugins/")
                         else (
-                            262144
-                            if request.url.path == "/api/server/shared-templates"
+                            589824
+                            if request.url.path == "/api/server/share-links"
                             else (
-                                65536
-                                if news or request.url.path == "/api/server/users/batch"
-                                else 16384
+                                262144
+                                if request.url.path == "/api/server/shared-templates"
+                                else (
+                                    65536
+                                    if news or request.url.path == "/api/server/users/batch"
+                                    else 16384
+                                )
                             )
                         )
                     )
@@ -361,22 +443,31 @@ def register_boundary_middleware(app: FastAPI, ctx: GatewayContext) -> None:
         )
         if not is_immutable_shell_chunk:
             response.headers["Cache-Control"] = "no-store"
+        if (
+            ctx.facade is not None
+            and request.method == "GET"
+            and request.url.path
+            in {
+                "/mcp/consent",
+                "/mcp/applications",
+            }
+        ):
+            referrer_policy = "same-origin"
+        elif request.url.path == "/auth":
+            referrer_policy = "no-referrer"
+        else:
+            referrer_policy = "strict-origin-when-cross-origin"
         response.headers.update(
             {
                 "X-Content-Type-Options": "nosniff",
-                "Referrer-Policy": (
-                    "same-origin"
-                    if ctx.facade is not None
-                    and request.method == "GET"
-                    and request.url.path in {"/mcp/consent", "/mcp/applications"}
-                    else "no-referrer"
-                ),
+                "Referrer-Policy": referrer_policy,
             }
         )
+        frame_ancestors = "'none'" if request.url.path == "/auth" else "'self'"
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-src 'self'"
             + (" " + ctx.fingpt_config.origin if ctx.fingpt_config else "")
-            + "; object-src 'none'; frame-ancestors 'none'",
+            + f"; object-src 'none'; base-uri 'self'; frame-ancestors {frame_ancestors}",
         )
         return ctx.apply_extra_headers(response)

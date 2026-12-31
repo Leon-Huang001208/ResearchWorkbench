@@ -15,14 +15,21 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
+import sqlite3
 import threading
 import time
+import urllib.error
+import urllib.request
+import uuid
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlencode, urlparse
 
@@ -681,3 +688,500 @@ def map_external_identity_to_account(
         email=clean_email,
         matched_by="none",
     )
+
+
+_BINDINGS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sso_account_bindings (
+    external_key TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    email TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sso_bindings_account ON sso_account_bindings(account_id);
+"""
+
+
+class SsoBindingStore:
+    """SQLite-backed store mapping verified external SSO identities to local accounts."""
+
+    def __init__(
+        self,
+        root: Path | str | None = None,
+        *,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._lock = threading.RLock()
+        self._clock = clock
+        self._root = Path(root) if root is not None else None
+        if self._root is not None:
+            self._root.mkdir(parents=True, exist_ok=True)
+            self._db_path = str(self._root / "sso_bindings.sqlite3")
+            self._memory_conn: sqlite3.Connection | None = None
+        else:
+            self._db_path = ":memory:"
+            self._memory_conn = sqlite3.connect(":memory:", check_same_thread=False)
+        with self._db(write=True) as conn:
+            conn.executescript(_BINDINGS_SCHEMA)
+
+    @contextmanager
+    def _db(self, *, write: bool = False):
+        with self._lock:
+            try:
+                if self._memory_conn is not None:
+                    conn = self._memory_conn
+                    conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                    try:
+                        yield conn
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+                        raise
+                else:
+                    with closing(sqlite3.connect(self._db_path, timeout=15.0)) as conn:
+                        conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                        try:
+                            yield conn
+                            conn.commit()
+                        except Exception:
+                            conn.rollback()
+                            raise
+            except SsoOAuthError:
+                raise
+            except (sqlite3.Error, OSError) as exc:
+                log.error("sso_binding_store_failed", error_type=type(exc).__name__)
+                raise SsoOAuthError("SSO 绑定存储暂时不可用", "sso_store_unavailable", 503) from exc
+
+    def get_bindings_map(self) -> dict[str, str]:
+        with self._db(write=False) as conn:
+            rows = conn.execute(
+                "SELECT external_key, account_id FROM sso_account_bindings"
+            ).fetchall()
+        return {str(r[0]): str(r[1]) for r in rows}
+
+    def upsert_binding(
+        self,
+        *,
+        provider_id: str,
+        subject: str,
+        account_id: str,
+        email: str | None = None,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        clean_provider = str(provider_id or "").strip().lower()
+        clean_subject = str(subject or "").strip()
+        clean_account_id = str(account_id or "").strip()
+        if not clean_provider or not clean_subject or not clean_account_id:
+            raise SsoOAuthError("SSO 账号绑定参数不完整", "sso_binding_invalid", 400)
+        external_key = f"{clean_provider}:{clean_subject}"
+        ts = float(now if now is not None else self._clock())
+        with self._db(write=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO sso_account_bindings
+                    (external_key, provider_id, subject, account_id, email, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(external_key) DO UPDATE SET
+                    account_id = excluded.account_id,
+                    email = excluded.email,
+                    updated_at = excluded.updated_at
+                """,
+                (external_key, clean_provider, clean_subject, clean_account_id, email, ts, ts),
+            )
+        return {
+            "external_key": external_key,
+            "provider_id": clean_provider,
+            "subject": clean_subject,
+            "account_id": clean_account_id,
+        }
+
+    def list_bindings(self, *, account_id: str | None = None) -> list[dict[str, Any]]:
+        with self._db(write=False) as conn:
+            if account_id is not None:
+                rows = conn.execute(
+                    """
+                    SELECT external_key, provider_id, subject, account_id, email, created_at, updated_at
+                    FROM sso_account_bindings
+                    WHERE account_id = ?
+                    ORDER BY updated_at DESC
+                    """,
+                    (account_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute("""
+                    SELECT external_key, provider_id, subject, account_id, email, created_at, updated_at
+                    FROM sso_account_bindings
+                    ORDER BY updated_at DESC
+                    """).fetchall()
+        return [
+            {
+                "external_key": str(r[0]),
+                "provider_id": str(r[1]),
+                "subject": str(r[2]),
+                "account_id": str(r[3]),
+                "email": r[4],
+            }
+            for r in rows
+        ]
+
+    def delete_bindings_for_account(self, account_id: str) -> int:
+        if not isinstance(account_id, str) or not account_id.strip():
+            return 0
+        with self._db(write=True) as conn:
+            cur = conn.execute(
+                "DELETE FROM sso_account_bindings WHERE account_id = ?",
+                (account_id.strip(),),
+            )
+            return max(0, int(cur.rowcount or 0))
+
+
+def parse_provider_userinfo(provider_id: str, payload: Mapping[str, Any]) -> ExternalIdentity:
+    """Normalize Feishu / DingTalk / WeCom / OIDC userinfo payloads into ``ExternalIdentity``."""
+    pid = str(provider_id or "").strip().lower()
+    data: Mapping[str, Any] = payload
+    nested = payload.get("data")
+    if isinstance(nested, Mapping) and not payload.get("sub"):
+        data = nested
+
+    subject = ""
+    for key in ("sub", "union_id", "open_id", "unionId", "openId", "userid", "UserId", "id"):
+        val = data.get(key)
+        if isinstance(val, str) and val.strip():
+            subject = val.strip()
+            break
+    if not subject:
+        raise SsoOAuthError("IdP 返回的身份信息缺少主体标识", "sso_identity_invalid", 502)
+
+    email: str | None = None
+    for key in ("email", "enterprise_email", "biz_mail"):
+        val = data.get(key)
+        if isinstance(val, str) and val.strip():
+            email = val.strip().lower()
+            break
+
+    display_name: str | None = None
+    for key in ("name", "nick", "nickname", "en_name", "preferred_username"):
+        val = data.get(key)
+        if isinstance(val, str) and val.strip():
+            display_name = val.strip()[:120]
+            break
+
+    raw_verified = data.get("email_verified")
+    email_verified = bool(raw_verified) if raw_verified is not None else bool(email)
+
+    return ExternalIdentity(
+        provider_id=pid,
+        subject=subject,
+        email=email,
+        display_name=display_name,
+        email_verified=email_verified,
+    )
+
+
+def _post_json_or_form(
+    url: str,
+    *,
+    json_body: dict[str, Any] | None = None,
+    form_body: dict[str, str] | None = None,
+    headers: Mapping[str, str] | None = None,
+    timeout_seconds: float = 10.0,
+) -> dict[str, Any]:
+    _validate_https_or_local_url(url, field_name="token_url")
+    req_headers: dict[str, str] = {"Accept": "application/json", "User-Agent": "RWB-SSO/1.0"}
+    if headers:
+        req_headers.update(headers)
+    if json_body is not None:
+        raw_data = json.dumps(json_body).encode("utf-8")
+        req_headers["Content-Type"] = "application/json; charset=utf-8"
+    elif form_body is not None:
+        raw_data = urlencode(form_body).encode("utf-8")
+        req_headers["Content-Type"] = "application/x-www-form-urlencoded"
+    else:
+        raw_data = None
+    req = urllib.request.Request(
+        url,
+        data=raw_data,
+        headers=req_headers,
+        method="POST" if raw_data is not None else "GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise SsoOAuthError("SSO 令牌或用户信息交换失败", "sso_exchange_failed", 502) from exc
+    try:
+        parsed = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise SsoOAuthError("SSO 提供方返回了无效 JSON", "sso_exchange_failed", 502) from exc
+    if not isinstance(parsed, dict):
+        raise SsoOAuthError("SSO 提供方返回结构无效", "sso_exchange_failed", 502)
+    return parsed
+
+
+def exchange_code_for_identity(
+    spec: SsoProviderSpec,
+    *,
+    code: str,
+    code_verifier: str,
+    redirect_uri: str,
+    client_id: str,
+    client_secret: str,
+    timeout_seconds: float = 10.0,
+) -> ExternalIdentity:
+    """Exchange an authorization code + PKCE verifier for a verified ``ExternalIdentity``."""
+    clean_code = str(code or "").strip()
+    if not clean_code:
+        raise SsoOAuthError("缺少授权码 code", "sso_code_missing", 400)
+    if not spec.token_url.strip() or not spec.userinfo_url.strip():
+        raise SsoOAuthError(
+            f"SSO 提供方 {spec.provider_id} 尚未配置 token/userinfo 端点",
+            "sso_not_configured",
+            503,
+        )
+
+    if spec.provider_id == "dingtalk":
+        token_resp = _post_json_or_form(
+            spec.token_url,
+            json_body={
+                "clientId": client_id,
+                "clientSecret": client_secret,
+                "code": clean_code,
+                "grantType": "authorization_code",
+                "codeVerifier": code_verifier,
+            },
+            timeout_seconds=timeout_seconds,
+        )
+        access_token = str(token_resp.get("accessToken") or "").strip()
+        if not access_token:
+            raise SsoOAuthError("钉钉未返回有效访问令牌", "sso_exchange_failed", 502)
+        userinfo = _post_json_or_form(
+            spec.userinfo_url,
+            headers={"x-acs-dingtalk-access-token": access_token},
+            timeout_seconds=timeout_seconds,
+        )
+        return parse_provider_userinfo(spec.provider_id, userinfo)
+
+    if spec.provider_id == "feishu":
+        token_resp = _post_json_or_form(
+            spec.token_url,
+            json_body={
+                "grant_type": "authorization_code",
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "code": clean_code,
+                "redirect_uri": redirect_uri,
+                "code_verifier": code_verifier,
+            },
+            timeout_seconds=timeout_seconds,
+        )
+        raw_data = token_resp.get("data")
+        token_data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else token_resp
+        access_token = str(token_data.get("access_token") or "").strip()
+        if not access_token:
+            raise SsoOAuthError("飞书未返回有效访问令牌", "sso_exchange_failed", 502)
+        userinfo = _post_json_or_form(
+            spec.userinfo_url,
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout_seconds=timeout_seconds,
+        )
+        return parse_provider_userinfo(spec.provider_id, userinfo)
+
+    if spec.provider_id == "wecom":
+        token_url = (
+            f"{spec.token_url}?{urlencode({'corpid': client_id, 'corpsecret': client_secret})}"
+        )
+        token_resp = _post_json_or_form(token_url, timeout_seconds=timeout_seconds)
+        access_token = str(token_resp.get("access_token") or "").strip()
+        if not access_token:
+            raise SsoOAuthError("企业微信未返回有效访问令牌", "sso_exchange_failed", 502)
+        info_url = (
+            f"{spec.userinfo_url}?{urlencode({'access_token': access_token, 'code': clean_code})}"
+        )
+        userinfo = _post_json_or_form(info_url, timeout_seconds=timeout_seconds)
+        return parse_provider_userinfo(spec.provider_id, userinfo)
+
+    # Generic OIDC / OAuth2 PKCE
+    token_resp = _post_json_or_form(
+        spec.token_url,
+        form_body={
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "code": clean_code,
+            "redirect_uri": redirect_uri,
+            "code_verifier": code_verifier,
+        },
+        timeout_seconds=timeout_seconds,
+    )
+    access_token = str(token_resp.get("access_token") or "").strip()
+    if not access_token:
+        raise SsoOAuthError("OIDC 未返回有效访问令牌", "sso_exchange_failed", 502)
+    userinfo = _post_json_or_form(
+        spec.userinfo_url,
+        headers={"Authorization": f"Bearer {access_token}"},
+        timeout_seconds=timeout_seconds,
+    )
+    return parse_provider_userinfo(spec.provider_id, userinfo)
+
+
+IdentityResolver = Callable[[SsoProviderSpec, str, SsoStateRecord, str, str], ExternalIdentity]
+
+
+@dataclass(frozen=True)
+class SsoCallbackOutcome:
+    """Result of validating an SSO callback, exchanging PKCE code, and mapping the account."""
+
+    provider_id: str
+    mapping: SsoIdentityMapping
+    return_to: str
+    nonce: str
+
+
+def complete_sso_callback(
+    *,
+    provider_id: str,
+    code: str,
+    state: str,
+    state_store: SsoStateStore,
+    registry: SsoProviderRegistry | None = None,
+    keyring_backend: KeyringLike | None = None,
+    environ: Mapping[str, str] | None = None,
+    expected_redirect_uri: str | None = None,
+    account_store: AccountStoreLike | None = None,
+    binding_store: SsoBindingStore | None = None,
+    allowed_domains: Sequence[str] | None = None,
+    default_role: str = "user",
+    auto_provision: bool = False,
+    identity_resolver: IdentityResolver | None = None,
+    now: float | None = None,
+) -> SsoCallbackOutcome:
+    """Validate single-use PKCE state, exchange code for identity, and map to a local account."""
+    spec = (registry or SsoProviderRegistry()).get_provider(provider_id)
+    client_id, client_secret = resolve_sso_credentials(
+        spec, keyring_backend=keyring_backend, environ=environ
+    )
+    if not client_id or not client_secret:
+        raise SsoOAuthError(
+            f"SSO 提供方 {spec.provider_id} 尚未配置完整凭据（{spec.client_id_env} / {spec.client_secret_env}）",
+            "sso_not_configured",
+            503,
+        )
+    clean_code = str(code or "").strip()
+    if not clean_code or len(clean_code) > 2048:
+        raise SsoOAuthError("回调缺少有效的授权码 code", "sso_code_missing", 400)
+
+    state_rec = verify_callback_state(
+        state_store,
+        provider_id=spec.provider_id,
+        state=state,
+        expected_redirect_uri=expected_redirect_uri,
+        now=now,
+    )
+
+    if identity_resolver is not None:
+        identity = identity_resolver(spec, clean_code, state_rec, client_id, client_secret)
+    else:
+        identity = exchange_code_for_identity(
+            spec,
+            code=clean_code,
+            code_verifier=state_rec.code_verifier,
+            redirect_uri=state_rec.redirect_uri,
+            client_id=client_id,
+            client_secret=client_secret,
+        )
+
+    existing_bindings = binding_store.get_bindings_map() if binding_store is not None else None
+    mapping = map_external_identity_to_account(
+        identity,
+        account_store=account_store,
+        existing_bindings=existing_bindings,
+        allowed_domains=allowed_domains,
+        default_role=default_role,
+        auto_provision=auto_provision,
+    )
+    if (
+        binding_store is not None
+        and mapping.account_id is not None
+        and mapping.status in {"linked", "provisioned"}
+    ):
+        binding_store.upsert_binding(
+            provider_id=mapping.provider_id,
+            subject=mapping.subject,
+            account_id=mapping.account_id,
+            email=mapping.email,
+            now=now,
+        )
+
+    log.info(
+        "sso_callback_completed",
+        provider_id=spec.provider_id,
+        status=mapping.status,
+        matched_by=mapping.matched_by,
+    )
+    return SsoCallbackOutcome(
+        provider_id=spec.provider_id,
+        mapping=mapping,
+        return_to=state_rec.return_to,
+        nonce=state_rec.nonce,
+    )
+
+
+def issue_account_session(
+    account_store: Any,
+    account_id: str,
+    *,
+    user_agent: str | None = None,
+    device_label: str | None = None,
+) -> tuple[str, Any]:
+    """Mint a standard revocable opaque session in ``AccountStore`` after verified SSO login."""
+    from .accounts import (
+        MAX_SESSIONS_PER_USER,
+        SESSION_TTL_SECONDS,
+        AccountError,
+        parse_user_agent_device,
+    )
+
+    account = account_store.get_user(account_id)
+    if not account.enabled:
+        raise AccountError("account_disabled", 403)
+    now = float(account_store._now())
+    gov = account_store.get_user_governance(account_id)
+    raw_expires = gov.get("expires_at")
+    if raw_expires is not None and now >= float(raw_expires):
+        raise AccountError("account_expired", 403, "账号已过期，请联系管理员续期。")
+
+    token = secrets.token_urlsafe(32)
+    token_hash = account_store._token_hash(token)
+    if token_hash is None:
+        raise SsoOAuthError("无法签发会话令牌", "sso_session_failed", 500)
+    parsed_label, parsed_type = parse_user_agent_device(user_agent)
+    resolved_label = (device_label or parsed_label)[:64]
+    session_id = str(uuid.uuid4())
+    with account_store._connection(write=True, operation="sso_session") as db:
+        db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+        db.execute(
+            "DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions "
+            "WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
+            (account.id, MAX_SESSIONS_PER_USER - 1),
+        )
+        db.execute(
+            "INSERT INTO sessions "
+            "(token_hash, user_id, created_at, expires_at, "
+            "session_id, device_label, device_type, last_seen_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                token_hash,
+                account.id,
+                now,
+                now + SESSION_TTL_SECONDS,
+                session_id,
+                resolved_label,
+                parsed_type,
+                now,
+            ),
+        )
+        db.execute("UPDATE accounts SET last_active_at=? WHERE id=?", (now, account.id))
+    log.info("sso_session_issued", account_id=account.id)
+    return token, account
