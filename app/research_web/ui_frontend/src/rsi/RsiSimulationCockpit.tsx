@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, StateView, StatusBanner } from '../components';
 import { ShellIcon } from '../icons';
 import { simulationRuns, usableEntries, type Entry, type Gap, type Snapshot } from '../rsi-model';
@@ -66,6 +66,48 @@ export interface SimulationRunTimeline {
   gaps: Gap[];
 }
 
+export type RebalanceAction =
+  | 'buy'
+  | 'sell'
+  | 'hold'
+  | 'initial_entry'
+  | 'await_signal'
+  | 'paused_or_ended';
+
+export interface RebalanceAdvisory {
+  has_run: boolean;
+  start_id: string | null;
+  account: string | null;
+  symbol: string | null;
+  state: string;
+  expired: boolean;
+  as_of: string;
+  signal_id: string | null;
+  signal_period: string | null;
+  signal_date: string | null;
+  target_weight: number | null;
+  actual_weight: number | null;
+  drift_weight: number | null;
+  nav: number | null;
+  cash: number | null;
+  position_value: number | null;
+  max_order_value: number | null;
+  suggested_trade_value: number | null;
+  uncapped_trade_value: number | null;
+  action: RebalanceAction;
+  action_label: string;
+  next_signal_date: string;
+  days_to_next_signal: number;
+  signal_stale: boolean;
+  pending_count: number;
+  reconciled: boolean;
+  reconcile_required: boolean;
+  limit_exceeded: boolean;
+  expires_at: string | null;
+  summary_note: string;
+  source: 'backend' | 'client';
+}
+
 interface RawSimResult {
   status?: string;
   gaps?: Gap[];
@@ -83,11 +125,27 @@ interface RawSimResult {
   expires_at?: string;
   started_at?: string;
   start_id?: string;
+  invalidated?: boolean;
   pending?: string[];
   reconciled?: boolean;
   differences?: Record<string, unknown>;
   observation_complete?: boolean;
   sample_complete?: boolean;
+  vehicle?: {
+    symbol?: string;
+    lot?: number;
+    currency?: string;
+  };
+  ledger?: {
+    cash?: number;
+    positions?: Record<string, number>;
+    price?: number;
+    fx?: number;
+    nav?: number;
+    fees?: number;
+    settlement?: number;
+  };
+  rebalance_advisory?: Partial<RebalanceAdvisory>;
   event?: {
     kind?: string;
     date?: string;
@@ -102,6 +160,10 @@ interface RawSimResult {
     observation_month?: string;
     period?: string;
     target?: number;
+    target_weight?: number;
+    date?: string;
+    cutoff?: string;
+    created_at?: string;
     used?: boolean;
   };
   signal_window?: Record<string, unknown>;
@@ -450,6 +512,440 @@ export function extractSimulationTimelines(snapshot: Snapshot): SimulationRunTim
   });
 }
 
+const DRIFT_HOLD_TOLERANCE = 0.005;
+
+const REBALANCE_ACTION_LABELS: Record<RebalanceAction, string> = {
+  buy: '加仓',
+  sell: '减仓',
+  hold: '持仓不动',
+  initial_entry: '待首笔建仓',
+  await_signal: '等待月末信号',
+  paused_or_ended: '已暂停或结束',
+};
+
+function finiteNum(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function roundTo(value: number, digits: number): number {
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
+function fmtSignedPct(value: number | null, digits = 1): string {
+  if (value === null || !Number.isFinite(value)) return '--';
+  const sign = value > 0 ? '+' : '';
+  return `${sign}${(value * 100).toLocaleString('en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}%`;
+}
+
+function fmtSignedNum(value: number | null, digits = 2): string {
+  if (value === null || !Number.isFinite(value)) return '--';
+  const sign = value > 0 ? '+' : '';
+  return `${sign}${value.toLocaleString('en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}`;
+}
+
+function parseAsOfUtc(nowIso?: string): { year: number; month: number; day: number; isoDate: string; epochMs: number } {
+  let dt: Date;
+  if (typeof nowIso === 'string' && nowIso.trim()) {
+    const trimmed = nowIso.trim();
+    const parsed =
+      trimmed.length === 10 && trimmed[4] === '-' && trimmed[7] === '-'
+        ? new Date(`${trimmed}T00:00:00Z`)
+        : new Date(trimmed);
+    dt = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  } else {
+    dt = new Date();
+  }
+  const year = dt.getUTCFullYear();
+  const month = dt.getUTCMonth() + 1;
+  const day = dt.getUTCDate();
+  const isoDate = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return { year, month, day, isoDate, epochMs: dt.getTime() };
+}
+
+function parsePeriodIndex(period: string | null | undefined): number | null {
+  if (typeof period !== 'string' || period.length < 7 || period[4] !== '-') return null;
+  const year = Number(period.slice(0, 4));
+  const month = Number(period.slice(5, 7));
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return null;
+  return year * 12 + (month - 1);
+}
+
+function computeMonthEndSchedule(
+  asOf: { year: number; month: number; day: number },
+  signalPeriod: string | null,
+): { nextSignalDate: string; daysToNextSignal: number; signalStale: boolean } {
+  const asOfIdx = asOf.year * 12 + (asOf.month - 1);
+  const sigIdx = parsePeriodIndex(signalPeriod);
+  let targetYear = asOf.year;
+  let targetMonth = asOf.month;
+  if (sigIdx !== null && sigIdx >= asOfIdx) {
+    const nextIdx = asOfIdx + 1;
+    targetYear = Math.floor(nextIdx / 12);
+    targetMonth = (nextIdx % 12) + 1;
+  }
+  // Day 0 of month (targetMonth) in 0-indexed JS Date UTC is last day of targetMonth (1-indexed)
+  const monthEndMs = Date.UTC(targetYear, targetMonth, 0);
+  const monthEndDt = new Date(monthEndMs);
+  const nextSignalDate = `${String(monthEndDt.getUTCFullYear()).padStart(4, '0')}-${String(monthEndDt.getUTCMonth() + 1).padStart(2, '0')}-${String(monthEndDt.getUTCDate()).padStart(2, '0')}`;
+  const asOfMidnightMs = Date.UTC(asOf.year, asOf.month - 1, asOf.day);
+  const daysToNextSignal = Math.max(0, Math.round((monthEndMs - asOfMidnightMs) / 86_400_000));
+  const signalStale = sigIdx !== null && asOfIdx - sigIdx > 1;
+  return { nextSignalDate, daysToNextSignal, signalStale };
+}
+
+function isValidRebalanceAction(value: unknown): value is RebalanceAction {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(REBALANCE_ACTION_LABELS, value);
+}
+
+export function buildClientRebalanceAdvisory(snapshot: Snapshot, nowIso?: string): RebalanceAdvisory {
+  const asOf = parseAsOfUtc(nowIso);
+  const runs = simulationRuns(snapshot);
+  const activeRun = runs.find((run) => !run.ended) ?? runs[0] ?? null;
+  const stopPaused = Boolean(
+    snapshot.controls?.research_paused || snapshot.controls?.simulation_paused,
+  );
+
+  if (!activeRun) {
+    const sched = computeMonthEndSchedule(asOf, null);
+    return {
+      has_run: false,
+      start_id: null,
+      account: null,
+      symbol: null,
+      state: 'none',
+      expired: false,
+      as_of: asOf.isoDate,
+      signal_id: null,
+      signal_period: null,
+      signal_date: null,
+      target_weight: null,
+      actual_weight: null,
+      drift_weight: null,
+      nav: null,
+      cash: null,
+      position_value: null,
+      max_order_value: null,
+      suggested_trade_value: null,
+      uncapped_trade_value: null,
+      action: 'await_signal',
+      action_label: REBALANCE_ACTION_LABELS.await_signal,
+      next_signal_date: sched.nextSignalDate,
+      days_to_next_signal: sched.daysToNextSignal,
+      signal_stale: false,
+      pending_count: 0,
+      reconciled: false,
+      reconcile_required: false,
+      limit_exceeded: false,
+      expires_at: null,
+      summary_note: `尚未启动模拟运行，距下次月末复核（${sched.nextSignalDate}）还有 ${sched.daysToNextSignal} 天。`,
+      source: 'client',
+    };
+  }
+
+  const latestRes = activeRun.latest.result as unknown as RawSimResult;
+  const backendAdv = latestRes.rebalance_advisory;
+  const backendUsable =
+    backendAdv &&
+    typeof backendAdv === 'object' &&
+    isValidRebalanceAction(backendAdv.action) &&
+    typeof backendAdv.summary_note === 'string';
+
+  if (backendUsable && !stopPaused) {
+    const sigPeriod = typeof backendAdv.signal_period === 'string' ? backendAdv.signal_period : null;
+    const sameDate = !nowIso || backendAdv.as_of === asOf.isoDate;
+    const sched = sameDate && typeof backendAdv.next_signal_date === 'string' && typeof backendAdv.days_to_next_signal === 'number'
+      ? {
+          nextSignalDate: backendAdv.next_signal_date,
+          daysToNextSignal: Math.max(0, backendAdv.days_to_next_signal),
+          signalStale: Boolean(backendAdv.signal_stale),
+        }
+      : computeMonthEndSchedule(asOf, sigPeriod);
+    return {
+      has_run: backendAdv.has_run ?? true,
+      start_id: typeof backendAdv.start_id === 'string' ? backendAdv.start_id : activeRun.id,
+      account: typeof backendAdv.account === 'string' ? backendAdv.account : accountText(latestRes.account),
+      symbol: typeof backendAdv.symbol === 'string' ? backendAdv.symbol : latestRes.vehicle?.symbol ?? null,
+      state: typeof backendAdv.state === 'string' ? backendAdv.state : latestRes.state || 'unknown',
+      expired: Boolean(backendAdv.expired),
+      as_of: sameDate && typeof backendAdv.as_of === 'string' ? backendAdv.as_of : asOf.isoDate,
+      signal_id: typeof backendAdv.signal_id === 'string' ? backendAdv.signal_id : null,
+      signal_period: sigPeriod,
+      signal_date: typeof backendAdv.signal_date === 'string' ? backendAdv.signal_date : null,
+      target_weight: finiteNum(backendAdv.target_weight),
+      actual_weight: finiteNum(backendAdv.actual_weight),
+      drift_weight: finiteNum(backendAdv.drift_weight),
+      nav: finiteNum(backendAdv.nav),
+      cash: finiteNum(backendAdv.cash),
+      position_value: finiteNum(backendAdv.position_value),
+      max_order_value: finiteNum(backendAdv.max_order_value),
+      suggested_trade_value: finiteNum(backendAdv.suggested_trade_value),
+      uncapped_trade_value: finiteNum(backendAdv.uncapped_trade_value),
+      action: backendAdv.action,
+      action_label:
+        typeof backendAdv.action_label === 'string'
+          ? backendAdv.action_label
+          : REBALANCE_ACTION_LABELS[backendAdv.action],
+      next_signal_date: sched.nextSignalDate,
+      days_to_next_signal: sched.daysToNextSignal,
+      signal_stale: sched.signalStale,
+      pending_count: typeof backendAdv.pending_count === 'number' ? backendAdv.pending_count : 0,
+      reconciled: Boolean(backendAdv.reconciled),
+      reconcile_required: Boolean(backendAdv.reconcile_required),
+      limit_exceeded: Boolean(backendAdv.limit_exceeded),
+      expires_at: typeof backendAdv.expires_at === 'string' ? backendAdv.expires_at : latestRes.expires_at ?? null,
+      summary_note: backendAdv.summary_note,
+      source: 'backend',
+    };
+  }
+
+  // Deterministic client-side calculation matching backend simulation.py semantics
+  const history = snapshot.records.filter(
+    (row) =>
+      row.current !== false &&
+      ((row.action === 'start' && row.id === activeRun.id) ||
+        (['event', 'reconcile', 'resume'].includes(row.action) && row.result.start_id === activeRun.id)),
+  );
+
+  let signalObj = latestRes.signal;
+  let signalCreatedAt: string | null = null;
+  if (!signalObj) {
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const rowRes = history[i].result as unknown as RawSimResult;
+      if (rowRes.signal && typeof rowRes.signal === 'object') {
+        signalObj = rowRes.signal;
+        signalCreatedAt = history[i].created_at;
+        break;
+      }
+    }
+  }
+
+  const rawTarget = finiteNum(signalObj?.target_weight) ?? finiteNum(signalObj?.target);
+  const targetWeight = rawTarget !== null && rawTarget >= 0 && rawTarget <= 1 ? rawTarget : null;
+  const signalPeriod =
+    typeof signalObj?.period === 'string' && signalObj.period.trim() ? signalObj.period.trim() : null;
+  const signalId =
+    typeof signalObj?.id === 'string' && signalObj.id.trim() ? signalObj.id.trim() : null;
+  let signalDate: string | null = null;
+  for (const cand of [signalObj?.date, signalObj?.cutoff, signalObj?.created_at, signalCreatedAt]) {
+    if (typeof cand === 'string' && cand.trim().length >= 10) {
+      signalDate = cand.trim().slice(0, 10);
+      break;
+    }
+  }
+
+  const sched = computeMonthEndSchedule(asOf, signalPeriod);
+  const state = stopPaused && latestRes.state !== 'ended' ? 'paused' : latestRes.state || 'unknown';
+  const expiresAt =
+    typeof latestRes.expires_at === 'string' && latestRes.expires_at.trim()
+      ? latestRes.expires_at.trim()
+      : null;
+  const expiresMs = expiresAt ? Date.parse(expiresAt) : Number.NaN;
+  const expired = Number.isFinite(expiresMs) && asOf.epochMs >= expiresMs;
+  const invalidated = Boolean(latestRes.invalidated);
+
+  const pendingCount = Array.isArray(latestRes.pending) ? latestRes.pending.length : 0;
+  const reconciled = Boolean(latestRes.reconciled);
+  const hasDiffs =
+    Boolean(latestRes.differences) && Object.keys(latestRes.differences ?? {}).length > 0;
+  const reconcileRequired = !reconciled || pendingCount > 0 || hasDiffs;
+
+  const rawLimit = finiteNum(latestRes.limits?.max_order_value);
+  const maxOrderValue = rawLimit !== null && rawLimit > 0 ? rawLimit : null;
+
+  const symbol =
+    typeof latestRes.vehicle?.symbol === 'string' && latestRes.vehicle.symbol.trim()
+      ? latestRes.vehicle.symbol.trim()
+      : null;
+  const accStr = accountText(latestRes.account);
+  const account = accStr === '--' ? null : accStr;
+
+  const ledger = latestRes.ledger ?? {};
+  const cash = finiteNum(ledger.cash);
+  const price = finiteNum(ledger.price);
+  const rawFx = finiteNum(ledger.fx);
+  const fx = rawFx !== null && rawFx > 0 ? rawFx : 1;
+  const navRaw = finiteNum(ledger.nav);
+
+  const rawPositions = ledger.positions && typeof ledger.positions === 'object' ? ledger.positions : {};
+  const numericEntries = Object.entries(rawPositions).filter(
+    ([, val]) => typeof val === 'number' && Number.isFinite(val),
+  );
+  const hasNonZeroPosition = numericEntries.some(([, qty]) => Math.abs(qty) > 0);
+
+  let positionValue: number | null = null;
+  if (!hasNonZeroPosition) {
+    positionValue = 0;
+  } else if (price !== null && price > 0) {
+    const qty =
+      symbol && Object.prototype.hasOwnProperty.call(rawPositions, symbol) && finiteNum(rawPositions[symbol]) !== null
+        ? (finiteNum(rawPositions[symbol]) as number)
+        : numericEntries.reduce((acc, [, q]) => acc + q, 0);
+    positionValue = roundTo(qty * price * fx, 2);
+  }
+
+  let nav: number | null = null;
+  if (navRaw !== null && navRaw > 0) {
+    nav = roundTo(navRaw, 2);
+  } else if (cash !== null && positionValue !== null && cash + positionValue > 0) {
+    nav = roundTo(cash + positionValue, 2);
+  }
+
+  let actualWeight: number | null = null;
+  if (hasNonZeroPosition) {
+    if (nav !== null && nav > 0 && positionValue !== null && price !== null && price > 0) {
+      actualWeight = roundTo(positionValue / nav, 6);
+    }
+  } else if ((nav !== null && nav > 0) || (cash !== null && cash > 0)) {
+    actualWeight = 0;
+  }
+
+  const driftWeight =
+    actualWeight !== null && targetWeight !== null ? roundTo(actualWeight - targetWeight, 6) : null;
+
+  let uncappedTradeValue: number | null =
+    targetWeight !== null && actualWeight !== null && nav !== null && nav > 0
+      ? roundTo((targetWeight - actualWeight) * nav, 2)
+      : null;
+
+  let action: RebalanceAction;
+  if (state !== 'running' || expired || invalidated) {
+    action = 'paused_or_ended';
+  } else if (targetWeight === null) {
+    action = 'await_signal';
+  } else if (actualWeight === null) {
+    action = 'hold';
+  } else if (Math.abs(driftWeight ?? 0) <= DRIFT_HOLD_TOLERANCE) {
+    action = 'hold';
+  } else if (actualWeight === 0 && targetWeight > DRIFT_HOLD_TOLERANCE) {
+    action = 'initial_entry';
+  } else if (targetWeight - actualWeight > DRIFT_HOLD_TOLERANCE) {
+    action = 'buy';
+  } else {
+    action = 'sell';
+  }
+
+  let suggestedTradeValue: number | null = null;
+  let limitExceeded = false;
+  if (action === 'hold' && driftWeight !== null && Math.abs(driftWeight) <= DRIFT_HOLD_TOLERANCE) {
+    suggestedTradeValue = 0;
+    uncappedTradeValue = 0;
+  } else if (uncappedTradeValue !== null) {
+    limitExceeded = maxOrderValue !== null && Math.abs(uncappedTradeValue) > maxOrderValue + 1e-9;
+    suggestedTradeValue =
+      limitExceeded && maxOrderValue !== null
+        ? roundTo(uncappedTradeValue > 0 ? maxOrderValue : -maxOrderValue, 2)
+        : uncappedTradeValue;
+  }
+
+  const notes: string[] = [];
+  if (action === 'paused_or_ended') {
+    if (state === 'ended') {
+      notes.push('本次模拟运行已结束，不再发起调仓。');
+    } else if (expired || invalidated) {
+      notes.push('模拟审批已过期或失效，仅允许善后回执与对账。');
+    } else {
+      notes.push('模拟运行已暂停，请先核清对账并恢复运行后再调仓。');
+    }
+  } else if (action === 'await_signal') {
+    notes.push(`尚无已登记策略信号，距下次月末复核（${sched.nextSignalDate}）还有 ${sched.daysToNextSignal} 天。`);
+  } else if (action === 'initial_entry') {
+    notes.push(
+      `目标仓位 ${fmtPct(targetWeight, 1)}，当前空仓，建议首笔建仓 ${fmtNum(suggestedTradeValue !== null ? Math.abs(suggestedTradeValue) : null, 2)}。`,
+    );
+  } else if (action === 'buy') {
+    notes.push(
+      `当前仓位 ${fmtPct(actualWeight, 1)} 低于目标 ${fmtPct(targetWeight, 1)}（偏离 ${fmtSignedPct(driftWeight, 1)}），建议加仓 ${fmtNum(suggestedTradeValue !== null ? Math.abs(suggestedTradeValue) : null, 2)}。`,
+    );
+  } else if (action === 'sell') {
+    notes.push(
+      `当前仓位 ${fmtPct(actualWeight, 1)} 高于目标 ${fmtPct(targetWeight, 1)}（偏离 ${fmtSignedPct(driftWeight, 1)}），建议减仓 ${fmtNum(suggestedTradeValue !== null ? Math.abs(suggestedTradeValue) : null, 2)}。`,
+    );
+  } else if (actualWeight === null) {
+    notes.push(
+      `目标仓位 ${fmtPct(targetWeight, 1)}，但持仓缺少最新价格，请先登记估值或对账后再核算偏离。`,
+    );
+  } else {
+    notes.push(`当前仓位 ${fmtPct(actualWeight, 1)} 与目标 ${fmtPct(targetWeight, 1)} 一致，建议持仓不动。`);
+  }
+
+  if (limitExceeded && maxOrderValue !== null) {
+    notes.push(`已触发单笔限额上限（${fmtNum(maxOrderValue, 2)}），建议按限额分笔执行。`);
+  }
+  if (pendingCount > 0) {
+    notes.push(`存在 ${pendingCount} 笔在途委托待成交或结算。`);
+  } else if (reconcileRequired) {
+    notes.push('台账尚未完成最新逐日对账。');
+  }
+  if (sched.signalStale && signalPeriod) {
+    notes.push(`信号期 ${signalPeriod} 已滞后超 1 个月，请复核当月信号。`);
+  }
+
+  return {
+    has_run: true,
+    start_id: activeRun.id,
+    account,
+    symbol,
+    state,
+    expired,
+    as_of: asOf.isoDate,
+    signal_id: signalId,
+    signal_period: signalPeriod,
+    signal_date: signalDate,
+    target_weight: targetWeight,
+    actual_weight: actualWeight,
+    drift_weight: driftWeight,
+    nav,
+    cash,
+    position_value: positionValue,
+    max_order_value: maxOrderValue,
+    suggested_trade_value: suggestedTradeValue,
+    uncapped_trade_value: uncappedTradeValue,
+    action,
+    action_label: REBALANCE_ACTION_LABELS[action],
+    next_signal_date: sched.nextSignalDate,
+    days_to_next_signal: sched.daysToNextSignal,
+    signal_stale: sched.signalStale,
+    pending_count: pendingCount,
+    reconciled,
+    reconcile_required: reconcileRequired,
+    limit_exceeded: limitExceeded,
+    expires_at: expiresAt,
+    summary_note: notes.join(''),
+    source: 'client',
+  };
+}
+
+export function formatRebalanceChecklistText(advisory: RebalanceAdvisory): string {
+  const lines = [
+    '【月度调仓提醒与仓位偏离清单】',
+    `核对日期（UTC）：${advisory.as_of}`,
+    `模拟账户：${advisory.account || '--'}（运行编号：${advisory.start_id || '--'} · 状态：${formatSimState(advisory.state)}）`,
+    `标的载体：${advisory.symbol || '--'}`,
+    `目标仓位：${fmtPct(advisory.target_weight, 1)}${advisory.signal_period ? `（信号期：${advisory.signal_period}）` : ''}`,
+    `当前实盘仓位：${fmtPct(advisory.actual_weight, 1)}${advisory.nav !== null ? `（账户净值：${fmtNum(advisory.nav, 2)}）` : ''}`,
+    `仓位偏离：${fmtSignedPct(advisory.drift_weight, 1)}`,
+    `建议动作：${advisory.action_label}${advisory.suggested_trade_value !== null ? `（建议金额：${fmtSignedNum(advisory.suggested_trade_value, 2)}）` : ''}`,
+    `下次月末复核：${advisory.next_signal_date}（倒计时 ${advisory.days_to_next_signal} 天）`,
+    `风险核验：在途委托 ${advisory.pending_count} 笔 · ${advisory.reconcile_required ? '待完成逐日对账' : '已完成逐日对账'}${advisory.limit_exceeded && advisory.max_order_value !== null ? ` · 已触发单笔限额 ${fmtNum(advisory.max_order_value, 2)}` : ''}${advisory.signal_stale ? ' · 信号已滞后' : ''}`,
+    `执行提示：${advisory.summary_note}`,
+  ];
+  return lines.join('\n');
+}
+
+function advisoryActionToneClass(action: RebalanceAction): string {
+  if (action === 'buy' || action === 'initial_entry') return 'rsi-m6-advisory-up';
+  if (action === 'sell') return 'rsi-m6-advisory-down';
+  if (action === 'paused_or_ended') return 'rsi-m6-advisory-warn';
+  return 'rsi-m6-advisory-muted';
+}
+
 function stageIconName(state: StageStepStatus['state']): string {
   if (state === 'done') return 'checkCircle';
   if (state === 'blocked') return 'errorCircle';
@@ -472,6 +968,49 @@ export function RsiSimulationCockpit({
   const entries = useMemo(() => usableEntries(snapshot), [snapshot]);
   const checklist = useMemo(() => buildFreezeChecklist(snapshot), [snapshot]);
   const timelines = useMemo(() => extractSimulationTimelines(snapshot), [snapshot]);
+  const advisory = useMemo(() => buildClientRebalanceAdvisory(snapshot), [snapshot]);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'unavailable'>('idle');
+  const copyTimerRef = useRef<number | null>(null);
+
+  const handleCopyChecklist = useCallback(async () => {
+    const text = formatRebalanceChecklistText(advisory);
+    let ok = false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } else if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+    } catch {
+      ok = false;
+    }
+    setCopyState(ok ? 'copied' : 'unavailable');
+    if (typeof window !== 'undefined') {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopyState('idle');
+        copyTimerRef.current = null;
+      }, 2200);
+    }
+  }, [advisory]);
+
+  useEffect(() => {
+    const cleanup = () => {
+      if (copyTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+    return cleanup;
+  }, []);
 
   const latestDecide = entries.find((r) => r.action === 'decide');
   const decideRes = latestDecide?.result as unknown as RawSimResult | undefined;
@@ -613,6 +1152,161 @@ export function RsiSimulationCockpit({
           账户台账与外部对账单不一致，模拟已自动暂停且禁止恢复或晋升，请核清差异后重新对账。
         </StatusBanner>
       ) : null}
+
+      {/* Wave 10 V3 Borderless Monthly Rebalance Advisory & Position Drift Diagnostics */}
+      <div className="rsi-m6-advisory-band" data-rsi-m6-rebalance-advisory="">
+        <div className="rsi-editorial-subhead">
+          <div className="rsi-m6-advisory-head-meta">
+            <h3>月度调仓提醒与仓位偏离</h3>
+            {advisory.has_run ? (
+              <span
+                className="rsi-editorial-meta rsi-num-inline rsi-ellipsis"
+                data-tooltip={`账户 ${advisory.account || '--'} · 标的 ${advisory.symbol || '--'} · 核对日 ${advisory.as_of}`}
+              >
+                账户 {advisory.account || '--'}
+                {advisory.symbol ? ` · ${advisory.symbol}` : ''}
+                {` · UTC ${advisory.as_of}`}
+              </span>
+            ) : (
+              <span className="rsi-editorial-meta rsi-num-inline">UTC {advisory.as_of}</span>
+            )}
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={handleCopyChecklist}
+            data-rsi-m6-copy-advisory=""
+          >
+            <ShellIcon
+              name={copyState === 'copied' ? 'check' : 'copy'}
+              className={copyState === 'copied' ? 'ui-icon rsi-m6-icon-ok' : 'ui-icon'}
+            />
+            {copyState === 'copied'
+              ? '已复制'
+              : copyState === 'unavailable'
+                ? '剪贴板不可用'
+                : '复制调仓清单'}
+          </Button>
+        </div>
+
+        <div className="rsi-editorial-kpi-grid" data-rsi-m6-advisory-kpis="">
+          <div className="rsi-editorial-kpi" data-rsi-m6-advisory-target="">
+            <span className="rsi-editorial-kpi-label">目标仓位</span>
+            <div className="rsi-editorial-kpi-value">
+              <span>{fmtPct(advisory.target_weight, 1)}</span>
+            </div>
+            <span
+              className={
+                advisory.signal_stale
+                  ? 'rsi-editorial-kpi-sub rsi-num-inline rsi-m6-advisory-warn'
+                  : 'rsi-editorial-kpi-sub rsi-num-inline'
+              }
+            >
+              {advisory.signal_period
+                ? `信号期 ${advisory.signal_period}${advisory.signal_stale ? ' · 已滞后' : ''}`
+                : '等待月末信号'}
+            </span>
+          </div>
+
+          <div className="rsi-editorial-kpi" data-rsi-m6-advisory-actual="">
+            <span className="rsi-editorial-kpi-label">当前实盘仓位</span>
+            <div className="rsi-editorial-kpi-value">
+              <span>{fmtPct(advisory.actual_weight, 1)}</span>
+            </div>
+            <span className="rsi-editorial-kpi-sub rsi-num-inline">
+              {advisory.nav !== null ? `账户净值 ${fmtNum(advisory.nav, 2)}` : '暂无实盘估值'}
+            </span>
+          </div>
+
+          <div className="rsi-editorial-kpi" data-rsi-m6-advisory-drift="">
+            <span className="rsi-editorial-kpi-label">仓位偏离 & 建议动作</span>
+            <div className="rsi-editorial-kpi-value">
+              <span className={advisoryActionToneClass(advisory.action)}>
+                {fmtSignedPct(advisory.drift_weight, 1)}
+              </span>
+              <span className={`rsi-m6-advisory-action ${advisoryActionToneClass(advisory.action)}`}>
+                {advisory.action_label}
+              </span>
+            </div>
+            <span
+              className={
+                advisory.limit_exceeded
+                  ? 'rsi-editorial-kpi-sub rsi-num-inline rsi-m6-advisory-warn rsi-ellipsis'
+                  : 'rsi-editorial-kpi-sub rsi-num-inline rsi-ellipsis'
+              }
+              data-tooltip={
+                advisory.suggested_trade_value !== null &&
+                advisory.action !== 'hold' &&
+                advisory.action !== 'await_signal'
+                  ? `建议调仓金额 ${fmtSignedNum(advisory.suggested_trade_value, 2)}${advisory.limit_exceeded && advisory.max_order_value !== null ? `（已按单笔限额 ${fmtNum(advisory.max_order_value, 2)} 截断）` : ''}`
+                  : advisory.action === 'hold'
+                    ? '偏离在容差内，维持现有仓位'
+                    : '暂不生成调仓金额'
+              }
+            >
+              {advisory.suggested_trade_value !== null &&
+              advisory.action !== 'hold' &&
+              advisory.action !== 'await_signal'
+                ? `建议 ${fmtSignedNum(advisory.suggested_trade_value, 2)}${advisory.limit_exceeded ? ' · 触发限额' : ''}`
+                : advisory.action === 'hold'
+                  ? '偏离在容差内'
+                  : '暂不生成调仓金额'}
+            </span>
+          </div>
+
+          <div className="rsi-editorial-kpi" data-rsi-m6-advisory-countdown="">
+            <span className="rsi-editorial-kpi-label">下次月末复核倒计时</span>
+            <div className="rsi-editorial-kpi-value">
+              <span>{fmtNum(advisory.days_to_next_signal)}</span>
+              <span className="rsi-editorial-kpi-unit">天</span>
+            </div>
+            <span className="rsi-editorial-kpi-sub rsi-num-inline">
+              复核日 {advisory.next_signal_date}
+            </span>
+          </div>
+        </div>
+
+        <div
+          className="rsi-m6-advisory-note"
+          data-rsi-m6-advisory-note=""
+          data-tone={
+            advisory.limit_exceeded ||
+            advisory.signal_stale ||
+            advisory.reconcile_required ||
+            advisory.action === 'paused_or_ended'
+              ? 'warn'
+              : advisory.has_run
+                ? 'ok'
+                : 'muted'
+          }
+        >
+          <ShellIcon
+            name={
+              advisory.limit_exceeded ||
+              advisory.signal_stale ||
+              advisory.reconcile_required ||
+              advisory.action === 'paused_or_ended'
+                ? 'warning'
+                : advisory.has_run
+                  ? 'checkCircle'
+                  : 'info'
+            }
+            className={
+              advisory.limit_exceeded ||
+              advisory.signal_stale ||
+              advisory.reconcile_required ||
+              advisory.action === 'paused_or_ended'
+                ? 'ui-icon rsi-m6-icon-warn'
+                : advisory.has_run
+                  ? 'ui-icon rsi-m6-icon-ok'
+                  : 'ui-icon rsi-m6-icon-muted'
+            }
+          />
+          <span className="rsi-ellipsis" data-tooltip={advisory.summary_note}>
+            {advisory.summary_note}
+          </span>
+        </div>
+      </div>
 
       {/* Borderless 4-Condition Freeze Checklist */}
       <div className="rsi-m6-freeze-block">
