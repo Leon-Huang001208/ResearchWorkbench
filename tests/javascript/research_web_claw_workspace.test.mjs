@@ -5,9 +5,10 @@ import { parseRoute, createController } from '../../app/research_web/ui/core.mjs
 import { renderClawProject, renderAutomationDrafts, automationDraftBody, clawNavigationCurrent, renderClawNavigation } from '../../app/research_web/ui/claw-workspace.mjs';
 
 test('Claw borders and cards use declared product theme tokens', async () => {
+  const tokens = await readFile(new URL('../../app/research_web/ui/tokens.css', import.meta.url), 'utf8');
   const styles = await readFile(new URL('../../app/research_web/ui/styles.css', import.meta.url), 'utf8');
   const appearance = await readFile(new URL('../../app/research_web/ui/appearance.css', import.meta.url), 'utf8');
-  const declared = new Set([...`${styles}\n${appearance}`.matchAll(/(--[a-z0-9-]+)\s*:/g)].map(m => m[1]));
+  const declared = new Set([...`${tokens}\n${styles}\n${appearance}`.matchAll(/(--[a-z0-9-]+)\s*:/g)].map(m => m[1]));
   const rules = [...styles.matchAll(/\.claw[^{}]*\{([^{}]*)\}/g)].map(m => m[1]).join('\n');
   const used = [...rules.matchAll(/var\((--[a-z0-9-]+)\)/g)].map(m => m[1]);
   assert.ok(used.length > 0);
