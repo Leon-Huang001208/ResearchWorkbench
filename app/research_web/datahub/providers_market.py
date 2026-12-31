@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import re
+import time
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -29,8 +30,18 @@ from ..market_indices import (
     public_catalog,
     selected_indexes,
 )
+from .provider_http import (
+    RetryPolicy,
+    TimeoutBudget,
+    async_stream_bytes_with_retry,
+    build_httpx_client_kwargs,
+    log_provider_http_failure,
+    sanitize_http_error,
+)
+from .providers import ProviderError
 
 log = get_logger(__name__)
+_MARKET_RETRY_POLICY = RetryPolicy(max_attempts=2, base_delay=0.05, max_delay=0.25)
 TZ = ZoneInfo("Asia/Shanghai")
 QUOTE_HOST = "https://82.push2.eastmoney.com"
 QUOTE_PUBLIC_PREFIX = "/webguest"
@@ -183,37 +194,63 @@ def parse_index_daily(payload: Any, quote_time: str) -> list[dict]:
 
 
 class _Reader:
-    def __init__(self, client: httpx.AsyncClient, semaphore: asyncio.Semaphore) -> None:
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        semaphore: asyncio.Semaphore,
+        *,
+        budget: TimeoutBudget | None = None,
+        policy: RetryPolicy | None = None,
+    ) -> None:
         self.client = client
         self.semaphore = semaphore
+        self.budget = budget
+        self.policy = policy or _MARKET_RETRY_POLICY
         self.pages = 0
         self.raw_bytes = 0
 
     async def raw(self, url: str, params: dict | None = None) -> bytes:
-        async with (
-            self.semaphore,
-            self.client.stream(
-                "GET",
-                url,
-                params=params,
-                headers={
-                    "Referer": "https://quote.eastmoney.com/",
-                    "User-Agent": "ResearchWorkbench/1.0",
-                },
-            ) as response,
-        ):
-            if response.is_redirect:
-                raise MarketProviderError("market_redirect_denied")
-            if response.status_code != 200:
-                raise MarketProviderError("market_upstream_http")
-            chunks = bytearray()
-            async for chunk in response.aiter_bytes():
-                chunks.extend(chunk)
-                self.raw_bytes += len(chunk)
-                if len(chunks) > MAX_RESPONSE_BYTES or self.raw_bytes > MAX_QUERY_BYTES:
-                    raise MarketProviderError("market_response_limit", "行情数据超过安全读取上限。")
-            self.pages += 1
-            return bytes(chunks)
+        remaining_query_bytes = MAX_QUERY_BYTES - self.raw_bytes
+        if remaining_query_bytes <= 0:
+            raise MarketProviderError("market_response_limit", "行情数据超过安全读取上限。")
+        max_chunk_bytes = min(MAX_RESPONSE_BYTES, remaining_query_bytes)
+        try:
+            async with self.semaphore:
+                raw, _headers, _encoding = await async_stream_bytes_with_retry(
+                    self.client,
+                    "GET",
+                    url,
+                    params=params,
+                    headers={
+                        "Referer": "https://quote.eastmoney.com/",
+                        "User-Agent": "ResearchWorkbench/1.0",
+                    },
+                    policy=self.policy,
+                    budget=self.budget,
+                    per_attempt_cap=10.0,
+                    max_bytes=max_chunk_bytes,
+                    provider="eastmoney_market",
+                )
+        except ProviderError as exc:
+            code = str(exc)
+            if code == "redirect_denied":
+                raise MarketProviderError("market_redirect_denied") from None
+            if code == "response_size_limit":
+                raise MarketProviderError(
+                    "market_response_limit", "行情数据超过安全读取上限。"
+                ) from None
+            if code in {"provider_timeout", "deadline"}:
+                raise MarketProviderError(
+                    "market_timeout", "行情采集超时，已保留上一份数据。"
+                ) from None
+            if code == "vendor_unreachable":
+                raise MarketProviderError("market_network_error") from None
+            raise MarketProviderError("market_upstream_http") from None
+        self.raw_bytes += len(raw)
+        if len(raw) > MAX_RESPONSE_BYTES or self.raw_bytes > MAX_QUERY_BYTES:
+            raise MarketProviderError("market_response_limit", "行情数据超过安全读取上限。")
+        self.pages += 1
+        return raw
 
     async def json(self, path: str, params: dict, *, history: bool = False) -> dict:
         base = HISTORY_HOST if history else QUOTE_HOST + QUOTE_PUBLIC_PREFIX
@@ -235,10 +272,13 @@ class MarketProvider:
     ):
         self._owned = client is None
         self._client = client or httpx.AsyncClient(
-            timeout=httpx.Timeout(10, connect=5),
-            follow_redirects=False,
-            trust_env=False,
-            transport=transport,
+            **build_httpx_client_kwargs(
+                timeout=10.0,
+                connect_timeout=5.0,
+                transport=transport,
+                follow_redirects=False,
+                strip_proxy=True,
+            )
         )
         self._semaphore = asyncio.Semaphore(3)
         self._deadline = deadline
@@ -278,7 +318,12 @@ class MarketProvider:
         if self._closed:
             raise MarketProviderError("market_closed")
         started = _now()
-        reader = _Reader(self._client, self._semaphore)
+        started_perf = time.perf_counter()
+        reader = _Reader(
+            self._client,
+            self._semaphore,
+            budget=TimeoutBudget(self._deadline),
+        )
         try:
             async with asyncio.timeout(self._deadline):
                 if section == "quotes":
@@ -299,16 +344,40 @@ class MarketProvider:
                 else:
                     result = await self._calendar(reader)
         except asyncio.CancelledError:
-            log.info("market_provider_cancelled", section=section)
+            log.info("market_provider_cancelled", provider="eastmoney_market", section=section)
             raise
         except (TimeoutError, httpx.TimeoutException) as exc:
-            log.warning("market_provider_failed", section=section, code="market_timeout")
+            log_provider_http_failure(
+                log,
+                "market_provider_failed",
+                provider="eastmoney_market",
+                exc=exc,
+                started_at=started_perf,
+                section=section,
+                code="market_timeout",
+            )
             raise MarketProviderError("market_timeout", "行情采集超时，已保留上一份数据。") from exc
         except httpx.HTTPError as exc:
-            log.warning("market_provider_failed", section=section, code="market_network_error")
+            log_provider_http_failure(
+                log,
+                "market_provider_failed",
+                provider="eastmoney_market",
+                exc=exc,
+                started_at=started_perf,
+                section=section,
+                code="market_network_error",
+            )
             raise MarketProviderError("market_network_error") from exc
         except MarketProviderError as exc:
-            log.warning("market_provider_failed", section=section, code=exc.code)
+            log_provider_http_failure(
+                log,
+                "market_provider_failed",
+                provider="eastmoney_market",
+                exc=exc,
+                started_at=started_perf,
+                section=section,
+                code=exc.code,
+            )
             raise
         result.update(started_at=started, retrieved_at=_now(), pages_fetched=reader.pages)
         log.info(
@@ -388,6 +457,13 @@ class MarketProvider:
                 if total is None:
                     raise
                 code = exc.code if isinstance(exc, MarketProviderError) else "market_network_error"
+                log.warning(
+                    "market_paginate_partial_failure",
+                    provider="eastmoney_market",
+                    page=page,
+                    code=code,
+                    error_code=str(sanitize_http_error(exc)),
+                )
                 issues.append(f"分页未完成（{code}），已取得数据仅供部分覆盖查看。")
                 break
             received += len(rows)
@@ -565,6 +641,13 @@ class MarketProvider:
                 return exchange, rows, total, issues
             except (MarketProviderError, httpx.HTTPError) as exc:
                 code = exc.code if isinstance(exc, MarketProviderError) else "market_network_error"
+                log.warning(
+                    "market_exchange_quotes_failed",
+                    provider="eastmoney_market",
+                    exchange=exchange,
+                    code=code,
+                    error_code=str(sanitize_http_error(exc)),
+                )
                 return exchange, [], 0, [f"{exchange} 市场采集失败（{code}）。"]
 
         scopes = await asyncio.gather(*(one(exchange, scope) for exchange, scope in SCOPES.items()))
@@ -952,6 +1035,13 @@ class MarketProvider:
                     issues.append(f"{name}缺昨收，分时涨跌幅未计算。")
             except (MarketProviderError, httpx.HTTPError) as exc:
                 code = exc.code if isinstance(exc, MarketProviderError) else "market_network_error"
+                log.warning(
+                    "market_index_quote_failed",
+                    provider="eastmoney_market",
+                    asset=row.get("asset"),
+                    code=code,
+                    error_code=str(sanitize_http_error(exc)),
+                )
                 issues.append(f"{name}行情或分时不可用（{code}）。")
             return row, issues
 
@@ -1036,8 +1126,14 @@ class MarketProvider:
                 "historical_pit_verified": False,
                 "last_close_cross_checked": True,
             }
-        except (MarketProviderError, httpx.HTTPError, ValueError, TypeError, KeyError):
-            log.warning("market_index_history_unavailable", asset=asset)
+        except (MarketProviderError, httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            log.warning(
+                "market_index_history_unavailable",
+                provider="eastmoney_market",
+                asset=asset,
+                error_code=str(sanitize_http_error(exc)),
+                error_type=type(exc).__name__,
+            )
 
     async def _index_series(
         self,
@@ -1142,6 +1238,7 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
 
         return await fetch_global(query, transport=transport)
 
+    started_fetch = time.perf_counter()
     result = Result(provider_id="eastmoney_market", source_url=SOURCE_URL)
     matched_before_paging = False
     try:
@@ -1282,11 +1379,33 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
     except MarketProviderError as exc:
         result.status = "failed"
         result.limitations = [exc.code]
+        log_provider_http_failure(
+            log,
+            "datahub_market_fetch_failed",
+            provider="eastmoney_market",
+            exc=exc,
+            started_at=started_fetch,
+            code=exc.code,
+        )
     except ProviderError as exc:
         result.status = "failed"
         result.limitations = [str(exc)]
+        log_provider_http_failure(
+            log,
+            "datahub_market_fetch_failed",
+            provider="eastmoney_market",
+            exc=exc,
+            started_at=started_fetch,
+            code=str(exc),
+        )
     except (ValueError, httpx.HTTPError) as exc:
         result.status = "failed"
         result.limitations = ["market_network_error"]
-        log.warning("datahub_market_fetch_failed", error_type=type(exc).__name__)
+        log_provider_http_failure(
+            log,
+            "datahub_market_fetch_failed",
+            provider="eastmoney_market",
+            exc=exc,
+            started_at=started_fetch,
+        )
     return result

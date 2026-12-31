@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,6 +19,11 @@ from ..store import StoreError
 from .connections import CredentialStoreError
 from .external_sources import inventory_rows
 from .gjresearch_equities import fetch_closing_quotes, fetch_equity
+from .provider_http import (
+    build_httpx_client_kwargs,
+    log_provider_http_failure,
+    sanitize_http_error,
+)
 from .providers import MAX_RESPONSE_BYTES, MAX_ROWS, ProviderError, Result
 
 log = get_logger(__name__)
@@ -568,11 +574,13 @@ async def _call_mcp(
     async with (
         asyncio.timeout(timeout),
         httpx.AsyncClient(
-            transport=transport,
-            timeout=timeout,
-            trust_env=False,
-            follow_redirects=False,
-            headers={"Authorization": "Bearer " + token},
+            **build_httpx_client_kwargs(
+                timeout=float(timeout),
+                transport=transport,
+                headers={"Authorization": "Bearer " + token},
+                follow_redirects=False,
+                strip_proxy=True,
+            )
         ) as http,
         streamable_http_client(ENDPOINT, http_client=http) as (read, write),  # type: ignore[arg-type]
         ClientSession(read, write) as session,
@@ -635,6 +643,7 @@ async def fetch(
     connections: Any = None,
 ) -> Result:
     """Execute a read-only GJ-Research MCP query with strict PIT and size gates."""
+    started = time.perf_counter()
     result = Result(provider_id=SOURCE, source_url=ENDPOINT)
     if (
         query.capability == "external_data"
@@ -800,8 +809,11 @@ async def fetch(
         result.limitations.insert(0, code)
         log.warning(
             "gjresearch_query_failed",
+            provider=SOURCE,
             capability=query.capability,
             code=code,
+            error_code=str(sanitize_http_error(exc)),
+            duration_ms=round((time.perf_counter() - started) * 1000, 1),
             error_type=type(exc).__name__,
         )
     return result
@@ -812,6 +824,7 @@ async def verify_gjresearch_authorization(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
     """Verify ext_gjresearch API key with bounded handshake and root catalog browse only."""
+    started = time.perf_counter()
     try:
         if connections is None:
             raise ProviderError("gjresearch_credential_missing")
@@ -821,11 +834,13 @@ async def verify_gjresearch_authorization(
         async with (
             asyncio.timeout(VERIFY_TIMEOUT_SECONDS),
             httpx.AsyncClient(
-                transport=transport,
-                timeout=VERIFY_TIMEOUT_SECONDS,
-                trust_env=False,
-                follow_redirects=False,
-                headers={"Authorization": "Bearer " + token},
+                **build_httpx_client_kwargs(
+                    timeout=float(VERIFY_TIMEOUT_SECONDS),
+                    transport=transport,
+                    headers={"Authorization": "Bearer " + token},
+                    follow_redirects=False,
+                    strip_proxy=True,
+                )
             ) as http,
             streamable_http_client(ENDPOINT, http_client=http) as (read, write),  # type: ignore[arg-type]
             ClientSession(read, write) as session,
@@ -847,8 +862,15 @@ async def verify_gjresearch_authorization(
         ValueError,
         TypeError,
         ExceptionGroup,
-    ):
-        log.warning("gjresearch_verify_failed", source_id=SOURCE)
+    ) as exc:
+        log_provider_http_failure(
+            log,
+            "gjresearch_verify_failed",
+            provider=SOURCE,
+            exc=exc,
+            started_at=started,
+            source_id=SOURCE,
+        )
         raise StoreError(
             "国金金工 GJ-Research MCP 授权未验证，请核对 API Key 或网络连接",
             "source_authorization_unverified",
