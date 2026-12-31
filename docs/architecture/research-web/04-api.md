@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+策略研究（RSI Wave 11）在 `/api/research/research-drafts` 前缀下新增 8 条按会话身份严格隔离的接口（静态路由全部注册在 `/{draft_id}` 之前，避免 `"rsi"` 被误匹配为草稿编号）：`GET/POST /api/research/research-drafts/rsi/forecasts` 与 `POST /api/research/research-drafts/rsi/forecasts/{forecast_id}/settle`（追加式基本面预测与核销，重复核销返回 409）；`GET /api/research/research-drafts/rsi/evolution/summary`、`POST /api/research/research-drafts/rsi/evolution/distill`、`POST /api/research/research-drafts/rsi/evolution/components` 与 `PATCH /api/research/research-drafts/rsi/evolution/components/{component_id}`（L2 资产蒸馏/登记/生命周期流转与只读 L3 进展统计）；以及 100% 只读的 `GET /api/research/research-drafts/{draft_id}/rsi/prelive-readiness`（A03–A20 实盘前门禁与 JSON/Markdown 月度审计包）。
+
 普通会话查询、读取和冻结复核当前同步状态。停用同步返回 `409 knowledge_sync_disabled`，远端资料库撤权返回 `403 knowledge_library_access_revoked`。已停用的文档不能用旧回执读取或冻结，返回 `409 knowledge_document_not_ready`。
 
 `GET` 和 `PUT /api/research/projects/{project_id}/plan?mode=claw` 分别恢复和保存长期项目计划，模式也可取 `fingpt`。首次写入提供 `revision=0`、`goal` 和 `owner`。`GET /api/server/system/retention` 仅向管理员返回汇总，未配置清单时仅复用当前账号有效的配额用量估计，清单与候选容量为 null，缺少估计时返回 503。知识库冻结回执不含当前研究摘录，读取证据与下载原件分别复核授权。

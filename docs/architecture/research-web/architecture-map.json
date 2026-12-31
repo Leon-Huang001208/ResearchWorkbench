@@ -8608,6 +8608,62 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/research-drafts/rsi/forecasts",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi/forecasts",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/rsi/forecasts",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi/forecasts",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/rsi/forecasts/{forecast_id}/settle",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi/forecasts/{forecast_id}/settle",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/research-drafts/rsi/evolution/summary",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi/evolution/summary",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/rsi/evolution/distill",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi/evolution/distill",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/rsi/evolution/components",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi/evolution/components",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/research-drafts/rsi/evolution/components/{component_id}",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi/evolution/components/{component_id}",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/research-drafts/{draft_id}/rsi/prelive-readiness",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/{draft_id}/rsi/prelive-readiness",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/research-drafts/{draft_id}/rsi/backtest/vehicles",
       "source": "app/research_web/research_draft_routes.py",
       "declaredPath": "/{draft_id}/rsi/backtest/vehicles",

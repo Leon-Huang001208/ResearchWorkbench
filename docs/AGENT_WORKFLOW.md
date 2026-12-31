@@ -1,6 +1,6 @@
 # Agent 任务路由指南
 
-> **2026-12-26 P1 E2E 登记**：新增零联网全生产接线 E2E `tests/research_web/test_p1_production_e2e_journeys.py`（R9/R32/R33/R34），登记至分片/权重/范围与治理测试（359→360），不改分片配额门禁。
+> **2026-12-31/26 路由登记**：RSI Wave 11 4 项测试（`test_rsi_{forecast_ledger,evolution_center,prelive_readiness,wave11_routes}.py`，389→393）及 P1 E2E `test_p1_production_e2e_journeys.py` 登记至分片/权重与治理测试，不改分片配额门禁。
 
 > **2026-12-19/16/13 路由登记**：`test_commodity_and_derivatives.py` 登记至分片/范围/权重；`.github/workflows/project-constraints.yml` 接入分层/文档/依赖门禁并回填全部权重；`scripts/verify_mcp_harness_pit_e2e.py` 映射至 `test_mcp_harness_pit_tools.py`（缺 `RWB_HARNESS_PAT` 标 `MANUAL_REQUIRED`）。
 

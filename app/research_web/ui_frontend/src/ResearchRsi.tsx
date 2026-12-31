@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { Badge, Button, StatusBanner } from './components';
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { Badge, Button, StateView, StatusBanner } from './components';
 import { resolveCurrentAccountId } from './device-prefs';
 import { ShellIcon } from './icons';
 import {
@@ -34,6 +34,80 @@ import { rsiStages, stageUrl, type Stage } from './rsi-navigation';
 import './styles/research-rsi.css';
 import './styles/rsi-workbench-m2m4.css';
 import './styles/rsi-workbench-m5m7.css';
+
+const LazyRsiForecastLedgerPanel = lazy(() => import('./rsi/RsiForecastLedgerPanel'));
+const LazyRsiEvolutionCenterPanel = lazy(() =>
+  import('./rsi/RsiEvolutionCenterPanel').then(m => ({ default: m.RsiEvolutionCenterPanel })),
+);
+const LazyRsiPreliveReadinessPanel = lazy(() => import('./rsi/RsiPreliveReadinessPanel'));
+
+type Wave11SubView = 'workflow' | 'forecasts' | 'evolution' | 'prelive';
+
+function parseWave11SubView(raw: string, hasProject: boolean): Wave11SubView {
+  if (raw === 'forecasts' || raw === 'evolution') return raw;
+  if (raw === 'prelive' && hasProject) return 'prelive';
+  return 'workflow';
+}
+
+async function wave11FetchJson<T>(rawPath: string, init?: RequestInit): Promise<T> {
+  const subPath = rawPath.replace(/^\/api\/(?:research\/)?research-drafts/, '');
+  const method = (init?.method ?? 'GET').toUpperCase();
+  let body: object | undefined;
+  if (typeof init?.body === 'string' && init.body.trim()) {
+    body = JSON.parse(init.body) as object;
+  } else if (init?.body && typeof init.body === 'object') {
+    body = init.body as object;
+  } else if (method !== 'GET' && method !== 'HEAD') {
+    body = {};
+  }
+  const controller = new AbortController();
+  const signal = init?.signal ?? controller.signal;
+  return request<T>(subPath, signal, body, method);
+}
+
+function Wave11SubNav({
+  active,
+  hasProject,
+  onSelect,
+}: {
+  active: Wave11SubView;
+  hasProject: boolean;
+  onSelect: (next: Wave11SubView) => void;
+}) {
+  const tabs: ReadonlyArray<{ id: Wave11SubView; label: string }> = hasProject
+    ? [
+        { id: 'workflow', label: '研究主流程' },
+        { id: 'forecasts', label: '预测账本' },
+        { id: 'evolution', label: '进化中心' },
+        { id: 'prelive', label: '实盘自检' },
+      ]
+    : [
+        { id: 'workflow', label: '研究主流程' },
+        { id: 'forecasts', label: '预测账本' },
+        { id: 'evolution', label: '进化中心' },
+      ];
+  return (
+    <nav className="rsi-wave11-subnav" role="tablist" aria-label="策略研究视图" data-rsi-wave11-subnav="">
+      {tabs.map(tab => {
+        const selected = active === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            className="rsi-wave11-subnav-tab"
+            aria-selected={selected}
+            data-active={selected ? 'true' : undefined}
+            data-rsi-wave11-tab={tab.id}
+            onClick={() => onSelect(tab.id)}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
 
 const controlsPath = '/rsi-controls';
 const inbox = '/review-inbox';
@@ -354,7 +428,17 @@ function ReviewStageSummary({ snapshot, isInbox }: { snapshot: Snapshot; isInbox
   );
 }
 
-function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: string }) {
+function Research({
+  stage,
+  scope,
+  path,
+  onOpenPrelive,
+}: {
+  stage: Stage;
+  scope: Scope;
+  path: string;
+  onOpenPrelive?: () => void;
+}) {
   const { data, state, setData, reload } = useRead<Snapshot | Restricted>(path, scope);
   const [message, setMessage] = useState('');
   const [workbenchError, setWorkbenchError] = useState('');
@@ -925,6 +1009,21 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
                   <span>模拟运行操作</span>
                 </button>
               ) : null}
+              {!reviewer && (stage === 'simulation' || stage === 'improvement') && onOpenPrelive ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-open-prelive=""
+                  onClick={e => {
+                    onOpenPrelive();
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="listChecks" className="ui-icon" />
+                  <span>实盘前自检</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 role="menuitem"
@@ -1129,14 +1228,32 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
       manualFallback={manualBacktestForm}
     />}
     {stage === 'simulation' && <>
+      {onOpenPrelive ? (
+        <div className="rsi-wave11-inline-jump">
+          <Button size="sm" variant="ghost" data-rsi-prelive-quick-link="" onClick={onOpenPrelive}>
+            <ShellIcon name="listChecks" className="ui-icon" />
+            查看实盘前自检（A03–A20 门禁与月度审计包）
+          </Button>
+        </div>
+      ) : null}
       <RsiSimulationCockpit snapshot={data} controlsUrl={stageUrl('controls')} onRefresh={reload} />
       <ObservationSummary view={data} />
     </>}
-    {stage === 'improvement' && <RsiImprovementCard
-      snapshot={data}
-      improveRecord={usable.find(r => r.action === 'improve')}
-      correctRecord={usable.find(r => r.action === 'correct')}
-    />}
+    {stage === 'improvement' && <>
+      {onOpenPrelive ? (
+        <div className="rsi-wave11-inline-jump">
+          <Button size="sm" variant="ghost" data-rsi-prelive-quick-link="" onClick={onOpenPrelive}>
+            <ShellIcon name="listChecks" className="ui-icon" />
+            查看实盘前自检（核验改进隔离与模拟观察进度）
+          </Button>
+        </div>
+      ) : null}
+      <RsiImprovementCard
+        snapshot={data}
+        improveRecord={usable.find(r => r.action === 'improve')}
+        correctRecord={usable.find(r => r.action === 'correct')}
+      />
+    </>}
 
     {!available.length && <StatusBanner tone="warning">{data.controls?.research_paused ? '研究已暂停，请核对全局与项目停止状态。' : prerequisite[stage]}</StatusBanner>}
 
@@ -1235,16 +1352,71 @@ export function ResearchRsi({ hash }: { hash: string }) {
   const review = stage === 'inbox';
   const id = get(review ? 'assignment_id' : 'draft_id');
   const path = review ? `${inbox}/${encodeURIComponent(id)}` : `/${encodeURIComponent(id)}/rsi`;
-  if (!Object.hasOwn(rsiStages, stage)) return <a href={projects}>返回研究项目</a>;
   const hasProject = stage !== 'controls' && Boolean(id && !['.', '..'].includes(id));
-  return <div key={JSON.stringify(scope)} className="rwb-ops-stack rwb-sp-ops-editorial rwb-drafts rwb-rsi" data-rsi-stage={stage} data-rsi-layout={hasProject && stage === 'evidence' ? 'split' : 'gallery'}>
+  const rawW11 = get('w11');
+  const [subView, setSubView] = useState<Wave11SubView>(() => parseWave11SubView(rawW11, hasProject));
+  useEffect(() => {
+    setSubView(parseWave11SubView(rawW11, hasProject));
+  }, [rawW11, hasProject, stage, id, account]);
+
+  if (!Object.hasOwn(rsiStages, stage)) return <a href={projects}>返回研究项目</a>;
+  const showWave11SubNav = stage !== 'controls' && !review;
+  const effectiveSubView: Wave11SubView = !showWave11SubNav
+    ? 'workflow'
+    : subView === 'prelive' && !hasProject
+      ? 'workflow'
+      : subView;
+  const layoutMode = effectiveSubView !== 'workflow'
+    ? 'gallery'
+    : hasProject && stage === 'evidence'
+      ? 'split'
+      : 'gallery';
+
+  return <div key={JSON.stringify(scope)} className="rwb-ops-stack rwb-sp-ops-editorial rwb-drafts rwb-rsi" data-rsi-stage={stage} data-rsi-layout={layoutMode} data-rsi-subview={effectiveSubView}>
     {!hasProject ? (
       <header className="rsi-stage-header">
         <h1>{rsiStages[stage]}</h1>
         <a className="rsi-header-link" href={projects}>研究项目</a>
       </header>
     ) : null}
-    {stage === 'controls' ? <StopPanel scope={scope} /> : hasProject ? <Research {...{ stage, path, scope }} />
-      : review ? <Inbox scope={scope} /> : <Projects {...{ stage, scope }} />}
+    {showWave11SubNav ? (
+      <Wave11SubNav active={effectiveSubView} hasProject={hasProject} onSelect={setSubView} />
+    ) : null}
+    {effectiveSubView === 'forecasts' ? (
+      <Suspense fallback={<StateView variant="loading" layout="table" title="加载预测账本" />}>
+        <LazyRsiForecastLedgerPanel
+          draftId={hasProject ? id : undefined}
+          accountId={account || undefined}
+          fetchJson={wave11FetchJson}
+        />
+      </Suspense>
+    ) : effectiveSubView === 'evolution' ? (
+      <Suspense fallback={<StateView variant="loading" layout="table" title="加载进化中心" />}>
+        <LazyRsiEvolutionCenterPanel
+          currentDraftId={hasProject ? id : undefined}
+          accountId={account || undefined}
+          fetchJson={wave11FetchJson}
+        />
+      </Suspense>
+    ) : effectiveSubView === 'prelive' && hasProject ? (
+      <Suspense fallback={<StateView variant="loading" layout="table" title="加载实盘前自检" />}>
+        <LazyRsiPreliveReadinessPanel
+          draftId={id}
+          accountId={account || undefined}
+          fetchJson={wave11FetchJson}
+        />
+      </Suspense>
+    ) : stage === 'controls' ? (
+      <StopPanel scope={scope} />
+    ) : hasProject ? (
+      <Research
+        {...{ stage, path, scope }}
+        onOpenPrelive={!review ? () => setSubView('prelive') : undefined}
+      />
+    ) : review ? (
+      <Inbox scope={scope} />
+    ) : (
+      <Projects {...{ stage, scope }} />
+    )}
   </div>;
 }
