@@ -184,11 +184,11 @@ test('primary rail stays independent while only the secondary session sidebar co
 
 test('desktop layout renders a real global rail and a separate mode-owned second column', async () => {
   const css = await readFile(new URL('appearance.css', root), 'utf8');
-  assert.match(css, /\.app-shell\.has-secondary[^\{]*\{[^}]*grid-template-columns:\s*68px 248px minmax\(0, 1fr\)/);
+  assert.match(css, /\.app-shell\.has-secondary[^\{]*\{[^}]*grid-template-columns:\s*4\.25rem 15\.5rem minmax\(0, 1fr\)/);
   assert.match(css, /grid-template-areas:\s*'rail sidebar top' 'rail sidebar main'/);
-  assert.match(css, /\.primary-rail\s*\{[^}]*grid-area:\s*rail[^}]*width:\s*68px|\.navigation-open \.primary-rail\s*\{[^}]*width:\s*68px/);
+  assert.match(css, /\.primary-rail\s*\{[^}]*grid-area:\s*rail[^}]*width:\s*4\.25rem|\.navigation-open \.primary-rail\s*\{[^}]*width:\s*4\.25rem/);
   assert.match(css, /\.secondary-sidebar\s*\{[^}]*grid-area:\s*sidebar/);
-  assert.match(css, /\.navigation-open \.secondary-sidebar[^\{]*\{[^}]*left:\s*68px|inset:\s*64px auto 0 68px/);
+  assert.match(css, /\.navigation-open \.secondary-sidebar[^\{]*\{[^}]*left:\s*4\.25rem|inset:\s*var\(--space-12\) auto 0 4\.25rem/);
 });
 
 test('capability tabs keep hover and pressed feedback within the underline navigation language', async () => {

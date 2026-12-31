@@ -802,17 +802,12 @@ function Workbench({
     const node = content.current;
     if (!node || (preserveFinGPT && node.querySelector('.fingpt-native-frame'))) return;
     if (lastPainted.current?.node !== node || lastPainted.current.page !== page) {
-      if (typeof DOMParser !== 'undefined') {
-        const parsedNodes = parseMarkupIntoNodes(page);
-        if (typeof node.replaceChildren === 'function') {
-          node.replaceChildren(...parsedNodes);
-        } else {
-          while (node.firstChild) node.removeChild(node.firstChild);
-          for (const child of parsedNodes) node.appendChild(child);
-        }
+      const parsedNodes = parseMarkupIntoNodes(page);
+      if (typeof node.replaceChildren === 'function') {
+        node.replaceChildren(...parsedNodes);
       } else {
-        // Minimal Node FakeDOM test harnesses lack DOMParser and parse via innerHTML.
-        node.innerHTML = page;
+        while (node.firstChild) node.removeChild(node.firstChild);
+        for (const child of parsedNodes) node.appendChild(child);
       }
       lastPainted.current = { node, page };
     }

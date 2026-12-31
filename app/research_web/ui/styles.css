@@ -662,7 +662,7 @@ textarea { resize: vertical; }
   .landing { padding-top: 4.6875rem; }
   .claw-workspace-header { padding: var(--space-5); }
 }
-@media (max-width: 760px) {
+@media (max-width: 47.5rem) {
   .app-shell, .app-shell.wide-page, .app-shell.sidebar-collapsed, .app-shell.sidebar-collapsed.wide-page { grid-template-columns: 3.5rem minmax(0, 1fr); grid-template-rows: 3.5rem minmax(0, 1fr); grid-template-areas: "top top" "rail main"; }
   .primary-rail { padding: var(--space-2) var(--space-1-5); }
   .rail-brand, .rail-link { width: 2.625rem; min-height: var(--space-10); }
@@ -843,7 +843,7 @@ textarea { resize: vertical; }
 .mcp-approval-queue article { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2-5); border: 1px solid var(--warning-line); border-radius: var(--radius-md); background: var(--surface); }
 .mcp-approval-queue article > div:first-child { display: grid; gap: 3px; min-width: 0; }
 .mcp-approval-queue article small { color: var(--muted); font-size: var(--text-3xs); overflow-wrap: anywhere; }
-@media (max-width: 760px) {
+@media (max-width: 47.5rem) {
   .capability-preview-dialog.mcp-server-dialog { width: 100vw; height: 100dvh; max-height: 100dvh; }
   .mcp-install-status, .mcp-install-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mcp-install-targets, .mcp-environment-grid { grid-template-columns: 1fr; }
@@ -896,7 +896,7 @@ textarea { resize: vertical; }
 .embedded-note-bar { margin-bottom: var(--space-2-5); color: var(--muted); font-size: var(--text-2xs); line-height: 1.5; }
 .embedded-toolbar { display: flex; align-items: center; gap: var(--space-4); height: 2.25rem; font-size: var(--text-sm); }
 .embedded-toolbar .framework-back { margin: 0; }
-.embedded-iframe-wrap { position: relative; width: 100%; height: calc(100dvh - 128px); min-height: 25rem; overflow: hidden; background: var(--surface); }
+.embedded-iframe-wrap { position: relative; width: 100%; height: calc(100dvh - 8rem); min-height: 25rem; overflow: hidden; background: var(--surface); }
 .embedded-iframe-wrap iframe { width: 100%; height: 100%; border: 0; }
 .embedded-framework .framework-hero { margin-bottom: var(--space-2-5); padding-bottom: var(--space-3); }
 .embedded-framework .framework-hero-meta { display: none; }
