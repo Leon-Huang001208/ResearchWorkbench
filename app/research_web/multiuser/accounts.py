@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import math
 import os
 import re
@@ -19,13 +20,15 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn, TypeVar
 from urllib.parse import quote
 
 from core.observability import get_logger
+
+from .collaboration_policy import build_audit_entry
 
 log = get_logger(__name__)
 _T = TypeVar("_T")
@@ -142,11 +145,23 @@ CREATE TABLE IF NOT EXISTS login_failures (
     window_start REAL NOT NULL,
     failures INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS account_audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_id TEXT NOT NULL,
+    target_user_id TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    action TEXT NOT NULL,
+    timestamp TEXT NOT NULL,
+    detail TEXT
+);
+CREATE INDEX IF NOT EXISTS account_audit_target ON account_audit_log(target_user_id, id);
 """
 
 
-_REQUIRED_TABLES = frozenset({"accounts", "sessions", "login_failures"})
-_REQUIRED_INDEXES = frozenset({"sessions_user", "accounts_email", "sessions_session_id"})
+_REQUIRED_TABLES = frozenset({"accounts", "sessions", "login_failures", "account_audit_log"})
+_REQUIRED_INDEXES = frozenset(
+    {"sessions_user", "accounts_email", "sessions_session_id", "account_audit_target"}
+)
 _ACCOUNT_MIGRATIONS = (
     ("email", "ALTER TABLE accounts ADD COLUMN email TEXT"),
     (
@@ -976,20 +991,286 @@ class AccountStore:
         return True
 
     @staticmethod
-    def _revoke_oauth(db: sqlite3.Connection, user_id: str) -> None:
+    def _revoke_oauth_with_counts(db: sqlite3.Connection, user_id: str) -> tuple[int, int]:
         # Older stores have no facade schema. Once any OAuth table exists,
         # partial/corrupt schema must fail the enclosing account transaction.
+        revoked_oauth = 0
+        revoked_mcp = 0
         exists = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name GLOB 'mcp_oauth_*' LIMIT 1"
         ).fetchone()
         if exists is not None:
-            db.execute("UPDATE mcp_oauth_grants SET revoked=1 WHERE user_id=?", (user_id,))
+            cur_grants = db.execute(
+                "UPDATE mcp_oauth_grants SET revoked=1 WHERE user_id=? AND revoked=0",
+                (user_id,),
+            )
+            revoked_oauth = max(0, int(cur_grants.rowcount or 0))
             db.execute("UPDATE mcp_oauth_requests SET consumed=1 WHERE user_id=?", (user_id,))
         pat_table = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcp_api_tokens' LIMIT 1"
         ).fetchone()
         if pat_table is not None:
-            db.execute("UPDATE mcp_api_tokens SET revoked=1 WHERE user_id=?", (user_id,))
+            cur_pats = db.execute(
+                "UPDATE mcp_api_tokens SET revoked=1 WHERE user_id=? AND revoked=0",
+                (user_id,),
+            )
+            revoked_mcp = max(0, int(cur_pats.rowcount or 0))
+        return revoked_oauth, revoked_mcp
+
+    @classmethod
+    def _revoke_oauth(cls, db: sqlite3.Connection, user_id: str) -> None:
+        cls._revoke_oauth_with_counts(db, user_id)
+
+    def _handover_team_handoff_resources(
+        self, *, actor_id: str, target_user_id: str, successor_user_id: str
+    ) -> int:
+        handoff_db = self.root / "shared" / "team-handoff-projects.sqlite3"
+        try:
+            info = handoff_db.lstat()
+        except FileNotFoundError:
+            return 0
+        if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            return 0
+        reassigned = 0
+        try:
+            with closing(sqlite3.connect(handoff_db)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                has_items = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_items' LIMIT 1"
+                ).fetchone()
+                if has_items is None:
+                    return 0
+                cols = {row[1] for row in db.execute("PRAGMA table_info(project_items)").fetchall()}
+                where_deleted = "AND deleted_at IS NULL" if "deleted_at" in cols else ""
+                rows = db.execute(
+                    f"SELECT team_id, project_id, kind, object_id FROM project_items "
+                    f"WHERE owner_id=? {where_deleted}",
+                    (target_user_id,),
+                ).fetchall()
+                if not rows:
+                    return 0
+                if "lock_version" in cols:
+                    cur = db.execute(
+                        f"UPDATE project_items SET owner_id=?, lock_version=lock_version+1 "
+                        f"WHERE owner_id=? {where_deleted}",
+                        (successor_user_id, target_user_id),
+                    )
+                else:
+                    cur = db.execute(
+                        f"UPDATE project_items SET owner_id=? WHERE owner_id=? {where_deleted}",
+                        (successor_user_id, target_user_id),
+                    )
+                reassigned = max(0, int(cur.rowcount or 0))
+                has_audit = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='handoff_audit_log' LIMIT 1"
+                ).fetchone()
+                if has_audit is not None:
+                    for row in rows:
+                        entry = build_audit_entry(
+                            actor_id=actor_id,
+                            resource=f"item:{row[0]}/{row[1]}/{row[2]}/{row[3]}",
+                            action="owner.handover",
+                            detail={
+                                "from_user_id": target_user_id,
+                                "to_user_id": successor_user_id,
+                            },
+                        )
+                        db.execute(
+                            "INSERT INTO handoff_audit_log "
+                            "(team_id, project_id, actor_id, resource, action, timestamp, detail) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (
+                                row[0],
+                                row[1],
+                                entry["actor_id"],
+                                entry["resource"],
+                                entry["action"],
+                                entry["timestamp"],
+                                json.dumps(entry.get("detail") or {}),
+                            ),
+                        )
+        except (OSError, sqlite3.Error) as exc:
+            log.warning(
+                "multiuser_offboard_team_handover_failed",
+                account_id=target_user_id,
+                error_type=type(exc).__name__,
+            )
+            raise AccountError("offboard_handover_failed", 503) from exc
+        return reassigned
+
+    def offboard_user(
+        self,
+        actor_id: str,
+        target_user_id: str,
+        *,
+        successor_user_id: str | None = None,
+        reason: str = "",
+        primary_user_id: str | None = None,
+        resource_handover: Callable[[str, str], Any] | None = None,
+    ) -> dict[str, Any]:
+        """Atomically disable account, revoke sessions/MCP tokens, audit, and hand over resources."""
+        if not isinstance(actor_id, str) or not actor_id.strip():
+            raise AccountError("invalid_actor", 400)
+        if not isinstance(reason, str):
+            raise AccountError("invalid_offboard_reason", 422)
+        clean_actor_id = actor_id.strip()[:128]
+        clean_reason = "".join(ch for ch in reason.strip() if ord(ch) >= 32 and ord(ch) != 127)[
+            :256
+        ]
+        if target_user_id == clean_actor_id:
+            raise AccountError("cannot_offboard_self", 409)
+        if primary_user_id is not None and target_user_id == primary_user_id:
+            raise AccountError("cannot_offboard_primary", 409)
+        if successor_user_id is not None and successor_user_id == target_user_id:
+            raise AccountError("invalid_successor", 422)
+
+        revoked_sessions = 0
+        revoked_oauth = 0
+        revoked_mcp = 0
+        try:
+            with self._connection(write=True, operation="offboard_user") as db:
+                if len(clean_actor_id) == 36:
+                    actor_row = self._find(db, clean_actor_id)
+                    if not actor_row["enabled"] or actor_row["role"] != "admin":
+                        raise AccountError("administrator_required", 403)
+                target_row = self._find(db, target_user_id)
+                if target_row["role"] == "admin" and target_row["enabled"]:
+                    active_admins = db.execute(
+                        "SELECT COUNT(*) FROM accounts WHERE role='admin' AND enabled=1"
+                    ).fetchone()[0]
+                    if active_admins <= 1:
+                        raise AccountError("last_active_admin", 409)
+                if successor_user_id is not None:
+                    successor_row = self._find(db, successor_user_id)
+                    if not successor_row["enabled"]:
+                        raise AccountError("successor_disabled", 409)
+
+                db.execute("UPDATE accounts SET enabled=0 WHERE id=?", (target_user_id,))
+                cur_sessions = db.execute("DELETE FROM sessions WHERE user_id=?", (target_user_id,))
+                revoked_sessions = max(0, int(cur_sessions.rowcount or 0))
+                revoked_oauth, revoked_mcp = self._revoke_oauth_with_counts(db, target_user_id)
+                buckets = [self._bucket(target_row["username"])]
+                if target_row["email"]:
+                    buckets.append(self._bucket(target_row["email"]))
+                for bucket_name in buckets:
+                    db.execute("DELETE FROM login_failures WHERE bucket=?", (bucket_name,))
+
+                audit_entry = build_audit_entry(
+                    actor_id=actor_id,
+                    resource=f"account:{target_user_id}",
+                    action="account.offboard",
+                    detail={
+                        "target_username": target_row["username"],
+                        "successor_user_id": successor_user_id,
+                        "reason": clean_reason,
+                        "revoked_sessions": revoked_sessions,
+                        "revoked_oauth_grants": revoked_oauth,
+                        "revoked_mcp_tokens": revoked_mcp,
+                    },
+                )
+                db.execute(
+                    "INSERT INTO account_audit_log "
+                    "(actor_id, target_user_id, resource, action, timestamp, detail) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        audit_entry["actor_id"],
+                        target_user_id,
+                        audit_entry["resource"],
+                        audit_entry["action"],
+                        audit_entry["timestamp"],
+                        json.dumps(audit_entry.get("detail") or {}),
+                    ),
+                )
+                disabled_account = _account(self._find(db, target_user_id))
+        except AccountError:
+            raise
+        except (OSError, ValueError) as exc:
+            self._failed(exc, operation="offboard_user")
+
+        with self._touch_lock:
+            self._last_active_touched.pop(target_user_id, None)
+
+        handover_summary: dict[str, Any] = {
+            "successor_user_id": successor_user_id,
+            "reassigned_handoff_items": 0,
+            "custom_handover": None,
+        }
+        if successor_user_id is not None:
+            handover_summary["reassigned_handoff_items"] = self._handover_team_handoff_resources(
+                actor_id=actor_id,
+                target_user_id=target_user_id,
+                successor_user_id=successor_user_id,
+            )
+            if resource_handover is not None:
+                try:
+                    handover_summary["custom_handover"] = resource_handover(
+                        target_user_id, successor_user_id
+                    )
+                except AccountError:
+                    raise
+                except Exception as exc:
+                    log.warning(
+                        "multiuser_offboard_custom_handover_failed",
+                        account_id=target_user_id,
+                        error_type=type(exc).__name__,
+                    )
+                    raise AccountError("offboard_handover_failed", 503) from exc
+
+        log.info(
+            "multiuser_account_offboarded",
+            account_id=target_user_id,
+            actor_id=actor_id,
+            successor_id=successor_user_id,
+            revoked_sessions=revoked_sessions,
+            revoked_oauth_grants=revoked_oauth,
+            revoked_mcp_tokens=revoked_mcp,
+        )
+        return {
+            "account": disabled_account.public(),
+            "offboarded_by": actor_id,
+            "successor_user_id": successor_user_id,
+            "reason": clean_reason,
+            "revoked_sessions": revoked_sessions,
+            "revoked_oauth_grants": revoked_oauth,
+            "revoked_mcp_tokens": revoked_mcp,
+            "handover": handover_summary,
+            "audit": audit_entry,
+        }
+
+    def list_audit_events(
+        self, *, target_user_id: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        bounded = max(1, min(int(limit), 500))
+
+        def _query(db: sqlite3.Connection) -> list[dict[str, Any]]:
+            if target_user_id is not None:
+                rows = db.execute(
+                    "SELECT id, actor_id, target_user_id, resource, action, timestamp, detail "
+                    "FROM account_audit_log WHERE target_user_id=? ORDER BY id DESC LIMIT ?",
+                    (target_user_id, bounded),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT id, actor_id, target_user_id, resource, action, timestamp, detail "
+                    "FROM account_audit_log ORDER BY id DESC LIMIT ?",
+                    (bounded,),
+                ).fetchall()
+            items: list[dict[str, Any]] = []
+            for row in rows:
+                item: dict[str, Any] = {
+                    "id": int(row["id"]),
+                    "actor_id": str(row["actor_id"]),
+                    "target_user_id": str(row["target_user_id"]),
+                    "resource": str(row["resource"]),
+                    "action": str(row["action"]),
+                    "timestamp": str(row["timestamp"]),
+                }
+                if row["detail"]:
+                    item["detail"] = json.loads(row["detail"])
+                items.append(item)
+            return items
+
+        return self._run_read("list_audit_events", _query)
 
     def set_enabled(self, user_id: str, enabled: bool) -> Account:
         if not isinstance(enabled, bool):

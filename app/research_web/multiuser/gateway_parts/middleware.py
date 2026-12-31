@@ -16,6 +16,7 @@ from ...shared_reports import SharedReportsError
 from ...shared_templates import SharedTemplatesError
 from ...shared_watchlists import SharedWatchlistsError
 from ..accounts import AccountError
+from ..collaboration_policy import REQUEST_ID_HEADER, resolve_request_id
 from ..data_bridge import DataBridgeError
 from ..fingpt import MACHINE as FINGPT_MACHINE
 from .context import GatewayContext, gateway_facade
@@ -66,6 +67,13 @@ def register_boundary_middleware(app: FastAPI, ctx: GatewayContext) -> None:
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
+        request_id = resolve_request_id(request.headers.get("x-request-id"))
+        request.state.request_id = request_id
+        response = await _boundary_dispatch(request, call_next)
+        response.headers[REQUEST_ID_HEADER] = request_id
+        return response
+
+    async def _boundary_dispatch(request: Request, call_next):
         if ctx.deployment_fenced() and request.url.path != "/api/server/health":
             gw.log.info("multiuser_deployment_fenced")
             return gw.error("server_maintenance", 503)
