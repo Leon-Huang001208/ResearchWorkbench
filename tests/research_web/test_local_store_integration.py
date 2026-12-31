@@ -3146,3 +3146,634 @@ def test_search_lake_assets_cached_supports_full_cjk_pinyin_and_polyphonic(tmp_p
         assert avg_ms < 1.0, f"Expected <1ms cached pinyin lookup, got {avg_ms:.3f}ms"
     finally:
         reader.close()
+
+
+# ---------------------------------------------------------------------------
+# Wave 5 Track D: storage split + RO pragmas + multi-table EXPLAIN + columnar + bootstrap + backup
+# ---------------------------------------------------------------------------
+
+
+def test_w5_storage_split_exports_ro_pragmas_and_partition_composite_indexes(
+    tmp_path: Path,
+) -> None:
+    """Verify storage.py split preserves exports, tunes RO SQLite PRAGMAs, and uses composite indexes."""
+    import sqlite3
+
+    from app.research_web.local_store import storage as storage_mod
+
+    for attr in (
+        "LocalDataStore",
+        "_CATALOG_DDL",
+        "_PARTITION_DDL",
+        "_TABLE_PK_COLS",
+        "_TABLE_DATE_COL",
+        "_TABLE_SCOPE_COL",
+        "_TABLE_ALL_COLS",
+        "_open_ro_sqlite",
+        "_open_rw_sqlite",
+        "_atomic_write_bytes",
+        "_dir_size_bytes",
+        "_utc_now_iso",
+    ):
+        assert hasattr(storage_mod, attr), f"missing_export:{attr}"
+
+    store = LocalDataStore(tmp_path / "w5_store", require_workdisk=False)
+    store.initialize()
+
+    # Verify RO connection tuning PRAGMAs on catalog.sqlite3
+    with storage_mod._open_ro_sqlite(store.catalog_path) as ro_conn:
+        cache_sz = int(ro_conn.execute("PRAGMA cache_size").fetchone()[0])
+        temp_st = int(ro_conn.execute("PRAGMA temp_store").fetchone()[0])
+        q_only = int(ro_conn.execute("PRAGMA query_only").fetchone()[0])
+        assert cache_sz < 0  # KiB negative notation
+        assert temp_st == 2  # MEMORY
+        assert q_only == 1
+
+        # Catalog composite indexes: sync_gaps & sync_runs -> zero SCAN
+        plan_gaps = "\n".join(
+            str(r[-1])
+            for r in ro_conn.execute(
+                "EXPLAIN QUERY PLAN SELECT dataset_id, scope_key, missing_date "
+                "FROM sync_gaps WHERE dataset_id = ? AND state = 'open' "
+                "ORDER BY missing_date ASC, scope_key ASC LIMIT 20",
+                ("market_quotes_indices.stock_daily.none",),
+            ).fetchall()
+        )
+        assert "SEARCH sync_gaps USING" in plan_gaps, plan_gaps
+        assert "SCAN sync_gaps" not in plan_gaps, plan_gaps
+
+        plan_runs = "\n".join(
+            str(r[-1])
+            for r in ro_conn.execute(
+                "EXPLAIN QUERY PLAN SELECT * FROM sync_runs ORDER BY started_at DESC LIMIT 20"
+            ).fetchall()
+        )
+        assert "idx_sync_runs_started" in plan_runs, plan_runs
+
+    # Verify partition composite indexes across core partition tables -> zero SCAN
+    part_db = tmp_path / "w5_partition_plans.sqlite3"
+    pconn = sqlite3.connect(part_db)
+    try:
+        for tbl in (
+            "bars_daily",
+            "adjustment_factors",
+            "bars_minute",
+            "financial_records",
+            "fund_records",
+            "macro_series",
+            "text_items",
+        ):
+            pconn.executescript(storage_mod._PARTITION_DDL[tbl])
+
+        partition_checks = [
+            (
+                "bars_daily",
+                "SELECT * FROM bars_daily WHERE dataset_id=? AND symbol=? AND trade_date>=? ORDER BY trade_date ASC",
+                ("ds1", "600519.SH", "2026-01-01"),
+            ),
+            (
+                "adjustment_factors",
+                "SELECT * FROM adjustment_factors WHERE dataset_id=? AND symbol=? AND trade_date>=? ORDER BY trade_date ASC",
+                ("ds1", "600519.SH", "2026-01-01"),
+            ),
+            (
+                "bars_minute",
+                "SELECT * FROM bars_minute WHERE dataset_id=? AND symbol=? AND trade_date>=? ORDER BY bar_ts ASC",
+                ("ds1", "600519.SH", "2026-01-01"),
+            ),
+            (
+                "financial_records",
+                "SELECT * FROM financial_records WHERE dataset_id=? AND symbol=? AND business_date>=? ORDER BY business_date ASC",
+                ("ds1", "600519.SH", "2025-01-01"),
+            ),
+            (
+                "fund_records",
+                "SELECT * FROM fund_records WHERE dataset_id=? AND fund_code=? AND business_date>=? ORDER BY business_date ASC",
+                ("ds1", "510300.SH", "2026-01-01"),
+            ),
+            (
+                "macro_series",
+                "SELECT * FROM macro_series WHERE dataset_id=? AND series_key=? AND business_date>=? ORDER BY business_date ASC",
+                ("ds1", "CPI", "2025-01-01"),
+            ),
+            (
+                "text_items",
+                "SELECT * FROM text_items WHERE dataset_id=? AND symbol=? AND business_date>=? ORDER BY business_date ASC",
+                ("ds1", "600519.SH", "2026-01-01"),
+            ),
+        ]
+        for tbl, sql, params in partition_checks:
+            plan = "\n".join(
+                str(r[-1]) for r in pconn.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()
+            )
+            assert f"SEARCH {tbl} USING" in plan, f"{tbl}: {plan}"
+            assert f"SCAN {tbl}" not in plan, f"{tbl}: {plan}"
+    finally:
+        pconn.close()
+
+
+def test_w5_multi_table_six_core_lake_explain_query_plan_zero_scan(tmp_path: Path) -> None:
+    """Offline EXPLAIN QUERY PLAN regression asserting SEARCH ... USING (zero SCAN) across all 6 core lake tables."""
+    import sqlite3
+
+    db_path = tmp_path / "six_core_lake.sqlite3"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+            CREATE TABLE bars_daily_raw (
+                symbol TEXT NOT NULL,
+                trade_date TEXT NOT NULL,
+                asset_type TEXT NOT NULL DEFAULT 'stock',
+                open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+                available_at TEXT NOT NULL,
+                source TEXT NOT NULL,
+                PRIMARY KEY (symbol, trade_date)
+            );
+            CREATE INDEX idx_bars_daily_raw_date ON bars_daily_raw(trade_date);
+            CREATE INDEX idx_bars_daily_raw_type_date ON bars_daily_raw(asset_type, trade_date);
+
+            CREATE TABLE financial_records_pit (
+                symbol TEXT NOT NULL,
+                business_date TEXT NOT NULL,
+                available_at TEXT NOT NULL,
+                report_type TEXT NOT NULL,
+                metric_key TEXT NOT NULL DEFAULT 'summary',
+                roe_avg REAL,
+                source TEXT NOT NULL,
+                PRIMARY KEY (symbol, business_date, report_type, metric_key, available_at)
+            );
+            CREATE INDEX idx_fin_records_pit_sym_avail ON financial_records_pit(symbol, available_at);
+            CREATE VIEW financials_pit AS
+                SELECT symbol, business_date AS stat_date, available_at, report_type, roe_avg, source
+                FROM financial_records_pit;
+
+            CREATE TABLE dim_assets (
+                symbol TEXT PRIMARY KEY,
+                code TEXT NOT NULL,
+                name TEXT NOT NULL,
+                asset_type TEXT NOT NULL DEFAULT 'stock',
+                exchange TEXT NOT NULL,
+                tag TEXT,
+                as_of_date TEXT NOT NULL,
+                source TEXT NOT NULL
+            );
+            CREATE INDEX idx_dim_assets_type ON dim_assets(asset_type, exchange);
+            CREATE INDEX idx_dim_assets_tag ON dim_assets(tag);
+
+            CREATE TABLE fund_records_pit (
+                symbol TEXT NOT NULL,
+                business_date TEXT NOT NULL,
+                available_at TEXT NOT NULL,
+                record_type TEXT NOT NULL,
+                item_key TEXT NOT NULL DEFAULT 'default',
+                unit_nav REAL,
+                source TEXT NOT NULL,
+                PRIMARY KEY (symbol, business_date, record_type, item_key)
+            );
+
+            CREATE TABLE holders_events_pit (
+                symbol TEXT NOT NULL,
+                business_date TEXT NOT NULL,
+                available_at TEXT NOT NULL,
+                record_type TEXT NOT NULL DEFAULT 'holder_count',
+                holder_name TEXT NOT NULL DEFAULT '__ALL__',
+                holder_count REAL,
+                source TEXT NOT NULL,
+                PRIMARY KEY (symbol, business_date, record_type, holder_name)
+            );
+            CREATE INDEX idx_holders_pit_sym_avail ON holders_events_pit(symbol, available_at);
+
+            CREATE TABLE industry_membership_pit (
+                index_code TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                effective_from TEXT NOT NULL,
+                effective_to TEXT,
+                business_date TEXT NOT NULL,
+                available_at TEXT NOT NULL,
+                weight REAL,
+                source TEXT NOT NULL,
+                PRIMARY KEY (index_code, symbol, effective_from)
+            );
+            CREATE INDEX idx_ind_member_sym ON industry_membership_pit(symbol, effective_from);
+            """)
+
+        # Seed diverse rows across asset types/exchanges/indexes so ANALYZE mirrors real cardinality
+        asset_variants = [
+            ("stock", "SH", "core"),
+            ("stock", "SZ", "growth"),
+            ("etf", "SH", "etf_broad"),
+            ("etf", "SZ", "etf_sector"),
+            ("index", "CSI", "benchmark"),
+            ("bond", "SH", "cb"),
+        ]
+        index_codes = ("000300.SH", "000905.SH", "000852.SH", "399006.SZ", "801010.SI")
+        for i in range(1, 31):
+            sym = f"600{i:03d}.SH"
+            d = f"2026-03-{(i % 20) + 1:02d}"
+            atype, exch, tag = asset_variants[(i - 1) % len(asset_variants)]
+            idx_code = index_codes[(i - 1) % len(index_codes)]
+            conn.execute(
+                "INSERT INTO bars_daily_raw VALUES (?,?, ?, 10,11,9,10.5, ?, 'test')",
+                (sym, d, atype, d),
+            )
+            conn.execute(
+                "INSERT INTO financial_records_pit VALUES (?,?, ?, 'profit', 'summary', 0.18, 'test')",
+                (sym, "2025-12-31", "2026-03-20"),
+            )
+            conn.execute(
+                "INSERT INTO dim_assets VALUES (?,?,?, ?, ?, ?, ?, 'test')",
+                (sym, f"600{i:03d}", f"Asset{i}", atype, exch, tag, d),
+            )
+            conn.execute(
+                "INSERT INTO fund_records_pit VALUES (?, ?, ?, 'nav', 'default', 1.25, 'test')",
+                (f"510{i:03d}.SH", d, d),
+            )
+            conn.execute(
+                "INSERT INTO fund_records_pit VALUES (?, ?, ?, 'holdings', '600519.SH', 0.08, 'test')",
+                (f"510{i:03d}.SH", d, d),
+            )
+            conn.execute(
+                "INSERT INTO holders_events_pit VALUES (?, ?, ?, 'holder_count', '__ALL__', 50000, 'test')",
+                (sym, "2025-12-31", "2026-03-20"),
+            )
+            conn.execute(
+                "INSERT INTO industry_membership_pit VALUES (?, ?, '2025-01-01', NULL, ?, ?, 0.04, 'test')",
+                (idx_code, sym, d, d),
+            )
+        conn.execute("ANALYZE")
+
+        cases = [
+            (
+                "bars_daily_raw",
+                "SELECT symbol, trade_date, close FROM bars_daily_raw WHERE symbol = ? AND trade_date >= ?",
+                ("600001.SH", "2026-03-01"),
+            ),
+            (
+                "bars_daily_raw",
+                "SELECT MAX(trade_date) FROM bars_daily_raw WHERE asset_type = ?",
+                ("stock",),
+            ),
+            (
+                "financial_records_pit",
+                "SELECT symbol, stat_date, roe_avg FROM financials_pit WHERE symbol = ? AND available_at <= ?",
+                ("600001.SH", "2026-03-25"),
+            ),
+            (
+                "dim_assets",
+                "SELECT symbol, name FROM dim_assets WHERE asset_type = ? AND exchange = ?",
+                ("stock", "SH"),
+            ),
+            (
+                "dim_assets",
+                "SELECT symbol, name FROM dim_assets WHERE tag = ?",
+                ("core",),
+            ),
+            (
+                "fund_records_pit",
+                (
+                    "SELECT symbol, business_date, unit_nav FROM fund_records_pit "
+                    "WHERE symbol = ? AND business_date >= ? AND record_type = 'nav'"
+                ),
+                ("510001.SH", "2026-03-01"),
+            ),
+            (
+                "fund_records_pit",
+                (
+                    "SELECT symbol, item_key, unit_nav FROM fund_records_pit "
+                    "WHERE symbol = ? AND business_date >= ? AND record_type = 'holdings'"
+                ),
+                ("510001.SH", "2026-03-01"),
+            ),
+            (
+                "holders_events_pit",
+                "SELECT symbol, holder_count FROM holders_events_pit WHERE symbol = ? AND available_at <= ?",
+                ("600001.SH", "2026-03-25"),
+            ),
+            (
+                "industry_membership_pit",
+                "SELECT symbol, weight FROM industry_membership_pit WHERE index_code = ?",
+                ("000300.SH",),
+            ),
+            (
+                "industry_membership_pit",
+                "SELECT index_code, weight FROM industry_membership_pit WHERE symbol = ? AND effective_from <= ?",
+                ("600001.SH", "2026-03-25"),
+            ),
+        ]
+        for table_name, sql, params in cases:
+            plan = "\n".join(
+                str(r[-1]) for r in conn.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()
+            )
+            assert f"SEARCH {table_name} USING" in plan, f"{table_name}: {plan}"
+            assert f"SCAN {table_name}" not in plan, f"{table_name}: {plan}"
+    finally:
+        conn.close()
+
+
+def test_w5_preview_columnar_format_and_asset_bootstrap_bff(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify `?format=columnar` preview contract and `GET /api/research/assets/{symbol}/bootstrap` BFF."""
+    import sqlite3
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+
+    from app.research_web.asset_routes import router as asset_router
+    from app.research_web.local_store.routes import router as local_store_router
+
+    # Build a small realistic Option-A SQLite lake in tmp_path
+    lake_root = tmp_path / "w5_bff_lake"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+            CREATE TABLE data_catalog (
+                table_name TEXT PRIMARY KEY,
+                layer TEXT NOT NULL,
+                row_count INTEGER DEFAULT 0
+            );
+            CREATE TABLE dim_assets (
+                symbol TEXT PRIMARY KEY,
+                code TEXT NOT NULL,
+                name TEXT NOT NULL,
+                asset_type TEXT NOT NULL DEFAULT 'stock',
+                exchange TEXT NOT NULL,
+                board_type TEXT DEFAULT 'MAIN',
+                sector_sw1 TEXT,
+                list_date TEXT,
+                as_of_date TEXT NOT NULL,
+                source TEXT NOT NULL
+            );
+            CREATE TABLE bars_daily_raw (
+                symbol TEXT NOT NULL,
+                trade_date TEXT NOT NULL,
+                asset_type TEXT NOT NULL DEFAULT 'stock',
+                open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+                preclose REAL, volume REAL, amount REAL, turnover_rate_pct REAL, pct_chg REAL,
+                pe_ttm REAL, pb_mrq REAL, ps_ttm REAL,
+                is_st INTEGER NOT NULL DEFAULT 0,
+                available_at TEXT NOT NULL,
+                pit_basis TEXT NOT NULL DEFAULT 'vendor_native',
+                source TEXT NOT NULL,
+                extra_json TEXT,
+                PRIMARY KEY (symbol, trade_date)
+            );
+            """)
+        conn.execute("INSERT INTO data_catalog VALUES ('bars_daily_raw', 'bronze', 2)")
+        conn.execute(
+            "INSERT INTO dim_assets VALUES "
+            "('600519.SH', '600519', '贵州茅台', 'stock', 'SH', 'MAIN', '食品饮料', '2001-08-27', '2026-12-30', 'test')"
+        )
+        conn.executemany(
+            "INSERT INTO bars_daily_raw VALUES (?,?, 'stock', ?, ?, ?, ?, ?, 10000, 15000000, 0.3, 1.2, 24.5, 7.8, 10.2, 0, ?, 'vendor_native', 'baostock', NULL)",
+            [
+                ("600519.SH", "2026-12-29", 1500.0, 1520.0, 1495.0, 1510.0, 1498.0, "2026-12-29"),
+                ("600519.SH", "2026-12-30", 1512.0, 1535.0, 1508.0, 1530.0, 1510.0, "2026-12-30"),
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    reader = LocalDataReader(
+        LocalDataStore(tmp_path / "legacy_unused", require_workdisk=False),
+        lake_root=lake_root,
+        require_workdisk=False,
+    )
+    fake_store = SimpleNamespace(
+        data={
+            "watchlists": {
+                "wl-core": {
+                    "id": "wl-core",
+                    "name": "核心观察池",
+                    "order": 0,
+                    "updated_at": 100,
+                    "items": [
+                        {"asset": "600519.SH", "asset_type": "stock", "name": "贵州茅台"},
+                    ],
+                },
+                "wl-other": {
+                    "id": "wl-other",
+                    "name": "其他池",
+                    "order": 1,
+                    "updated_at": 90,
+                    "items": [
+                        {"asset": "000001.SZ", "asset_type": "stock", "name": "平安银行"},
+                    ],
+                },
+            }
+        }
+    )
+
+    from app.research_web.mcp_facade import pit_research_bridge as pit_bridge
+
+    monkeypatch.setattr(
+        pit_bridge,
+        "pit_diagnose_stock",
+        lambda sym: {
+            "available": True,
+            "found": True,
+            "symbol": sym,
+            "name": "贵州茅台",
+            "sector": "食品饮料",
+            "seven_dim_resonance": {"total_score": 82.5},
+        },
+    )
+
+    app = FastAPI()
+    app.include_router(local_store_router)
+    app.include_router(asset_router)
+    app.state.research = SimpleNamespace(
+        local_reader=reader,
+        local_sync=None,
+        store=fake_store,
+        logic=None,
+    )
+
+    try:
+        client = TestClient(app)
+
+        # 1. Default preview (?format omitted / format=records) remains 100% backward compatible
+        r_rec = client.get("/api/research/data/local-store/datasets/bars_daily_raw/preview?limit=2")
+        assert r_rec.status_code == 200
+        body_rec = r_rec.json()
+        assert body_rec["dataset_id"] == "bars_daily_raw"
+        assert "format" not in body_rec
+        assert isinstance(body_rec["rows"], list) and isinstance(body_rec["rows"][0], dict)
+        assert body_rec["sampled_count"] == 2
+
+        # 2. Compact ?format=columnar returns list[list[Any]] matching columns order + format="columnar"
+        r_col = client.get(
+            "/api/research/data/local-store/datasets/bars_daily_raw/preview?limit=2&format=columnar"
+        )
+        assert r_col.status_code == 200
+        body_col = r_col.json()
+        assert body_col["format"] == "columnar"
+        assert body_col["dataset_id"] == "bars_daily_raw"
+        assert body_col["columns"] == body_rec["columns"]
+        assert body_col["column_types"] == body_rec["column_types"]
+        assert body_col["total_count"] == body_rec["total_count"]
+        assert body_col["sampled_count"] == 2
+        assert "parquet_synced_at" in body_col
+        assert isinstance(body_col["rows"][0], list)
+        assert len(body_col["rows"][0]) == len(body_col["columns"])
+        # Reconstructing dict from columnar matches records exactly!
+        reconstructed = [
+            dict(zip(body_col["columns"], row, strict=True)) for row in body_col["rows"]
+        ]
+        assert reconstructed == body_rec["rows"]
+
+        # Cache isolation: records format still returns list[dict] after columnar request
+        r_rec2 = client.get(
+            "/api/research/data/local-store/datasets/bars_daily_raw/preview?limit=2&format=records"
+        )
+        assert r_rec2.status_code == 200
+        assert isinstance(r_rec2.json()["rows"][0], dict)
+
+        # Invalid format rejected cleanly with 422
+        r_bad_fmt = client.get(
+            "/api/research/data/local-store/datasets/bars_daily_raw/preview?format=xml"
+        )
+        assert r_bad_fmt.status_code == 422
+
+        # 3. GET /api/research/assets/{symbol}/bootstrap full aggregation (accepts bare 6-digit code)
+        r_boot = client.get("/api/research/assets/600519/bootstrap")
+        assert r_boot.status_code == 200
+        boot = r_boot.json()
+        assert boot["symbol"] == "600519.SH"
+        assert boot["requested_symbol"] == "600519"
+        assert boot["fields"] == ["bars", "pit", "watchlist"]
+        assert boot["bars"]["available"] is True
+        assert boot["bars"]["found"] is True
+        assert boot["bars"]["latest_bar"]["trade_date"] == "2026-12-30"
+        assert boot["bars"]["latest_bar"]["close"] == 1530.0
+        assert boot["bars"]["coverage"] == {
+            "start_date": "2026-12-29",
+            "end_date": "2026-12-30",
+            "bar_count": 2,
+        }
+        assert boot["bars"]["asset_meta"]["name"] == "贵州茅台"
+        assert boot["pit"]["available"] is True
+        assert boot["pit"]["found"] is True
+        assert "specialist_committee" in boot["pit"]
+        assert boot["watchlist"]["in_watchlist"] is True
+        assert boot["watchlist"]["count"] == 1
+        assert boot["watchlist"]["watchlists"][0]["watchlist_id"] == "wl-core"
+
+        # 4. Field projection (?fields=bars,watchlist omits pit)
+        r_proj = client.get("/api/research/assets/600519.SH/bootstrap?fields=bars,watchlist")
+        assert r_proj.status_code == 200
+        proj = r_proj.json()
+        assert proj["fields"] == ["bars", "watchlist"]
+        assert "bars" in proj and "watchlist" in proj and "pit" not in proj
+
+        # 5. Invalid fields / symbol -> 422
+        assert (
+            client.get("/api/research/assets/600519.SH/bootstrap?fields=bars,bogus").status_code
+            == 422
+        )
+        assert client.get("/api/research/assets/bad$sym/bootstrap").status_code == 422
+    finally:
+        reader.close()
+
+
+def test_w5_lake_hot_backup_cli_online_backup_integrity_retention_and_dry_run(
+    tmp_path: Path,
+) -> None:
+    """End-to-end temp-dir test for scripts/lake_hot_backup.py (online backup, integrity, keep=7, dry-run)."""
+    import importlib.util
+    import sqlite3
+
+    script_path = Path(__file__).resolve().parents[2] / "scripts" / "lake_hot_backup.py"
+    spec = importlib.util.spec_from_file_location("_w5_lake_hot_backup", script_path)
+    assert spec is not None and spec.loader is not None
+    hb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hb)
+
+    src_db = tmp_path / "lake" / "research.sqlite3"
+    src_db.parent.mkdir(parents=True, exist_ok=True)
+    backup_dir = tmp_path / "backups"
+
+    conn = sqlite3.connect(src_db)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript("""
+            CREATE TABLE dim_assets (symbol TEXT PRIMARY KEY, name TEXT NOT NULL);
+            CREATE TABLE bars_daily_raw (symbol TEXT NOT NULL, trade_date TEXT NOT NULL, close REAL NOT NULL, PRIMARY KEY (symbol, trade_date));
+            INSERT INTO dim_assets VALUES ('600519.SH', '贵州茅台'), ('000001.SZ', '平安银行');
+            INSERT INTO bars_daily_raw VALUES ('600519.SH', '2026-12-29', 1510.0), ('600519.SH', '2026-12-30', 1530.0);
+            """)
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Dry-run creates nothing
+    dry = hb.run_hot_backup(src_db, backup_dir, keep=3, dry_run=True)
+    assert dry["status"] == "dry_run"
+    assert dry["dry_run"] is True
+    assert dry["source_table_count"] == 2
+    assert not backup_dir.exists()
+
+    # Plant an unknown file & unrelated sqlite3 inside backup_dir before backups run
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    unknown_txt = backup_dir / "keep_me_notes.txt"
+    unknown_txt.write_text("do not delete", encoding="utf-8")
+    unrelated_db = backup_dir / "manual_snapshot.sqlite3"
+    unrelated_db.write_bytes(b"unrelated")
+
+    # Run online backup while a concurrent reader holds a read transaction on src_db
+    ro_reader = sqlite3.connect(f"file:{src_db}?mode=ro", uri=True)
+    try:
+        assert ro_reader.execute("SELECT COUNT(*) FROM bars_daily_raw").fetchone()[0] == 2
+        res = hb.run_hot_backup(src_db, backup_dir, keep=3, optimize=True)
+    finally:
+        ro_reader.close()
+
+    assert res["status"] == "succeeded"
+    assert res["integrity_check"] == "ok"
+    assert res["optimized"] is True
+    assert res["table_row_counts"] == {"bars_daily_raw": 2, "dim_assets": 2}
+    assert res["total_rows"] == 4
+    assert len(res["sha256"]) == 64
+
+    bp = Path(res["backup_path"])
+    rp = Path(res["receipt_path"])
+    assert bp.is_file() and rp.is_file()
+    verified = hb.verify_backup_receipt(bp, rp)
+    assert verified["verified"] is True
+    assert verified["sha256"] == res["sha256"]
+
+    # Create 4 older fake managed backups and run with keep=3 -> keeps 3 newest, prunes older, NEVER deletes unknown files
+    for ts in ("20260101T000001Z", "20260102T000001Z", "20260103T000001Z"):
+        fake_b = backup_dir / f"research.backup-{ts}-aaaaaaaa.sqlite3"
+        fake_r = backup_dir / f"research.backup-{ts}-aaaaaaaa.receipt.json"
+        fake_b.write_bytes(b"old-managed")
+        fake_r.write_text("{}", encoding="utf-8")
+
+    # CLI execution with --json
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(script_path),
+            "--source",
+            str(src_db),
+            "--backup-dir",
+            str(backup_dir),
+            "--keep",
+            "3",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    cli_out = json.loads(proc.stdout)
+    assert cli_out["status"] == "succeeded"
+    assert cli_out["retained_count"] == 3
+    assert cli_out["pruned_count"] == 2
+    assert unknown_txt.is_file()
+    assert unrelated_db.is_file()

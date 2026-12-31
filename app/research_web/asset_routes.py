@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
+import sqlite3
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from core.observability import get_logger
+
 from .asset_directory import pinyin_abbr
 from .schemas_responses import AssetObservation, AssetObservationList, ErrorEnvelope
 
+log = get_logger(__name__)
 router = APIRouter(prefix="/api/research")
+
+_BOOTSTRAP_SYMBOL_RE = re.compile(r"^[A-Za-z0-9._-]{2,32}$")
+_BOOTSTRAP_ALLOWED_FIELDS: tuple[str, ...] = ("bars", "pit", "watchlist")
 
 AssetType = Literal["stock", "etf", "index", "fund", "theme"]
 WatchlistAssetType = Literal[
@@ -582,3 +591,271 @@ async def asset_pit_insights(
         sym = str(payload.get("symbol") or asset)
         payload = logic_svc.enrich_pit_insights(sym, payload)
     return payload
+
+
+def _normalize_bootstrap_symbol(raw_symbol: str) -> tuple[str, tuple[str, ...]]:
+    """Validate and normalize a path symbol to canonical lake form plus lookup aliases."""
+    cleaned = str(raw_symbol or "").strip().upper()
+    if not cleaned or not _BOOTSTRAP_SYMBOL_RE.fullmatch(cleaned):
+        raise HTTPException(status_code=422, detail="invalid_symbol")
+    canonical = cleaned
+    if "." not in cleaned and len(cleaned) == 6 and cleaned.isdigit():
+        if cleaned.startswith(("60", "68", "90", "51", "56", "58")):
+            canonical = f"{cleaned}.SH"
+        elif cleaned.startswith(("00", "30", "20", "15", "16", "39")):
+            canonical = f"{cleaned}.SZ"
+        elif cleaned.startswith(("92", "8", "4")):
+            canonical = f"{cleaned}.BJ"
+    aliases: list[str] = [canonical]
+    if cleaned != canonical:
+        aliases.append(cleaned)
+    if canonical.endswith(".SH") and canonical.startswith(("000", "93")):
+        aliases.append(f"{canonical[:6]}.CSI")
+    elif canonical.endswith(".CSI"):
+        aliases.append(f"{canonical[:6]}.SH")
+    elif canonical.endswith(".SZ") and canonical.startswith("399"):
+        aliases.append(f"{canonical[:6]}.CNI")
+    elif canonical.endswith(".CNI"):
+        aliases.append(f"{canonical[:6]}.SZ")
+    return canonical, tuple(dict.fromkeys(aliases))
+
+
+def _parse_bootstrap_fields(fields: str | None) -> tuple[str, ...]:
+    if fields is None or not fields.strip():
+        return _BOOTSTRAP_ALLOWED_FIELDS
+    selected: list[str] = []
+    invalid: list[str] = []
+    for raw in fields.split(","):
+        tok = raw.strip().lower()
+        if not tok:
+            continue
+        if tok not in _BOOTSTRAP_ALLOWED_FIELDS:
+            invalid.append(tok)
+        elif tok not in selected:
+            selected.append(tok)
+    if invalid:
+        raise HTTPException(
+            status_code=422,
+            detail=f"invalid_bootstrap_fields:{','.join(invalid)}",
+        )
+    return tuple(selected) if selected else _BOOTSTRAP_ALLOWED_FIELDS
+
+
+def _fetch_lake_bars_bootstrap(
+    local_reader: Any,
+    canonical: str,
+    aliases: tuple[str, ...],
+) -> dict[str, Any]:
+    """Read latest bar, date coverage, and dim_assets metadata via RO SQLite PK index seeks."""
+    get_lake_ro = getattr(local_reader, "_get_lake_ro", None) if local_reader is not None else None
+    if not callable(get_lake_ro):
+        return {
+            "available": False,
+            "found": False,
+            "symbol": canonical,
+            "asset_meta": None,
+            "latest_bar": None,
+            "coverage": None,
+            "reason": "lake_unavailable",
+        }
+    try:
+        conn = get_lake_ro()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("asset_bootstrap_lake_open_failed", symbol=canonical, error=str(exc))
+        conn = None
+    if conn is None:
+        return {
+            "available": False,
+            "found": False,
+            "symbol": canonical,
+            "asset_meta": None,
+            "latest_bar": None,
+            "coverage": None,
+            "reason": "lake_unavailable",
+        }
+
+    try:
+        asset_meta: dict[str, Any] | None = None
+        for cand in aliases:
+            meta_row = conn.execute(
+                """
+                SELECT symbol, code, name, asset_type, exchange, board_type, sector_sw1, list_date
+                FROM dim_assets
+                WHERE symbol = ?
+                LIMIT 1
+                """,
+                (cand,),
+            ).fetchone()
+            if meta_row is not None:
+                asset_meta = dict(meta_row)
+                break
+
+        latest_bar: dict[str, Any] | None = None
+        coverage: dict[str, Any] | None = None
+        matched_sym = canonical
+        for cand in aliases:
+            bar_row = conn.execute(
+                """
+                SELECT symbol, trade_date, asset_type, open, high, low, close, preclose,
+                       volume, amount, turnover_rate_pct, pct_chg, pe_ttm, pb_mrq, ps_ttm, source
+                FROM bars_daily_raw
+                WHERE symbol = ?
+                ORDER BY trade_date DESC
+                LIMIT 1
+                """,
+                (cand,),
+            ).fetchone()
+            if bar_row is not None:
+                matched_sym = str(bar_row["symbol"])
+                latest_bar = dict(bar_row)
+                cov_row = conn.execute(
+                    """
+                    SELECT MIN(trade_date) AS start_date,
+                           MAX(trade_date) AS end_date,
+                           COUNT(*) AS bar_count
+                    FROM bars_daily_raw
+                    WHERE symbol = ?
+                    """,
+                    (cand,),
+                ).fetchone()
+                if cov_row is not None:
+                    coverage = {
+                        "start_date": cov_row["start_date"],
+                        "end_date": cov_row["end_date"],
+                        "bar_count": int(cov_row["bar_count"] or 0),
+                    }
+                break
+
+        return {
+            "available": True,
+            "found": latest_bar is not None or asset_meta is not None,
+            "symbol": matched_sym,
+            "asset_meta": asset_meta,
+            "latest_bar": latest_bar,
+            "coverage": coverage,
+        }
+    except sqlite3.Error as exc:
+        invalidate = getattr(local_reader, "_invalidate_lake_ro", None)
+        if callable(invalidate):
+            invalidate()
+        log.warning("asset_bootstrap_bars_query_failed", symbol=canonical, error=str(exc))
+        return {
+            "available": False,
+            "found": False,
+            "symbol": canonical,
+            "asset_meta": None,
+            "latest_bar": None,
+            "coverage": None,
+            "reason": "lake_query_error",
+        }
+
+
+def _fetch_pit_bootstrap(research: Any, canonical: str) -> dict[str, Any]:
+    from .capabilities.institute import resolve_specialist_committee
+    from .mcp_facade.pit_research_bridge import pit_diagnose_stock
+
+    try:
+        payload = pit_diagnose_stock(canonical)
+    except ValueError as exc:
+        return {"available": False, "found": False, "reason": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        log.warning("asset_bootstrap_pit_failed", symbol=canonical, error=str(exc))
+        return {"available": False, "found": False, "reason": "pit_query_error"}
+    if payload.get("available") and payload.get("found"):
+        payload["specialist_committee"] = resolve_specialist_committee(
+            sector=str(payload.get("sector") or ""),
+            question=f"{payload.get('symbol', canonical)} {payload.get('name', '')}",
+        )
+    logic_svc = getattr(research, "logic", None)
+    if logic_svc is not None:
+        sym = str(payload.get("symbol") or canonical)
+        payload = logic_svc.enrich_pit_insights(sym, payload)
+    return payload
+
+
+def _fetch_watchlist_bootstrap(
+    research: Any,
+    canonical: str,
+    aliases: tuple[str, ...],
+) -> dict[str, Any]:
+    store = getattr(research, "store", None)
+    raw_watchlists = (getattr(store, "data", None) or {}).get("watchlists", {})
+    if not isinstance(raw_watchlists, dict):
+        return {"in_watchlist": False, "count": 0, "watchlists": []}
+
+    match_keys = {a.upper() for a in aliases}
+    if "." in canonical:
+        bare = canonical.split(".", 1)[0]
+        if len(bare) == 6 and bare.isdigit():
+            match_keys.add(bare)
+
+    rows = list(raw_watchlists.values())
+    rows.sort(
+        key=lambda row: (
+            row.get("order") is None,
+            row.get("order", 0) if isinstance(row.get("order"), int) else 0,
+            -(row.get("updated_at") or 0),
+        )
+    )
+    memberships: list[dict[str, Any]] = []
+    for wl in rows:
+        if not isinstance(wl, dict):
+            continue
+        for item in wl.get("items") or ():
+            if not isinstance(item, dict):
+                continue
+            item_asset = str(item.get("asset") or "").strip().upper()
+            if item_asset in match_keys:
+                memberships.append(
+                    {
+                        "watchlist_id": str(wl.get("id") or wl.get("watchlist_id") or ""),
+                        "name": str(wl.get("name") or ""),
+                        "asset": str(item.get("asset") or ""),
+                        "asset_type": str(item.get("asset_type") or ""),
+                        "item_name": str(item.get("name") or ""),
+                    }
+                )
+                break
+    return {
+        "in_watchlist": bool(memberships),
+        "count": len(memberships),
+        "watchlists": memberships,
+    }
+
+
+@router.get("/assets/{symbol}/bootstrap")
+async def asset_bootstrap(
+    symbol: str,
+    request: Request,
+    fields: str | None = Query(default=None, max_length=64),
+) -> dict[str, Any]:
+    """Read-only BFF aggregating local lake latest bar/coverage, PIT insights, and watchlist membership."""
+    canonical, aliases = _normalize_bootstrap_symbol(symbol)
+    selected_fields = _parse_bootstrap_fields(fields)
+    research = getattr(request.app.state, "research", None)
+    local_reader = getattr(research, "local_reader", None)
+
+    result: dict[str, Any] = {
+        "symbol": canonical,
+        "requested_symbol": symbol,
+        "fields": list(selected_fields),
+    }
+
+    async_tasks: dict[str, Any] = {}
+    if "bars" in selected_fields:
+        async_tasks["bars"] = asyncio.to_thread(
+            _fetch_lake_bars_bootstrap, local_reader, canonical, aliases
+        )
+    if "pit" in selected_fields:
+        async_tasks["pit"] = asyncio.to_thread(_fetch_pit_bootstrap, research, canonical)
+
+    if async_tasks:
+        keys = list(async_tasks.keys())
+        values = await asyncio.gather(*(async_tasks[k] for k in keys))
+        for k, v in zip(keys, values, strict=True):
+            result[k] = v
+
+    if "watchlist" in selected_fields:
+        result["watchlist"] = _fetch_watchlist_bootstrap(research, canonical, aliases)
+
+    return result
