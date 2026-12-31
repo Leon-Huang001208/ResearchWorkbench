@@ -232,6 +232,28 @@ class LocalReadThroughPlan:
     source: str = ""
 
 
+def _deduplicate_rows_by_date(
+    rows: Sequence[sqlite3.Row],
+    *,
+    date_col: str,
+    symbol_order: Sequence[str],
+) -> list[sqlite3.Row]:
+    """Deduplicate multi-symbol SQLite rows by date, preferring earlier `symbol_order` entries."""
+    if len(rows) <= 1:
+        return list(rows)
+    priority = {sym: idx for idx, sym in enumerate(symbol_order)}
+    fallback_rank = len(symbol_order)
+    by_date: dict[str, sqlite3.Row] = {}
+    for row in rows:
+        key = str(row[date_col])
+        existing = by_date.get(key)
+        if existing is None or priority.get(str(row["symbol"]), fallback_rank) < priority.get(
+            str(existing["symbol"]), fallback_rank
+        ):
+            by_date[key] = row
+    return [by_date[k] for k in sorted(by_date)]
+
+
 def _map_lake_source(raw_source: str) -> str:
     cleaned = str(raw_source or "").strip().lower()
     source = _LAKE_SOURCE_TO_DATAHUB.get(cleaned, cleaned)
@@ -350,10 +372,17 @@ def _normalize_batch_symbol_candidates(raw_symbol: str) -> tuple[str, tuple[str,
             sym = f"{sym}.SZ"
         elif sym.startswith(("92", "8", "4")):
             sym = f"{sym}.BJ"
+    commodity_match = _resolve_global_commodity_lake_candidates(sym)
+    if commodity_match is not None:
+        return commodity_match
     if re.fullmatch(r"(?:000[0-9]{3}|93[0-9]{4})\.SH", sym):
         return (sym, (sym, f"{sym[:6]}.CSI"))
     if re.fullmatch(r"(?:000[0-9]{3}|93[0-9]{4})\.CSI", sym):
         return (sym, (sym, f"{sym[:6]}.SH"))
+    if re.fullmatch(r"399[0-9]{3}\.SZ", sym):
+        return (sym, (sym, f"{sym[:6]}.CNI"))
+    if re.fullmatch(r"399[0-9]{3}\.CNI", sym):
+        return (sym, (sym, f"{sym[:6]}.SZ"))
     return (sym, (sym,))
 
 

@@ -1613,70 +1613,118 @@ def _invoke_sdk(query: BusinessQuery):
                     ({"upstream": "cnindex", "status": "complete"},),
                 )
             symbol = _exchange_symbol(raw_asset)
+            start_iso, end_iso = _iso_date(start_date), _iso_date(end_date)
             frame = None
+            seen_empty_in_range = False
+
+            def _slice_index_frame(candidate):
+                if candidate is None or candidate.empty or "date" not in candidate.columns:
+                    return None, False
+                if start_iso and end_iso:
+                    dates = candidate["date"].astype(str).str[:10]
+                    sliced = candidate[(dates >= start_iso) & (dates <= end_iso)]
+                    if sliced.empty:
+                        return None, True
+                    return sliced, False
+                return candidate, False
+
             # Leave time for both alternates within the owned public worker deadline.
             try:
                 candidate = ak.stock_zh_index_daily(symbol=symbol)
             except Exception:  # noqa: BLE001 - upstream HTML or shape drift
                 log.warning("datahub_akshare_index_feed_failed")
                 candidate = None
-            if candidate is not None and not candidate.empty and "date" in candidate.columns:
-                frame = candidate
+            sliced, empty_in_range = _slice_index_frame(candidate)
+            if sliced is not None:
+                frame = sliced
             else:
-                backup = _sina_index_daily(symbol, start_date, end_date)
-                if backup is not None:
-                    return backup
+                seen_empty_in_range = seen_empty_in_range or empty_in_range
+                if not empty_in_range:
+                    backup = _sina_index_daily(symbol, start_date, end_date)
+                    if backup is not None:
+                        return backup
             if frame is None:
                 try:
                     candidate = ak.stock_zh_index_daily_em(symbol=symbol)
                 except Exception:  # noqa: BLE001 - upstream busy payloads
                     log.warning("datahub_akshare_index_fallback_failed")
                     candidate = None
-                if candidate is not None and not candidate.empty and "date" in candidate.columns:
-                    frame = candidate
-            if (
-                frame is None
-                and raw_asset.endswith(".SH")
-                and raw_asset[:3] in {"000", "930", "931", "932"}
-            ):
-                try:
+                sliced, empty_in_range = _slice_index_frame(candidate)
+                if sliced is not None:
+                    frame = sliced
+                else:
+                    seen_empty_in_range = seen_empty_in_range or empty_in_range
+            if frame is None and re.fullmatch(r"(?:000[0-9]{3}|93[0-9]{4})\.SH", raw_asset):
+                _csindex_fn = getattr(ak, "index_hist_csindex", None) or getattr(
+                    ak, "stock_zh_index_hist_csindex", None
+                )
+                if _csindex_fn is not None:
                     csi_started = time.perf_counter()
-                    _csindex_fn = (
-                        getattr(ak, "index_hist_csindex", None) or ak.stock_zh_index_hist_csindex
-                    )
-                    csi_fallback = _csindex_fn(
-                        symbol=raw_asset[:6],
-                        start_date=start_date,
-                        end_date=end_date,
-                    )
-                except Exception as exc:  # noqa: BLE001 - optional CSI fallback
-                    log_provider_http_failure(
-                        log,
-                        "datahub_akshare_csindex_fallback_failed",
-                        provider="akshare",
-                        exc=exc,
-                        started_at=csi_started,
-                        symbol=raw_asset[:6],
-                    )
-                    csi_fallback = None
-                if csi_fallback is not None and not csi_fallback.empty:
-                    return csi_fallback, _FeedNormalizer(
-                        _normalize_csindex_bars,
-                        "csindex",
-                        (
-                            {"upstream": "sina", "status": "failed"},
-                            {"upstream": "eastmoney", "status": "failed"},
-                            {"upstream": "csindex", "status": "complete"},
-                        ),
-                    )
+                    try:
+                        csi_fallback = _csindex_fn(
+                            symbol=raw_asset[:6],
+                            start_date=start_date,
+                            end_date=end_date,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - optional CSI fallback
+                        log_provider_http_failure(
+                            log,
+                            "datahub_akshare_csindex_fallback_failed",
+                            provider="akshare",
+                            exc=exc,
+                            started_at=csi_started,
+                            symbol=raw_asset[:6],
+                        )
+                        csi_fallback = None
+                    if csi_fallback is not None and not csi_fallback.empty:
+                        return csi_fallback, _FeedNormalizer(
+                            _normalize_csindex_bars,
+                            "csindex",
+                            (
+                                {"upstream": "sina", "status": "failed"},
+                                {"upstream": "eastmoney", "status": "failed"},
+                                {"upstream": "csindex", "status": "complete"},
+                            ),
+                        )
+            if frame is None and re.fullmatch(r"399[0-9]{3}\.SZ", raw_asset):
+                _cni_fn = getattr(ak, "index_hist_cni", None)
+                if _cni_fn is not None:
+                    cni_started = time.perf_counter()
+                    try:
+                        cni_fallback = _cni_fn(
+                            symbol=raw_asset[:6],
+                            start_date=start_date,
+                            end_date=end_date,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - optional CNI fallback
+                        log_provider_http_failure(
+                            log,
+                            "datahub_akshare_cni_fallback_failed",
+                            provider="akshare",
+                            exc=exc,
+                            started_at=cni_started,
+                            symbol=raw_asset[:6],
+                        )
+                        cni_fallback = None
+                    if cni_fallback is not None and not cni_fallback.empty:
+                        return cni_fallback, _FeedNormalizer(
+                            _normalize_cni_bars,
+                            "cnindex",
+                            (
+                                {"upstream": "sina", "status": "failed"},
+                                {"upstream": "eastmoney", "status": "failed"},
+                                {"upstream": "cnindex", "status": "complete"},
+                            ),
+                        )
             if frame is None:
+                if seen_empty_in_range:
+                    from pandas import DataFrame
+
+                    return (
+                        DataFrame(columns=["date", "open", "high", "low", "close", "volume"]),
+                        _normalize_bars,
+                    )
                 raise ProviderError("vendor_unreachable")
-            start_iso, end_iso = _iso_date(start_date), _iso_date(end_date)
-            # Full history arrives in one frame; slice before the row cap would
-            # drop the newest dates.
-            if not frame.empty and start_iso and end_iso:
-                dates = frame["date"].astype(str)
-                frame = frame[(dates >= start_iso) & (dates <= end_iso)]
             return frame, _normalize_bars
         if asset_type == "etf":
             frame = ak.fund_etf_hist_em(
@@ -2076,11 +2124,11 @@ def _materialize(query, frame, normalizer):
         query.capability == "market_bars"
         and query.parameters.get("asset_type") == "index"
         and isinstance(normalizer, _FeedNormalizer)
-        and normalizer.raw is not None
     ):
-        result.raw = [normalizer.raw]
-        result.raw_bytes = len(normalizer.raw)
-        result.source_url = normalizer.source_url
+        if normalizer.raw is not None:
+            result.raw = [normalizer.raw]
+            result.raw_bytes = len(normalizer.raw)
+            result.source_url = normalizer.source_url
         result.metadata.update(
             upstream_id=normalizer.upstream_id, upstream_attempts=list(normalizer.attempts)
         )
