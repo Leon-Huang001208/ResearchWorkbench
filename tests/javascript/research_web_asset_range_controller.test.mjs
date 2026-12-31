@@ -250,10 +250,13 @@ test('context failure never commits dates without a matching calculation result'
 });
 test('mobile range controls have 44px targets without changing desktop sizing',()=>{
  const css=readFileSync(new URL('../../app/research_web/ui/asset-chart.css',import.meta.url),'utf8');
- const mobile=css.slice(css.lastIndexOf('@media(max-width:619px)'));
- assert.match(mobile,/\.asset-range-card button\s*\{[^}]*min-width:44px;[^}]*min-height:44px;/);
- assert.match(mobile,/\.asset-range-card input\s*\{[^}]*min-height:44px;/);
- assert.match(css.slice(0,css.lastIndexOf('@media(max-width:619px)')),/\.asset-range-card button\s*\{[^}]*min-width:30px;[^}]*min-height:30px;/);
+ const mediaMatch=css.match(/@media\(max-width:(?:619px|38\.6875rem)\)/);
+ assert.ok(mediaMatch,'expected mobile 619px / 38.6875rem breakpoint');
+ const splitAt=css.lastIndexOf(mediaMatch[0]);
+ const mobile=css.slice(splitAt);
+ assert.match(mobile,/\.asset-range-card button\s*\{[^}]*min-width:(?:44px|2\.75rem);[^}]*min-height:(?:44px|2\.75rem);/);
+ assert.match(mobile,/\.asset-range-card input\s*\{[^}]*min-height:(?:44px|2\.75rem);/);
+ assert.match(css.slice(0,splitAt),/\.asset-range-card button\s*\{[^}]*min-width:(?:30px|1\.875rem);[^}]*min-height:(?:30px|1\.875rem);/);
 });
 for(const foreignType of ['pointerup','pointercancel'])test(`app global cancel after foreign ${foreignType} leaves owned range gesture active`,()=>{
  const f=mountedChart(),c=createAssetChartController({logger:()=>{}});c.configure(daily,'global-cancel',{frequency:'daily'});c.mount(f.host);

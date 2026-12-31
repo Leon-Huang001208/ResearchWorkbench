@@ -1805,35 +1805,67 @@ Imports:
 - `dataclasses`
 - `datahub.readiness`
 - `datetime`
-- `functools`
 - `hashlib`
-- `inspect`
-- `json`
 - `maintenance`
 - `market_store`
 - `models`
-- `os`
-- `pathlib`
 - `readiness`
 - `research_workbench_entrypoint.resident.admission`
 - `schedule`
+- `service_parts`
 - `store`
 - `threading`
 - `time`
 - `typing`
 - `uuid`
-- `zoneinfo`
 
 Classes:
 - `ScheduledReader`
   - Authenticated Host inputs for DataHub's single-period reader, never JSON.
-- `_CorrectionBlocked`
-  - Keep the original obligation pending for authoritative reconciliation.
 - `AutomationService`
   - Keep Automation/Run JSON as the fact source and schedule only next fires.
-  - methods: __init__, _eligible, _require_eligible, _row, _run_row, _notify_research, _persist_native_reference, _checkpoint_report_reference, _public, list, get, list_runs, create, _definition_snapshot, _require_definition_family, resolve_definition, _validate_research_tools, update, delete, enable, disable, _validate_lock, _active_run, _validate_delivery, _new_run, run, _readiness_key, _admission, _save_cancellation, _cancel_readiness_run, _recheck_run, _run_ready, _queue_run, _admit_run, retry, _execute, _delivery_channel, _confirm_delivery, _needs_window, _deliver_target, retry_delivery_target, _deliver, retry_delivery, _deliver_attempts, _recover_delivery, record_delivery_receipt, reconcile_handoff, wait_for_idle, _window_due, _tick_ready, tick, _tick_plan, start, arm_collection, _collection_fire, close, _arm, _remove_job, _scheduled_fire, _next_iso, _resolve_target, _legacy_schedule, _simulate_report_schedule, preview_report_schedule_migrations, apply_report_schedule_migrations, _migrate_locked, _resume, _resume_delivery, _deliver_completed, _session_summary, _monitor_session, _monitor_report_run, _bind_mcp, _execute_native
+  - methods: __init__, _eligible, _require_eligible, _row, _run_row, _notify_research, _persist_native_reference, _checkpoint_report_reference, _public, list, get, list_runs, create, _definition_snapshot, _require_definition_family, resolve_definition, _validate_research_tools, update, delete, enable, disable, _validate_lock, _active_run, _validate_delivery, _new_run, run, retry, wait_for_idle
 
 Functions:
+- `_market_store_checkpoint`
+
+
+## `app/research_web/automation/service_parts/__init__.py`
+
+Module docstring:
+> Cohesive submodules backing app.research_web.automation.service.
+
+Imports:
+- `__future__`
+- `_common`
+- `delivery`
+- `execution`
+- `migration`
+- `scheduling`
+
+
+## `app/research_web/automation/service_parts/_common.py`
+
+Module docstring:
+> Shared facade lookup, decorators, and helpers for automation service_parts.
+
+Imports:
+- `__future__`
+- `functools`
+- `hashlib`
+- `json`
+- `models`
+- `os`
+- `sys`
+- `typing`
+
+Classes:
+- `_CorrectionBlocked`
+  - Keep the original obligation pending for authoritative reconciliation.
+
+Functions:
+- `_facade`
+  - Return the automation.service facade module so monkeypatching always works.
 - `_definition_transaction`
   - Serialize synchronous definition CAS and snapshots, never native awaits.
 - `automation_feature_enabled`
@@ -1841,6 +1873,95 @@ Functions:
 - `_require_automation_family`
 - `_canonical_sha`
 - `_id_digest`
+
+
+## `app/research_web/automation/service_parts/delivery.py`
+
+Module docstring:
+> Delivery dispatching, receipts, attempts, handoff reconciliation, and recovery mixin.
+
+Imports:
+- `__future__`
+- `_common`
+- `asyncio`
+- `copy`
+- `maintenance`
+- `models`
+- `research_workbench_entrypoint.resident.admission`
+- `store`
+- `time`
+- `uuid`
+
+Classes:
+- `DeliveryMixin`
+  - Guarded/ordinary delivery execution, receipt confirmation, retries, and recovery.
+  - methods: _delivery_channel, _confirm_delivery, _needs_window, _deliver_target, retry_delivery_target, _deliver, retry_delivery, _deliver_attempts, _recover_delivery, record_delivery_receipt, reconcile_handoff, _resume_delivery, _deliver_completed
+
+
+## `app/research_web/automation/service_parts/execution.py`
+
+Module docstring:
+> Native execution, session/report monitoring, target resolution, and resume mixin.
+
+Imports:
+- `__future__`
+- `_common`
+- `asyncio`
+- `collections.abc`
+- `inspect`
+- `maintenance`
+- `models`
+- `research_workbench_entrypoint.resident.admission`
+- `time`
+- `zoneinfo`
+
+Classes:
+- `ExecutionMixin`
+  - Execute and resume native Claw, report workflow, dossier scan, and bot runs.
+  - methods: _execute, _resolve_target, _resume, _session_summary, _monitor_session, _monitor_report_run, _bind_mcp, _execute_native
+
+
+## `app/research_web/automation/service_parts/migration.py`
+
+Module docstring:
+> Legacy report workflow schedule migration preview and application mixin.
+
+Imports:
+- `__future__`
+- `_common`
+- `collections.abc`
+- `copy`
+- `datetime`
+- `models`
+
+Classes:
+- `MigrationMixin`
+  - Preview and atomically migrate legacy report workflow schedules into AutomationService.
+  - methods: _legacy_schedule, _simulate_report_schedule, preview_report_schedule_migrations, apply_report_schedule_migrations, _migrate_locked
+
+
+## `app/research_web/automation/service_parts/scheduling.py`
+
+Module docstring:
+> Readiness admission, scheduling, tick, and APScheduler lifecycle mixin.
+
+Imports:
+- `__future__`
+- `_common`
+- `asyncio`
+- `datetime`
+- `models`
+- `os`
+- `pathlib`
+- `research_workbench_entrypoint.resident.admission`
+- `store`
+- `time`
+- `typing`
+
+Classes:
+- `SchedulingMixin`
+  - Readiness checks, schedule window advancement, APScheduler arming, and lifecycle.
+  - methods: _readiness_key, _admission, _save_cancellation, _cancel_readiness_run, _recheck_run, _run_ready, _queue_run, _admit_run, _window_due, _tick_ready, tick, _tick_plan, start, arm_collection, _collection_fire, close, _arm, _remove_job, _scheduled_fire, _next_iso
 
 
 ## `app/research_web/automation/transport.py`
@@ -2040,46 +2161,185 @@ Module docstring:
 
 Imports:
 - `ast`
+- `catalog_parts`
 - `copy`
 - `core.observability`
-- `csv`
-- `datetime`
 - `discovery`
 - `hashlib`
-- `hmac`
 - `importlib.machinery`
 - `importlib.metadata`
-- `inspect`
 - `institute`
-- `io`
 - `json`
-- `math`
 - `methods`
 - `models`
 - `os`
-- `pack_resources`
 - `packages`
-- `packaging.requirements`
 - `pathlib`
 - `pydantic`
 - `re`
 - `seeds`
 - `shutil`
-- `sys`
 - `tempfile`
 - `time`
 - `tools`
-- ... 3 more
+- `uuid`
+- `yaml`
 
 Classes:
 - `CapabilityCatalog`
-  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, _bindings_match, _linked_skill_release, _published_children, data_readiness, detail, _unique, _draft, matches_package, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, _validate_published, transition, _native_projection_ready, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
+  - methods: __init__, _from_template_clone, save, row, assert_consistent, version_path, summary, list, _bindings_match, _linked_skill_release, _published_children, data_readiness, detail, _unique, _draft, matches_package, _create, create, edit, copy, import_bytes
+
+
+## `app/research_web/capabilities/catalog_parts/__init__.py`
+
+Module docstring:
+> Cohesive submodules backing app.research_web.capabilities.catalog.
+
+Imports:
+- `_facade`
+- `comparison`
+- `inventory`
+- `migrations`
+- `publication`
+- `validation`
+
+
+## `app/research_web/capabilities/catalog_parts/_facade.py`
+
+Module docstring:
+> Shared facade module lookup for catalog_parts.
+
+Imports:
+- `__future__`
+- `importlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_facade`
+  - Return the capabilities.catalog facade module so monkeypatching always works.
+
+
+## `app/research_web/capabilities/catalog_parts/comparison.py`
+
+Module docstring:
+> Host-registrar-authenticated macOS Wind/Excel comparison evidence and receipt gates.
+
+Imports:
+- `_facade`
+- `copy`
+- `datetime`
+- `hashlib`
+- `hmac`
+- `json`
+- `math`
+- `models`
+- `os`
+- `pathlib`
+- `re`
+- `time`
+
+Classes:
+- `ComparisonMixin`
+  - Comparison evidence verification, HMAC registrar checks, and receipt persistence.
+  - methods: _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt
+
+
+## `app/research_web/capabilities/catalog_parts/inventory.py`
+
+Module docstring:
+> Installed distribution inventory and stdlib-equivalent metadata projection.
+
+Imports:
+- `_facade`
+- `csv`
+- `importlib.machinery`
+- `importlib.metadata`
+- `inspect`
+- `models`
+- `sys`
+
+Classes:
+- `InventoryMixin`
+  - Installed distribution inventory and safe stdlib-equivalent metadata projection.
+  - methods: _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path
 
 Functions:
 - `_function_fingerprint`
 - `_function_matches`
 - `_descriptor_function`
 - `_optional_function_fingerprint`
+
+
+## `app/research_web/capabilities/catalog_parts/migrations.py`
+
+Module docstring:
+> Built-in capability migrations, tool ID upgrades, receipt audits, and pack relocations.
+
+Imports:
+- `_facade`
+- `copy`
+- `hashlib`
+- `json`
+- `models`
+- `time`
+- `uuid`
+
+Classes:
+- `MigrationsMixin`
+  - Startup migrations for built-in capabilities, tool renames, and pack relocations.
+  - methods: _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations
+
+
+## `app/research_web/capabilities/catalog_parts/publication.py`
+
+Module docstring:
+> Capability compilation, immutable version publication, native activation, and export.
+
+Imports:
+- `_facade`
+- `copy`
+- `hashlib`
+- `io`
+- `json`
+- `methods`
+- `models`
+- `packages`
+- `shutil`
+- `time`
+- `uuid`
+- `yaml`
+- `zipfile`
+
+Classes:
+- `PublicationMixin`
+  - Publication, activation, transition, selection, session snapshots, and archive export.
+  - methods: _compile, publish, _write_bundle, _activate, _validate_published, transition, _native_projection_ready, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
+
+
+## `app/research_web/capabilities/catalog_parts/validation.py`
+
+Module docstring:
+> Static AST safety, dependency, manifest, and workflow validation for capabilities.
+
+Imports:
+- `_facade`
+- `methods`
+- `models`
+- `pack_resources`
+- `packages`
+- `packaging.requirements`
+- `pydantic`
+- `re`
+- `sys`
+- `time`
+
+Classes:
+- `ValidationMixin`
+  - Package, metadata, dependency, workflow binding, and static AST script validation.
+  - methods: validate, check
+
+Functions:
 - `_is_host_process_entry`
 
 
@@ -5304,9 +5564,11 @@ Imports:
 - `httpx`
 - `json`
 - `pathlib`
+- `provider_http`
 - `providers`
 - `re`
 - `store`
+- `time`
 - `typing`
 - `urllib.parse`
 
@@ -5437,8 +5699,10 @@ Imports:
 - `html.parser`
 - `httpx`
 - `math`
+- `provider_http`
 - `providers`
 - `re`
+- `time`
 - `zoneinfo`
 
 Classes:
@@ -5607,7 +5871,9 @@ Imports:
 - `hashlib`
 - `httpx`
 - `json`
+- `provider_http`
 - `providers`
+- `time`
 - `typing`
 
 Functions:
@@ -5737,9 +6003,11 @@ Imports:
 - `json`
 - `mcp`
 - `mcp.client.streamable_http`
+- `provider_http`
 - `providers`
 - `providers_phase6`
 - `store`
+- `time`
 
 Functions:
 - `tool_payload`
@@ -5764,8 +6032,10 @@ Imports:
 - `hashlib`
 - `httpx`
 - `json`
+- `provider_http`
 - `providers`
 - `re`
+- `time`
 - `zoneinfo`
 
 Functions:
@@ -5944,8 +6214,10 @@ Imports:
 - `datetime`
 - `httpx`
 - `json`
+- `provider_http`
 - `providers`
 - `re`
+- `time`
 - `typing`
 - `urllib.parse`
 
@@ -6050,10 +6322,12 @@ Imports:
 - `httpx`
 - `json`
 - `math`
+- `provider_http`
 - `providers`
 - `providers_event_sources`
 - `re`
 - `store`
+- `time`
 - `typing`
 - `urllib.parse`
 
@@ -6349,8 +6623,10 @@ Imports:
 - `datetime`
 - `httpx`
 - `json`
+- `provider_http`
 - `providers`
 - `re`
+- `time`
 - `typing`
 
 Functions:
@@ -6360,6 +6636,7 @@ Functions:
 - `_validate_date_bounds`
 - `validate_supported_query`
   - Validate whether a BusinessQuery falls within the reviewed Tushare HTTP boundary.
+- `_tushare_status_error`
 - `_post_tushare`
 - `fetch`
   - Execute a validated Tushare Pro HTTP query.
@@ -6380,7 +6657,9 @@ Imports:
 - `httpx`
 - `json`
 - `math`
+- `provider_http`
 - `providers`
+- `time`
 - `typing`
 - `urllib.parse`
 
@@ -6388,6 +6667,7 @@ Functions:
 - `_safe_http_url`
 - `validate_supported_query`
   - Validate a `search_web` BusinessQuery and return `(cleaned_query, limit)`.
+- `_web_search_status_error`
 - `_post_json`
 - `fetch`
   - Execute a `search_web` query against Tavily or Bocha.
@@ -6710,6 +6990,10 @@ Classes:
 - `EvidenceKey`
 - `ReadinessEvidence`
   - Trusted receipt for the complete metric set, including its original capture.
+- `_ReadinessStoreProtocol`
+  - methods: require_read_access, read_range
+- `ReadinessReaderProtocol`
+  - methods: service, lookup
 - `ReadinessReader`
 
 Functions:
@@ -6811,8 +7095,10 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
+- `collections`
 - `collections.abc`
 - `core.observability`
+- `dataclasses`
 - `providers`
 - `threading`
 - `time`
@@ -6822,6 +7108,13 @@ Classes:
 - `CircuitBreaker`
   - Per-authority/endpoint health; a new configuration never inherits denial.
   - methods: __init__, available, begin, record, snapshot
+- `_SlidingBreakerEntry`
+- `ProviderCircuitBreaker`
+  - Thread-safe sliding-window circuit breaker (closed -> open -> half-open -> closed).
+  - methods: __init__, _make_key, _prune, _effective_state, _get_or_create, state, allow_request, acquire, record_success, record_failure, reset, snapshot
+- `DataHubHitRateTracker`
+  - Thread-safe FinOps telemetry tracking local lake hit rate vs upstream calls.
+  - methods: __init__, _validate_count, _clean_label, _bump, record_local_hit, record_upstream_call, _metrics, snapshot, reset
 
 Functions:
 - `failure_code`
@@ -11567,6 +11860,7 @@ Imports:
 - `mentions`
 - `orchestrator`
 - `pydantic`
+- `runtime_telemetry`
 - `store`
 - `typing`
 - `urllib.parse`
@@ -11600,6 +11894,8 @@ Classes:
 - `UpdateOrganizationRequest`
 
 Functions:
+- `_format_sse_stream_with_keepalive`
+  - Format orchestrator events as SSE frames with configurable `: ping\n\n` keep-alive ticks.
 - `_error_response`
 - `_default_orchestrator_resolver`
 - `create_router`
@@ -14405,6 +14701,7 @@ Imports:
 - `dataclasses`
 - `os`
 - `pathlib`
+- `random`
 - `threading`
 - `typing`
 
@@ -14412,9 +14709,11 @@ Classes:
 - `_InFlightCall`
 - `MetadataTTLCache`
   - Thread-safe TTL cache + single-flight request coalescing for lake metadata endpoints.
-  - methods: __init__, default_ttl_seconds, get_or_compute, _evict_oldest_locked, invalidate, stats
+  - methods: __init__, default_ttl_seconds, ttl_jitter_ratio, _effective_ttl, store_negative, get_or_compute, _evict_oldest_locked, invalidate, stats
 
 Functions:
+- `apply_ttl_jitter`
+  - Apply symmetric `±jitter_ratio` (default `±15%`) TTL jitter to prevent cache avalanches.
 - `resolve_metadata_ttl_seconds`
   - Resolve metadata cache TTL from env `RWB_LAKE_METADATA_CACHE_TTL_SECONDS` (clamped 1..60s).
 - `sqlite_file_fingerprint`
@@ -14487,6 +14786,7 @@ Imports:
 - `datetime`
 - `math`
 - `re`
+- `runtime_telemetry`
 - `sqlite3`
 - `threading`
 - `typing`
@@ -14497,6 +14797,8 @@ Classes:
   - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
 
 Functions:
+- `log_slow_lake_query`
+  - Emit a structured warning when a lake SQL/read operation exceeds `threshold_ms` (default 200ms).
 - `_utc_now`
 - `_weekday_dates`
 - `_lake_asset_list_date`
@@ -15335,32 +15637,173 @@ Imports:
 - `collections.abc`
 - `contextlib`
 - `core.observability`
-- `datetime`
 - `discovery_claims`
 - `errno`
-- `hashlib`
-- `json`
 - `models`
 - `os`
 - `pathlib`
 - `sqlite3`
+- `storage_parts`
 - `store`
 - `threading`
+- `time`
+
+Classes:
+- `LogicStore`
+  - Thread-safe, cross-process locked SQLite WAL store for Logic OS.
+  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx
+
+
+## `app/research_web/logic/storage_parts/__init__.py`
+
+Module docstring:
+> Cohesive submodules backing app.research_web.logic.storage.
+
+Imports:
+- `__future__`
+- `bootstrap`
+- `claims_sources`
+- `events_radar_journal`
+- `intake`
+- `schema`
+- `serializers`
+- `themes_entities`
+
+
+## `app/research_web/logic/storage_parts/bootstrap.py`
+
+Module docstring:
+> Bootstrap and legacy dossier migration mixin for LogicStore.
+
+Imports:
+- `__future__`
+- `models`
+- `schema`
+- `typing`
+- `uuid`
+
+Classes:
+- `BootstrapMixin`
+  - Idempotent framework mounting, starter seeding, and legacy dossier migration.
+  - methods: bootstrap
+
+
+## `app/research_web/logic/storage_parts/claims_sources.py`
+
+Module docstring:
+> Claims, conflict detection, and source credit ledger mixin for LogicStore.
+
+Imports:
+- `__future__`
+- `datetime`
+- `schema`
+- `sqlite3`
+- `store`
 - `time`
 - `typing`
 - `uuid`
 
 Classes:
-- `LogicStore`
-  - Thread-safe, cross-process locked SQLite WAL store for Logic OS.
-  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _legacy_targets, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, condition_target, update_claim, _update_claim_in_tx, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event, save_radar_snapshot, get_latest_radar_snapshot, _serialize_journal_link, upsert_journal_link, list_journal_links, update_journal_link_attribution, update_source_credit_metrics
+- `ClaimsSourcesMixin`
+  - Source credit ledger and claim creation, update, adjudication, and conflict queries.
+  - methods: _upsert_source_in_tx, list_sources, update_source_credit_metrics, _insert_claim_in_tx, create_claim, condition_target, update_claim, _update_claim_in_tx, list_claims, find_opposite_open_claims
+
+
+## `app/research_web/logic/storage_parts/events_radar_journal.py`
+
+Module docstring:
+> Event windows, radar snapshots, and cockpit journal link attribution mixin.
+
+Imports:
+- `__future__`
+- `models`
+- `schema`
+- `store`
+- `typing`
+- `uuid`
+
+Classes:
+- `EventsRadarJournalMixin`
+  - Event windows CRUD, radar snapshot ring buffer, and journal attribution links.
+  - methods: list_events, create_event, update_event, save_radar_snapshot, get_latest_radar_snapshot, upsert_journal_link, list_journal_links, update_journal_link_attribution
+
+
+## `app/research_web/logic/storage_parts/intake.py`
+
+Module docstring:
+> Intake batches persistence and commit workflow mixin for LogicStore.
+
+Imports:
+- `__future__`
+- `models`
+- `schema`
+- `store`
+- `typing`
+- `uuid`
+
+Classes:
+- `IntakeMixin`
+  - Intake batch CRUD, deduplication lookups, and transactional commit.
+  - methods: save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch
+
+
+## `app/research_web/logic/storage_parts/schema.py`
+
+Module docstring:
+> Schema DDL, temp views, builtin theme defaults, starter payloads, and codec helpers.
+
+Imports:
+- `__future__`
+- `datetime`
+- `hashlib`
+- `json`
+- `sys`
+- `typing`
 
 Functions:
+- `_facade`
+  - Return the logic.storage facade module so monkeypatching always works.
 - `utc_now_iso`
 - `_dumps`
 - `_loads`
 - `make_entity_id`
 - `starter_themes_payload`
+
+
+## `app/research_web/logic/storage_parts/serializers.py`
+
+Module docstring:
+> SQLite row serialization helpers for LogicStore.
+
+Imports:
+- `__future__`
+- `schema`
+- `sqlite3`
+- `typing`
+
+Classes:
+- `SerializersMixin`
+  - Pure SQLite Row -> dict serializers respecting visibility and legacy views.
+  - methods: _serialize_theme, _legacy_targets, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, _serialize_journal_link
+
+
+## `app/research_web/logic/storage_parts/themes_entities.py`
+
+Module docstring:
+> Themes and Entities CRUD mixin for LogicStore.
+
+Imports:
+- `__future__`
+- `models`
+- `schema`
+- `sqlite3`
+- `store`
+- `typing`
+
+Classes:
+- `ThemesEntitiesMixin`
+  - Theme and Entity CRUD plus seven-dimension resonance upserts.
+  - methods: list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance
 
 
 ## `app/research_web/main.py`
@@ -15399,7 +15842,7 @@ Imports:
 - `documentation`
 - `dossier_signal_routes`
 - `dossiers.routes`
-- ... 71 more
+- ... 73 more
 
 Classes:
 - `NewSession`
@@ -17732,12 +18175,14 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `collaboration_policy`
 - `collections.abc`
 - `contextlib`
 - `core.observability`
 - `dataclasses`
 - `hashlib`
 - `hmac`
+- `json`
 - `math`
 - `os`
 - `pathlib`
@@ -17759,7 +18204,7 @@ Classes:
   - methods: public
 - `AccountStore`
   - One server's private account database; never stores research transcripts.
-  - methods: __init__, _verify_integrity, _check_schema_ready, _migrate_and_verify, health_check, _identity, _failed, _prepare_root, _validate_paths, _open_single_connection, _open_connection, _commit_connection, _connection, _run_read, _close_ignoring_errors, _rollback, _now, _find, create_user, set_email, list_users, get_user, _governance_from_row, get_user_governance, list_governance_map, update_user_governance, touch_last_active, delete_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, active_session_counts, revoke_all_sessions, revoke_other_sessions, touch_session, list_sessions, revoke_session, clear_login_failures, _bucket, _token_hash, _verify, login, authenticate, logout
+  - methods: __init__, _verify_integrity, _check_schema_ready, _migrate_and_verify, health_check, _identity, _failed, _prepare_root, _validate_paths, _open_single_connection, _open_connection, _commit_connection, _connection, _run_read, _close_ignoring_errors, _rollback, _now, _find, create_user, set_email, list_users, get_user, _governance_from_row, get_user_governance, list_governance_map, update_user_governance, touch_last_active, delete_user, _revoke_oauth_with_counts, _revoke_oauth, _handover_team_handoff_resources, offboard_user, list_audit_events, set_enabled, reset_password, change_password, active_session_count, active_session_counts, revoke_all_sessions, revoke_other_sessions, touch_session, list_sessions, revoke_session, clear_login_failures, _bucket, _token_hash, _verify, login, authenticate, logout
 
 Functions:
 - `parse_user_agent_device`
@@ -17807,6 +18252,74 @@ Functions:
 - `validate_alert_webhook_url`
 - `mask_webhook_url`
 - `format_provider_payload`
+
+
+## `app/research_web/multiuser/collaboration_policy.py`
+
+Module docstring:
+> Pure standard-library collaboration RBAC, optimistic locking, and upload/CSV safety helpers.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `dataclasses`
+- `datetime`
+- `enum`
+- `io`
+- `pathlib`
+- `re`
+- `secrets`
+- `typing`
+- `zipfile`
+
+Classes:
+- `WorkspaceRole`
+  - Canonical collaborative workspace roles ordered from highest to lowest privilege.
+- `OptimisticLockConflictError`
+  - Raised when an expected optimistic-lock version does not match current state.
+  - methods: __init__, to_payload
+- `AuditEntry`
+  - Structured collaboration/security audit record without secret fields.
+  - methods: to_dict
+- `UploadValidationError`
+  - Raised when uploaded file bytes fail magic-byte or format integrity verification.
+  - methods: __init__
+- `UploadValidationResult`
+  - Result of upload magic-byte inspection.
+
+Functions:
+- `normalize_role`
+  - Normalize a role value to ``WorkspaceRole``, returning ``None`` for invalid inputs.
+- `resolve_workspace_role`
+  - Resolve effective ``WorkspaceRole`` from account privilege, ownership, and explicit grant.
+- `can_read`
+  - Return True if ``role`` grants read access (Owner, Editor, or Viewer).
+- `can_edit`
+  - Return True if ``role`` grants write/collaboration access (Owner or Editor).
+- `can_admin`
+  - Return True if ``role`` grants administrative/destructive access (Owner only).
+- `can_perform`
+  - Evaluate a named RBAC action fail-closed against ``WorkspaceRole``.
+- `assert_optimistic_version`
+  - Verify optimistic-lock ``expected`` matches ``current``; ``None`` preserves backward compat.
+- `next_optimistic_version`
+  - Return the next monotonic optimistic-lock version number.
+- `utc_now_iso`
+  - Return an ISO-8601 UTC timestamp string.
+- `build_audit_entry`
+  - Construct a validated, JSON-serializable audit trail dictionary.
+- `resolve_request_id`
+  - Preserve a valid ``X-Request-Id`` header value or mint a safe replacement.
+- `sanitize_csv_cell`
+  - Neutralize Excel/spreadsheet formula injection by escaping dangerous leading chars.
+- `sanitize_csv_row`
+  - Sanitize every cell in a CSV row against formula injection.
+- `_fail_upload`
+- `_has_zip_magic`
+- `_validate_ooxml_archive`
+  - Verify OOXML ZIP prefix and, when full archive bytes are supplied, internal structure.
+- `validate_upload_magic_bytes`
+  - Verify uploaded file header bytes match the declared extension (PDF/ZIP/DOCX/XLSX/PNG/JPEG/UTF-8).
 
 
 ## `app/research_web/multiuser/data_bridge.py`
@@ -18135,6 +18648,7 @@ Imports:
 - `__future__`
 - `accounts`
 - `asyncio`
+- `collaboration_policy`
 - `context`
 - `data_bridge`
 - `fastapi`
@@ -18535,6 +19049,9 @@ Imports:
 - `typing`
 
 Classes:
+- `TieredSlidingWindowLimiter`
+  - Bounded-memory per-(ip, user, tier) sliding-window rate limiter.
+  - methods: __init__, _resolve_rule, _key, _evict_if_full, check, remaining, reset
 - `SecurityConfig`
   - methods: from_env
 - `ShieldDecision`
@@ -18542,9 +19059,11 @@ Classes:
 - `_AccountFailureState`
 - `GatewaySecurityShield`
   - In-process bounded security shield for the multiuser FastAPI gateway.
-  - methods: __init__, resolve_client_ip, _evict_if_full, _prune_window, _record_window_hit, _consume_bucket, _wall_now, _emit_event, _active_ban, _strike_scanner, check_request_preflight, check_login_allowed, record_login_result, check_bearer_allowed, record_bearer_failure, _bridge_bucket_key, check_rate_limit, record_user_call, unban_ip, unlock_account, snapshot
+  - methods: __init__, resolve_client_ip, _evict_if_full, _prune_window, _record_window_hit, _consume_bucket, _wall_now, _emit_event, _active_ban, _strike_scanner, check_request_preflight, check_login_allowed, record_login_result, check_bearer_allowed, record_bearer_failure, _bridge_bucket_key, check_rate_limit, check_tiered_rate_limit, record_user_call, unban_ip, unlock_account, snapshot
 
 Functions:
+- `classify_rate_limit_tier`
+  - Classify an HTTP request path into one of the four rate-limit tiers.
 - `_env_int`
 - `_env_bool`
 - `_parse_trusted_proxies`
@@ -18721,17 +19240,22 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `collaboration_policy`
 - `contextlib`
 - `copy`
 - `core.observability`
 - `json`
 - `sqlite3`
 - `store`
+- `typing`
 
 Classes:
+- `HandoffConflictError`
+  - Structured HTTP 409 optimistic-lock conflict preserving ``StoreError`` compatibility.
+  - methods: __init__, to_payload
 - `TeamHandoff`
   - One trusted actor context per Host. All actors use the same private project journal.
-  - methods: __init__, _db, _project, _target, _index, index, _visible, authorized, _identity, _last, inventory, read_assignment, approval_current, decide
+  - methods: __init__, _db, _project, _target, _index, index, _visible, authorized, _identity, _last, inventory, read_assignment, approval_current, list_audit_log, decide
 
 Functions:
 - `_require`
@@ -18749,6 +19273,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `accounts`
+- `collaboration_policy`
 - `contextlib`
 - `core.observability`
 - `fastapi`
@@ -18767,9 +19292,11 @@ Classes:
 - `CreateChecklistRequest`
 - `OfferItemRequest`
 - `DecisionRequest`
+- `SetMemberRoleRequest`
+- `RestoreItemRequest`
 - `TeamHandoffService`
   - Server-side project handoff store + RBAC binding wrapping `TeamHandoff`.
-  - methods: __init__, _ensure_dir_schema, _dir_db, _user_or_none, _in_team, _load_items, _can_initiate, _engine_for, create_checklist, inventory, pending, decide, read_assignment
+  - methods: __init__, _ensure_dir_schema, _table_exists, _record_audit, _dir_db, _user_or_none, _in_team, _load_items, _explicit_role, resolve_role, _can_initiate, set_member_role, _engine_for, create_checklist, inventory, pending, decide, read_assignment, soft_delete_item, restore_item, list_deleted_items, list_audit_log, reassign_owner
 
 Functions:
 - `_no_store`
@@ -18791,6 +19318,16 @@ Functions:
   - 由指定接收人拒绝接手交接项，事项明确保留在待分配清单中。
 - `read_handoff_assignment`
   - 实时核验并返回单项交接归属状态及修订号。
+- `update_handoff_member_role`
+  - 设置团队成员在该项目中的 Owner/Editor/Viewer 协作角色。
+- `soft_delete_handoff_item`
+  - 软删除团队交接项（标记 deleted_at 并写入审计日志，支持后续恢复）。
+- `restore_handoff_item`
+  - 恢复已软删除的团队交接项，并写入结构化审计记录。
+- `list_deleted_handoff_items`
+  - 列出已软删除但尚未清理的团队项目交接项。
+- `get_handoff_audit_log`
+  - 查询团队项目交接协作的结构化审计轨迹。
 
 
 ## `app/research_web/multiuser/watchlist_pit.py`
@@ -24801,6 +25338,83 @@ Functions:
 - `_validate_directory`
 - `runtime_state_directory`
   - Validate and pin every ancestor before state access, then recheck identity.
+
+
+## `app/research_web/runtime_telemetry.py`
+
+Module docstring:
+> Pure-stdlib runtime telemetry, request-ID tracing, ETag, deprecation headers, SSE heartbeat, and FinOps LLM cost ledger.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections`
+- `collections.abc`
+- `contextvars`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `email.utils`
+- `hashlib`
+- `math`
+- `os`
+- `re`
+- `resource`
+- `sys`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `LlmUsageRecord`
+- `BudgetCheckResult`
+- `_ModelTotals`
+- `_WorkspaceTotals`
+  - methods: __post_init__
+- `LlmCostLedger`
+  - Thread-safe FinOps LLM token & USD cost tracker with per-workspace rollups and budget checks.
+  - methods: __init__, set_workspace_budget, record, check_budget, _serialize_workspace_locked, workspace_rollup, recent_records, summary, reset
+- `_RouteLatencyBucket`
+- `RuntimeTelemetry`
+  - Bounded in-process runtime telemetry: per-route P50/P95 latency, RSS, loop lag, deprecations, FinOps.
+  - methods: __init__, record_route_latency, record_deprecation_hit, record_event_loop_lag, measure_event_loop_lag_once, start_loop_probe, stop_loop_probe, snapshot, reset
+
+Functions:
+- `resolve_request_id`
+  - Echo a valid client `X-Request-Id` or generate a 12-char hex request ID.
+- `get_request_id`
+  - Return the active request ID bound to the current async/thread context, if any.
+- `bind_request_id`
+  - Bind `request_id` to contextvars (and structlog contextvars when installed).
+- `reset_request_id`
+  - Restore previous request ID contextvar state cleanly.
+- `bind_request_logger`
+  - Return a structured logger bound with `request_id` when available.
+- `compute_json_etag`
+  - Compute a deterministic SHA-256 prefix ETag (`W/"<16hex>"` or `"<16hex>"`).
+- `_strip_weak_prefix`
+- `etag_matches`
+  - Evaluate RFC 9110 `If-None-Match` using weak comparison (supports lists and `*`).
+- `format_sunset_http_date`
+  - Parse an ISO-8601 date/datetime string into an RFC 8594 IMF-fixdate HTTP-date.
+- `apply_deprecation_headers`
+  - Attach RFC `Deprecation: true`, `Sunset`, and optional `Link` successor headers + count hit.
+- `resolve_sse_heartbeat_seconds`
+  - Resolve SSE keep-alive interval from `RWB_SSE_HEARTBEAT_SECONDS` (clamped 0.01..300s).
+- `iter_sse_with_heartbeat`
+  - Yield `(False, item)` from `source`, emitting `(True, None)` keep-alive ticks when idle.
+- `estimate_llm_cost_usd`
+  - Estimate USD cost for a model call from built-in fallback rates when cost is omitted.
+- `normalize_route_path`
+  - Collapse high-cardinality ID path segments so route latency buckets stay bounded.
+- `_percentile`
+- `read_rss_memory`
+  - Read current process resident memory footprint using pure stdlib `resource.getrusage`.
+- `get_runtime_telemetry`
+  - Return the process-wide `RuntimeTelemetry` singleton.
+- `telemetry_summary`
+  - Return a read-only telemetry summary dict from the given or process-wide instance.
 
 
 ## `app/research_web/sandbox.py`

@@ -177,3 +177,4 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 - **Wave 1 `/compare` 批量本地湖预取提速（`fingpt_harness/compare_prefetch.py`，2026-12-31）**：接入 `UnifiedLakeReader` 批量 K 线与财务读穿路径，多标的对比时按批合并本地数据湖读取并复用短时缓存，降低重复连接与单标串行开销，不改变 `compare_bundle` 协议与指标口径。回归见 `tests/research_web/test_v2_lake_dq_and_readthrough.py`。
 - **Wave 2 `/compare` 预取模块拆分（`fingpt_harness/{compare_prefetch,compare_metrics,compare_targets}.py`，2026-12-31）**：将目标识别/规范化拆入 `compare_targets.py`、量化收益/风险/估值计算拆入 `compare_metrics.py`，`compare_prefetch.py` 保留对外公共入口与向后兼容重导出，不改变 `compare_bundle` 契约或 Harness 编排边界。回归见 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。
 - **Wave 3 导出模块拆分（`fingpt_harness/export_parts/`，2026-12-31）**：将 FinGPT 导出流程拆分为 `export_parts/` 子模块并保留既有公共入口与导出契约，不改变 Harness 编排或安全边界。
+- **Wave 4 SSE 心跳保活（`fingpt_harness/routes.py`，2026-12-31）**：在 FinGPT 流式响应路由接入周期性 SSE 心跳与请求追踪上下文，防止长推理期间代理空闲断开，保持既有事件协议与安全边界不变。

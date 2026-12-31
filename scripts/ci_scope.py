@@ -409,6 +409,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_rsi_real_data_and_account.py",
     ),
     "app/research_web/multiuser/team_handoff_routes.py": (
+        "tests/research_web/test_multiuser_accounts.py",
         "tests/research_web/test_multiuser_security.py",
         "tests/research_web/test_p1_production_e2e_journeys.py",
     ),
