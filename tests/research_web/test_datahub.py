@@ -1459,3 +1459,189 @@ def test_asset_registry_ssot_and_datahub_modular_split():
     assert spx is not None and spx.symbol == "SP500.GI"
     assert benchmark_display_names()["H00922.CSI"] == "中证红利全收益指数"
     assert overseas_index_meta()["HSI"][0] == "恒生指数"
+
+
+@pytest.mark.asyncio
+async def test_provider_http_retry_budget_proxy_strip_and_sanitized_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+    import urllib.error
+
+    from app.research_web.datahub.provider_http import (
+        RetryPolicy,
+        TimeoutBudget,
+        async_request_with_retry,
+        build_httpx_client_kwargs,
+        classify_http_status,
+        no_proxy_env,
+        sanitize_http_error,
+        strip_proxy_env,
+        sync_urlopen_with_retry,
+    )
+    from app.research_web.datahub.providers import ProviderError
+
+    # 1. Proxy-strip helpers
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.internal:8080")
+    monkeypatch.setenv("https_proxy", "http://proxy.internal:8443")
+    monkeypatch.setenv("KEEP_ME", "ok")
+    cleaned = strip_proxy_env()
+    assert "HTTP_PROXY" not in cleaned
+    assert "https_proxy" not in cleaned
+    assert cleaned["KEEP_ME"] == "ok"
+    with no_proxy_env():
+        assert "HTTP_PROXY" not in os.environ
+        assert "https_proxy" not in os.environ
+        assert os.environ["KEEP_ME"] == "ok"
+    assert os.environ["HTTP_PROXY"] == "http://proxy.internal:8080"
+    assert os.environ["https_proxy"] == "http://proxy.internal:8443"
+
+    kwargs = build_httpx_client_kwargs(timeout=5.0, headers={"X-Test": "1"})
+    assert kwargs["trust_env"] is False
+    assert kwargs["follow_redirects"] is False
+    assert kwargs["headers"] == {"X-Test": "1"}
+
+    # 2. TimeoutBudget & RetryPolicy
+    fake_now = [100.0]
+    budget = TimeoutBudget(total_seconds=5.0, clock=lambda: fake_now[0])
+    assert budget.remaining() == pytest.approx(5.0)
+    assert budget.per_attempt_timeout(cap=2.0) == pytest.approx(2.0)
+    fake_now[0] = 104.0
+    assert budget.per_attempt_timeout(cap=2.0) == pytest.approx(1.0)
+    fake_now[0] = 106.0
+    assert budget.expired() is True
+    with pytest.raises(ProviderError, match="deadline"):
+        budget.per_attempt_timeout()
+
+    policy = RetryPolicy(max_attempts=3, base_delay=0.1, max_delay=0.25, backoff_factor=3.0)
+    assert policy.delay_for_attempt(1) == pytest.approx(0.1)
+    assert policy.delay_for_attempt(2) == pytest.approx(0.25)
+
+    # 3. Error classification & sanitization never leaks raw vendor details
+    assert classify_http_status(302) == "redirect_denied"
+    assert classify_http_status(401) == "vendor_auth_failed"
+    assert classify_http_status(403) == "vendor_permission_denied"
+    assert classify_http_status(429) == "vendor_rate_limited"
+    assert classify_http_status(503) == "vendor_unreachable"
+    sanitized = sanitize_http_error(httpx.ConnectError("secret_token=abc123 host=internal"))
+    assert str(sanitized) == "vendor_unreachable"
+    assert "secret_token" not in str(sanitized)
+
+    # 4. async_request_with_retry retries 503 + ConnectError, then succeeds
+    attempts = 0
+    sleeps: list[float] = []
+
+    async def fake_sleep(sec: float) -> None:
+        sleeps.append(sec)
+
+    def flaky_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.ConnectError("transient network drop")
+        if attempts == 2:
+            return httpx.Response(503, text="service unavailable")
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(
+        **build_httpx_client_kwargs(transport=httpx.MockTransport(flaky_handler))
+    ) as client:
+        resp = await async_request_with_retry(
+            client,
+            "GET",
+            "https://example.test/data",
+            policy=RetryPolicy(max_attempts=3, base_delay=0.05, max_delay=0.5),
+            sleep=fake_sleep,
+        )
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True}
+    assert attempts == 3
+    assert len(sleeps) == 2
+
+    # 5. Non-retryable 401 & 302 redirect fail immediately without retrying
+    auth_calls = 0
+
+    def auth_fail(_request: httpx.Request) -> httpx.Response:
+        nonlocal auth_calls
+        auth_calls += 1
+        return httpx.Response(401, text="bad key")
+
+    async with httpx.AsyncClient(
+        **build_httpx_client_kwargs(transport=httpx.MockTransport(auth_fail))
+    ) as client:
+        with pytest.raises(ProviderError, match="vendor_auth_failed"):
+            await async_request_with_retry(
+                client,
+                "GET",
+                "https://example.test/auth",
+                policy=RetryPolicy(max_attempts=3, base_delay=0.01),
+                sleep=fake_sleep,
+            )
+    assert auth_calls == 1
+
+    async with httpx.AsyncClient(
+        **build_httpx_client_kwargs(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(302, headers={"Location": "https://evil.test"})
+            )
+        )
+    ) as client:
+        with pytest.raises(ProviderError, match="redirect_denied"):
+            await async_request_with_retry(
+                client,
+                "GET",
+                "https://example.test/redir",
+                policy=RetryPolicy(max_attempts=3, base_delay=0.01),
+                sleep=fake_sleep,
+            )
+
+    # 6. Response size cap enforced
+    async with httpx.AsyncClient(
+        **build_httpx_client_kwargs(
+            transport=httpx.MockTransport(lambda _req: httpx.Response(200, content=b"x" * 128))
+        )
+    ) as client:
+        with pytest.raises(ProviderError, match="response_size_limit"):
+            await async_request_with_retry(
+                client, "GET", "https://example.test/big", max_bytes=64, sleep=fake_sleep
+            )
+
+    # 7. Pure-stdlib sync_urlopen_with_retry retries transient URLError and enforces max_bytes
+    sync_attempts = 0
+
+    class _FakeResp(io.BytesIO):
+        def __init__(self, payload: bytes) -> None:
+            super().__init__(payload)
+            self.status = 200
+            self.headers = {"Content-Type": "application/json"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            self.close()
+
+    class _FakeOpener:
+        def open(self, _req, timeout: float = 10.0):
+            nonlocal sync_attempts
+            sync_attempts += 1
+            if sync_attempts == 1:
+                raise urllib.error.URLError("temporary reset")
+            return _FakeResp(b'{"v":1}')
+
+    code, hdrs, body = sync_urlopen_with_retry(
+        "https://example.test/sync",
+        policy=RetryPolicy(max_attempts=2, base_delay=0.0),
+        opener=_FakeOpener(),  # type: ignore[arg-type]
+        sleep=lambda _d: None,
+        max_bytes=32,
+    )
+    assert code == 200 and body == b'{"v":1}' and hdrs["content-type"] == "application/json"
+    assert sync_attempts == 2
+
+
+def test_datahub_conforms_to_host_protocol(hub_module, tmp_path: Path) -> None:
+    from app.research_web.datahub.host_protocol import DataHubHostProtocol
+
+    hub = hub_module.DataHub(Store(tmp_path))
+    assert isinstance(hub, DataHubHostProtocol)

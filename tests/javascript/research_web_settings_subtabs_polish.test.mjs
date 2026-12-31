@@ -63,7 +63,15 @@ test('M1: settings-panel.css converts all interactive primary CTAs to --action t
 });
 
 test('M1: SettingsWorkbench.tsx exposes plannedAuth toggle, clear-search empty state, typed knowledgeNotice, item.error, and preserved hooks', () => {
-  const src = readText('app/research_web/ui_frontend/src/SettingsWorkbench.tsx');
+  const settingsDir = path.join(rootDir, 'app/research_web/ui_frontend/src/settings');
+  const settingsSubFiles = fs.existsSync(settingsDir)
+    ? fs
+        .readdirSync(settingsDir)
+        .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))
+        .sort()
+        .map((f) => readText(`app/research_web/ui_frontend/src/settings/${f}`))
+    : [];
+  const src = [readText('app/research_web/ui_frontend/src/SettingsWorkbench.tsx'), ...settingsSubFiles].join('\n');
 
   // DataSourcesSettingsTab planned toggle, clear search, and calm empty state
   assert.match(src, /data-toggle-planned-sources/);

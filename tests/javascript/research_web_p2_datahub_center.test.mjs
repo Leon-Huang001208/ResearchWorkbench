@@ -1022,6 +1022,266 @@ test('P2-R8 mounted bundle: non-admin routing edit is denied & audited, and Sett
     assert.ok(container.querySelector('[data-sync-unified-managed]'), 'Unified Lake sync view must show managed badge');
     assert.equal(container.querySelector('[data-sync-dry-run-all]'), null, 'Unified Lake sync view must not show legacy sync trigger');
     assert.match(container.textContent, /运行中/);
+    // Verify explicit Asia/Shanghai CST formatting with full ISO tooltip
+    const lastTickEl = container.querySelector('[data-sync-last-tick]');
+    assert.ok(lastTickEl, 'Sync module must expose last tick element');
+    assert.equal(lastTickEl.textContent, '2026-12-31 01:31 CST');
+    assert.equal(lastTickEl.getAttribute('data-tooltip'), '2026-12-30T17:31:00Z');
+    const lastSuccEl = container.querySelector('[data-sync-last-success="bars_daily_raw"]');
+    assert.ok(lastSuccEl, 'Sync job row must expose last success timestamp');
+    assert.equal(lastSuccEl.textContent, '2026-12-31 06:49 CST');
+    assert.equal(lastSuccEl.getAttribute('data-tooltip'), '2026-12-30T22:49:00Z');
+  } finally {
+    handle?.dispose?.();
+    await flush();
+    for (const [k, desc] of prev) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
+  }
+});
+
+test('P2-R8 Track 3 polish: unified lake zero-gap short-circuit, CST timestamps, Asset Coverage Strip, and quality noise reduction', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in clean-checkout pre-build lane');
+    return;
+  }
+
+  // Verify shell-dist matches shell_assets.py strict 4-file contract (no rogue dynamic chunks)
+  const distFiles = fs.readdirSync(path.dirname(SHELL_DIST_ENTRY)).sort();
+  assert.deepEqual(distFiles, ['THIRD_PARTY_LICENSES.md', 'build.json', 'shell.css', 'shell.js']);
+  const bundleBytes = fs.statSync(SHELL_DIST_ENTRY).size;
+  assert.ok(bundleBytes < 6 * 1024 * 1024, `shell.js (${bundleBytes} bytes) should remain compact under 6 MiB`);
+
+  const REACT_ELEMENT_TYPE = Symbol.for('react.transitional.element');
+  const h = (type, props, ...children) => {
+    const normalizedProps = props ? { ...props } : {};
+    if (children.length === 1) normalizedProps.children = children[0];
+    else if (children.length > 1) normalizedProps.children = children;
+    return { $$typeof: REACT_ELEMENT_TYPE, type, key: normalizedProps.key ?? null, props: normalizedProps };
+  };
+
+  const { documentObj, windowObj } = createDomShim();
+  const keys = [
+    'window', 'document', 'Node', 'Element', 'HTMLElement', 'HTMLDialogElement',
+    'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLIFrameElement',
+    'Text', 'Comment', 'Event', 'MouseEvent', 'requestAnimationFrame', 'cancelAnimationFrame',
+  ];
+  const prev = new Map(keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  for (const k of keys) {
+    Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: windowObj[k] });
+  }
+
+  const flush = async () => {
+    for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  let handle = null;
+  try {
+    const shell = await import(pathToFileURL(SHELL_DIST_ENTRY).href);
+
+    // 1. Direct Asia/Shanghai CST formatter unit checks (including UTC 16:00 -> 00:00 CST midnight)
+    assert.equal(shell.formatShanghaiTimestamp('2026-12-30T17:31:00Z'), '2026-12-31 01:31 CST');
+    assert.equal(shell.formatShanghaiTimestamp('2026-12-30T16:00:00Z'), '2026-12-31 00:00 CST');
+    assert.equal(shell.formatShanghaiTimestamp('2026-12-30T09:15:00+00:00'), '2026-12-30 17:15 CST');
+    assert.equal(shell.formatShanghaiTimestamp(null), '--');
+    assert.equal(shell.formatShanghaiTimestamp(''), '--');
+
+    const stale20d = new Date(Date.now() - 20 * 86400 * 1000).toISOString();
+    const freshNow = new Date().toISOString();
+
+    // 2. Auto-fetch skips /datasets/{id}/gaps when option_a_unified_lake has open_gaps_count === 0
+    const fetchedUrls = [];
+    const manyDatasets = Array.from({ length: 24 }, (_, idx) => ({
+      dataset_id: idx === 0 ? 'bars_daily_raw' : `dataset_tbl_${idx}`,
+      category: idx === 0 ? 'stock_data' : 'ops',
+      cadence: idx === 0 ? 'daily' : 'monthly',
+      default_source: 'unified_lake/bronze',
+      adjustment: idx === 0 ? 'dynamic_qfq' : 'none',
+      frequency: idx === 0 ? 'daily' : 'monthly',
+    }));
+    const zeroGapLocalStore = {
+      storage_backend: 'option_a_unified_lake',
+      initialized: true,
+      open_gaps_count: 0,
+      workdisk: { verified: true, exists: true },
+      datasets: manyDatasets,
+      watermarks: [
+        {
+          dataset_id: 'bars_daily_raw',
+          scope_key: '*',
+          source: 'unified_lake/bronze',
+          coverage_start: '1991-01-02',
+          coverage_end: '2026-12-30',
+          record_count: 35000000,
+          last_status: 'ok',
+          last_success_at: freshNow,
+        },
+        {
+          dataset_id: 'bars_daily_raw',
+          scope_key: 'csindex_universe',
+          source: 'unified_lake',
+          coverage_end: '2026-12-01',
+          record_count: 10815211,
+          last_status: 'ok',
+          last_success_at: stale20d,
+        },
+        {
+          dataset_id: 'data_catalog',
+          scope_key: '*',
+          source: 'unified_lake/silver',
+          coverage_end: '2026-12-01',
+          record_count: 35,
+          last_status: 'ok',
+          last_success_at: stale20d,
+        },
+        {
+          dataset_id: 'dim_assets',
+          scope_key: '*',
+          source: 'unified_lake/silver',
+          coverage_end: '2026-12-01',
+          record_count: 12000,
+          last_status: 'ok',
+          last_success_at: stale20d,
+        },
+        {
+          dataset_id: 'financials_pit',
+          scope_key: '*',
+          source: 'unified_lake/silver',
+          coverage_end: '2026-09-30',
+          record_count: 850000,
+          last_status: 'ok',
+          last_success_at: stale20d,
+        },
+        {
+          dataset_id: 'dataset_tbl_1',
+          scope_key: '*',
+          source: 'unified_lake/bronze',
+          record_count: 0,
+          last_status: 'ok',
+          last_success_at: stale20d,
+        },
+      ],
+      asset_coverage_summary: [
+        { key: 'a_shares', asset_type: 'stock', label: 'A股', count: 5392, min_date: '1990-12-19', max_date: '2026-12-30' },
+        { key: 'csi_indices', asset_type: 'index', label: '中证指数', count: 312, min_date: '2005-01-04', max_date: '2026-12-30' },
+        { key: 'etfs', asset_type: 'etf', label: 'ETF', count: 1028, min_date: '2005-02-23', max_date: '2026-12-30' },
+      ],
+      scheduler: { active: true, last_tick_at: '2026-12-30T17:31:00Z', in_flight_tasks: 0 },
+    };
+
+    const noisyCatalog = {
+      sources: [
+        {
+          id: 'tushare',
+          name: 'Tushare',
+          auth_type: 'api_key',
+          configured: false,
+          readiness: { configured: false, integration_state: 'blocked_config', health: 'degraded', failure_code: 'missing_token' },
+        },
+        {
+          id: 'legacy_disabled',
+          name: 'Legacy Disabled',
+          auth_type: 'api_key',
+          configured: false,
+          readiness: { configured: false, integration_state: 'disabled', health: 'unavailable', failure_code: 'disabled' },
+        },
+      ],
+      capabilities: [],
+      bindings: [],
+    };
+
+    // Quality classifier separates metadata / low-frequency / empty / unconfigured noise from actionable alerts
+    const quietIssues = shell.classifyQualityIssues(noisyCatalog, zeroGapLocalStore, []);
+    assert.equal(shell.countActionableQualityIssues(quietIssues), 0, 'Metadata/low-freq/unconfigured noise must NOT count as actionable');
+    assert.ok(quietIssues.some((q) => q.kind === 'low_priority'), 'Low-priority items should still be classified for inspection');
+    assert.equal(quietIssues.some((q) => q.kind === 'true_error' || q.kind === 'freshness_lag'), false);
+    assert.equal(
+      quietIssues.some((q) => q.datasetId === 'bars_daily_raw' && q.scopeKey === 'csindex_universe'),
+      false,
+      'Stale sub-scope watermark must be suppressed when dataset wildcard watermark is fresh',
+    );
+
+    // Adding 1 real gap + 1 market anomaly gap -> actionable count is strictly 1
+    const mixedIssues = shell.classifyQualityIssues(noisyCatalog, zeroGapLocalStore, [
+      { dataset_id: 'bars_daily_raw', scope_key: '600519.SH', missing_date: '2026-12-29', source: 'akshare', state: 'open', detail: '交易日缺失' },
+      { dataset_id: 'bars_daily_raw', scope_key: '000001.SZ', missing_date: '2026-12-29', source: 'akshare', state: 'open', detail: '当日停牌（halt）' },
+    ]);
+    assert.equal(shell.countActionableQualityIssues(mixedIssues), 1, 'Only true_error gap counts toward actionable badge');
+
+    const autoFetchMock = async (url) => {
+      const href = String(url);
+      fetchedUrls.push(href);
+      if (href.includes('/api/research/data/local-store/status')) {
+        return { ok: true, status: 200, json: async () => zeroGapLocalStore };
+      }
+      if (href.includes('/api/research/data/catalog')) {
+        return { ok: true, status: 200, json: async () => noisyCatalog };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+
+    const container = documentObj.createElement('div');
+    documentObj.body.appendChild(container);
+    handle = shell.mountResearchShell(container, { marker: 'p2-track3-polish' });
+    await flush();
+
+    handle.render({
+      children: h(shell.DataHubCenterWorkspace, {
+        initialModule: 'warehouse',
+        disableAutoFetch: false,
+        fetcher: autoFetchMock,
+      }),
+    });
+    await flush();
+
+    const gapFetches = fetchedUrls.filter((u) => u.includes('/gaps'));
+    assert.deepEqual(gapFetches, [], 'option_a_unified_lake with open_gaps_count === 0 must skip all /datasets/{id}/gaps fetches');
+
+    // Verify quality tab has NO noisy badge when actionable count is 0
+    const qualityTab = container.querySelector('[data-datahub-tab="quality"]');
+    assert.ok(qualityTab);
+    assert.equal(qualityTab.querySelector('.rwb-tab-badge'), null, 'Quality tab badge must hide when actionable issues === 0');
+
+    // Verify WarehouseModule renders borderless Asset Coverage Strip + compact 6-column table
+    const coverageEl = container.querySelector('[data-warehouse-asset-coverage]');
+    assert.ok(coverageEl, 'WarehouseModule must render Asset Coverage Strip when asset_coverage_summary is present');
+    assert.ok(coverageEl.querySelector('[data-asset-coverage-key="a_shares"]'));
+    assert.ok(coverageEl.querySelector('[data-asset-coverage-key="csi_indices"]'));
+    assert.ok(coverageEl.querySelector('[data-asset-coverage-key="etfs"]'));
+    assert.match(coverageEl.textContent, /5,392/);
+
+    const whTable = container.querySelector('[data-warehouse-datasets-table]');
+    assert.ok(whTable);
+    assert.equal(whTable.querySelectorAll('thead th').length, 6, 'Warehouse table must keep all 6 columns');
+    assert.match(whTable.textContent, /lake\/bronze/);
+    assert.match(whTable.textContent, /动态前复权/);
+
+    // Verify QualityModule puts low_priority noise in collapsible disclosure & supports filter chip
+    qualityTab.dispatchEvent(new windowObj.MouseEvent('click', { bubbles: true }));
+    await flush();
+    assert.ok(container.querySelector('[data-quality-low-priority-group]'), 'Low-priority items must render in collapsible disclosure');
+    assert.ok(container.querySelector('[data-quality-filter="low_priority"]'), 'Low-priority filter chip must exist');
+
+    // Verify WarehouseModule degrades gracefully when asset_coverage_summary is absent
+    const withoutCoverage = { ...zeroGapLocalStore };
+    delete withoutCoverage.asset_coverage_summary;
+    handle.render({
+      children: h(shell.DataHubCenterWorkspace, {
+        initialModule: 'warehouse',
+        initialData: { catalog: noisyCatalog, localStore: withoutCoverage },
+        disableAutoFetch: true,
+      }),
+    });
+    await flush();
+    assert.equal(
+      container.querySelector('[data-warehouse-asset-coverage]'),
+      null,
+      'WarehouseModule must omit Asset Coverage Strip gracefully when asset_coverage_summary is absent',
+    );
   } finally {
     handle?.dispose?.();
     await flush();

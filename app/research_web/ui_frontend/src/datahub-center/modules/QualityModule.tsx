@@ -1,39 +1,60 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Badge, StateView, StatusBanner } from '../../components';
-import type { CorrectionRegistryEvent, QualityIssueItem } from '../types';
+import { formatShanghaiTimestamp } from '../model';
+import type { CorrectionRegistryEvent, QualityIssueItem, QualityIssueKind } from '../types';
 
 export interface QualityModuleProps {
   issues: QualityIssueItem[];
   corrections: CorrectionRegistryEvent[];
 }
 
-type QualityFilterKind = 'all' | 'true_error' | 'market_anomaly' | 'freshness_lag';
+type QualityFilterKind = 'all' | QualityIssueKind;
 
 const QUALITY_FILTER_TABS: ReadonlyArray<{ id: QualityFilterKind; label: string }> = [
-  { id: 'all', label: '全部质量项' },
+  { id: 'all', label: '需关注质量项' },
   { id: 'true_error', label: '真实错误' },
+  { id: 'freshness_lag', label: '高频滞后' },
   { id: 'market_anomaly', label: '市场异动' },
-  { id: 'freshness_lag', label: '新鲜度滞后' },
+  { id: 'low_priority', label: '低频/未配置' },
 ];
 
-export function QualityModule({ issues, corrections }: QualityModuleProps) {
+const KIND_BADGE_META: Record<
+  QualityIssueKind,
+  { label: string; tone: 'danger' | 'warning' | 'info' | 'neutral' }
+> = {
+  true_error: { label: '真实错误', tone: 'danger' },
+  freshness_lag: { label: '高频滞后', tone: 'warning' },
+  market_anomaly: { label: '市场异动', tone: 'info' },
+  low_priority: { label: '低频/未配置', tone: 'neutral' },
+};
+
+function QualityModuleImpl({ issues, corrections }: QualityModuleProps) {
   const [filterKind, setFilterKind] = useState<QualityFilterKind>('all');
 
   const counts = useMemo(() => {
     const out: Record<QualityFilterKind, number> = {
-      all: issues.length,
+      all: 0,
       true_error: 0,
       market_anomaly: 0,
       freshness_lag: 0,
+      low_priority: 0,
     };
     for (const item of issues) {
       out[item.kind] += 1;
+      if (item.kind !== 'low_priority') out.all += 1;
     }
     return out;
   }, [issues]);
 
+  const lowPriorityIssues = useMemo(
+    () => issues.filter((item) => item.kind === 'low_priority'),
+    [issues],
+  );
+
   const filteredIssues = useMemo(() => {
-    if (filterKind === 'all') return issues;
+    if (filterKind === 'all') {
+      return issues.filter((item) => item.kind !== 'low_priority');
+    }
     return issues.filter((item) => item.kind === filterKind);
   }, [issues, filterKind]);
 
@@ -47,13 +68,19 @@ export function QualityModule({ issues, corrections }: QualityModuleProps) {
           </span>
         </div>
         <div className="rwb-dhc-kpi">
+          <span className="rwb-dhc-kpi-label">高频新鲜度滞后</span>
+          <span className={`rwb-dhc-kpi-val rwb-dhc-num${counts.freshness_lag > 0 ? ' is-warning' : ''}`}>
+            {counts.freshness_lag}
+          </span>
+        </div>
+        <div className="rwb-dhc-kpi">
           <span className="rwb-dhc-kpi-label">市场异动（停牌/非交易）</span>
           <span className="rwb-dhc-kpi-val rwb-dhc-num">{counts.market_anomaly}</span>
         </div>
         <div className="rwb-dhc-kpi">
-          <span className="rwb-dhc-kpi-label">新鲜度滞后</span>
-          <span className={`rwb-dhc-kpi-val rwb-dhc-num${counts.freshness_lag > 0 ? ' is-warning' : ''}`}>
-            {counts.freshness_lag}
+          <span className="rwb-dhc-kpi-label">低频/未配置（非告警）</span>
+          <span className="rwb-dhc-kpi-val rwb-dhc-num" data-quality-low-priority-count="">
+            {counts.low_priority}
           </span>
         </div>
         <div className="rwb-dhc-kpi">
@@ -65,7 +92,7 @@ export function QualityModule({ issues, corrections }: QualityModuleProps) {
       {/* Gap & Anomaly Triage */}
       <section className="rwb-dhc-section" aria-label="缺口与异常分诊">
         <div className="rwb-dhc-section-head">
-          <h3 className="rwb-dhc-section-title">缺口与异常分诊（严格区分真实错误与市场异动）</h3>
+          <h3 className="rwb-dhc-section-title">缺口与异常分诊（严格区分真实错误、市场异动与低频噪声）</h3>
           <div className="rwb-dhc-triage-chips" role="group" aria-label="质量问题类型筛选">
             {QUALITY_FILTER_TABS.map((tab) => (
               <button
@@ -85,42 +112,68 @@ export function QualityModule({ issues, corrections }: QualityModuleProps) {
 
         {filteredIssues.length === 0 ? (
           <StateView variant="empty" title="当前分类下无质量告警">
-            已将停牌、非交易日等市场异动与上游缺失、写入失败等真实错误分流，避免误报干扰研究。
+            已将停牌/非交易日市场异动、低频/元数据表与未配置源从阻断告警中分流，避免误报干扰研究。
           </StateView>
         ) : (
           <div className="rwb-dhc-list" data-quality-issues-list="">
-            {filteredIssues.map((item) => (
-              <div key={item.id} className="rwb-dhc-list-row" data-quality-issue-kind={item.kind}>
-                <div className="rwb-dhc-list-copy">
-                  <div className="rwb-dhc-list-head">
-                    <Badge
-                      tone={
-                        item.kind === 'true_error'
-                          ? 'danger'
-                          : item.kind === 'freshness_lag'
-                            ? 'warning'
-                            : 'info'
-                      }
-                      size="sm"
-                    >
-                      {item.kind === 'true_error'
-                        ? '真实错误'
-                        : item.kind === 'freshness_lag'
-                          ? '新鲜度滞后'
-                          : '市场异动'}
-                    </Badge>
-                    <span className="rwb-dhc-list-title">{item.title}</span>
-                    <code className="rwb-dhc-mono">{item.sourceId}</code>
+            {filteredIssues.map((item) => {
+              const badge = KIND_BADGE_META[item.kind];
+              return (
+                <div key={item.id} className="rwb-dhc-list-row" data-quality-issue-kind={item.kind}>
+                  <div className="rwb-dhc-list-copy">
+                    <div className="rwb-dhc-list-head">
+                      <Badge tone={badge.tone} size="sm">
+                        {badge.label}
+                      </Badge>
+                      <span className="rwb-dhc-list-title">{item.title}</span>
+                      <code className="rwb-dhc-mono">{item.sourceId}</code>
+                    </div>
+                    <span className="rwb-dhc-list-desc">{item.detail}</span>
                   </div>
-                  <span className="rwb-dhc-list-desc">{item.detail}</span>
+                  <span
+                    className="rwb-dhc-subtitle rwb-dhc-num rwb-dhc-nowrap"
+                    data-tooltip={item.detectedAt || undefined}
+                  >
+                    {formatShanghaiTimestamp(item.detectedAt)}
+                  </span>
                 </div>
-                <span className="rwb-dhc-subtitle rwb-dhc-num">
-                  {item.detectedAt ? item.detectedAt.slice(0, 19) : '--'}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
+
+        {filterKind === 'all' && lowPriorityIssues.length > 0 ? (
+          <details className="rwb-dhc-details" data-quality-low-priority-group="">
+            <summary>
+              <span>低频/元数据与未配置项（不计入标签告警）</span>
+              <span className="rwb-dhc-section-meta rwb-dhc-num">{lowPriorityIssues.length} 项</span>
+            </summary>
+            <div className="rwb-dhc-details-body">
+              <div className="rwb-dhc-list">
+                {lowPriorityIssues.map((item) => (
+                  <div key={item.id} className="rwb-dhc-list-row" data-quality-issue-kind={item.kind}>
+                    <div className="rwb-dhc-list-copy">
+                      <div className="rwb-dhc-list-head">
+                        <Badge tone="neutral" size="sm">
+                          低频/未配置
+                        </Badge>
+                        <span className="rwb-dhc-list-title">{item.title}</span>
+                        <code className="rwb-dhc-mono">{item.sourceId}</code>
+                      </div>
+                      <span className="rwb-dhc-list-desc">{item.detail}</span>
+                    </div>
+                    <span
+                      className="rwb-dhc-subtitle rwb-dhc-num rwb-dhc-nowrap"
+                      data-tooltip={item.detectedAt || undefined}
+                    >
+                      {formatShanghaiTimestamp(item.detectedAt)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </details>
+        ) : null}
       </section>
 
       {/* datahub/correction_registry events */}
@@ -195,3 +248,5 @@ export function QualityModule({ issues, corrections }: QualityModuleProps) {
     </div>
   );
 }
+
+export const QualityModule = memo(QualityModuleImpl);

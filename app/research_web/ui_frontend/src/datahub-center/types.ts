@@ -238,6 +238,15 @@ export interface LocalStoreGapItem {
   detail?: string | null;
 }
 
+export interface AssetCoverageSummaryItem {
+  key: string;
+  asset_type: string;
+  label: string;
+  count: number;
+  min_date?: string | null;
+  max_date?: string | null;
+}
+
 export interface LocalStoreStatusData {
   storage_backend?: string;
   workdisk?: {
@@ -253,6 +262,7 @@ export interface LocalStoreStatusData {
   watermarks?: LocalStoreWatermarkItem[];
   recent_runs?: LocalStoreSyncRunItem[];
   open_gaps_count?: number;
+  asset_coverage_summary?: AssetCoverageSummaryItem[];
   originals?: {
     count?: number;
     raw_bytes?: number;
@@ -296,10 +306,16 @@ export interface CorrectionRegistryEvent {
   summary: string;
 }
 
+export type QualityIssueKind = 'true_error' | 'market_anomaly' | 'freshness_lag' | 'low_priority';
+
 export interface QualityIssueItem {
   id: string;
-  kind: 'true_error' | 'market_anomaly' | 'freshness_lag';
+  kind: QualityIssueKind;
   severity: 'critical' | 'warning' | 'info';
+  /** True when the issue requires user/operator action and counts toward the tab badge. */
+  actionable?: boolean;
+  /** Optional classification reason for low-priority / non-actionable entries. */
+  categoryReason?: 'unconfigured' | 'disabled' | 'low_frequency' | 'metadata' | 'empty';
   datasetId: string;
   scopeKey: string;
   sourceId: string;

@@ -852,3 +852,5 @@ AI 问答候选在现有 Host 内管理账号、证据和回执，通过私有�
 `TeamHandoff` 只处理可信目录明确发布到团队项目的事项。Host 注入当前主体与权限查询，个人空间不会自动进入项目清单。
 
 > **2026-12-25 V3-M1 去内置化**：全仓移除内置 AlphaDesk QA、`3081` 内置 DSH 运行时与本地 `services/hot/`，系统收敛为单进程 Web (`8088`) + 100% 纯外置 Harness 驱动（保留 `AlphaDeskNewsCenter.tsx`、`providers_alphadesk.py` 与 `external_dsh.py`）。
+
+> **2026-12-31 Swarm Wave 1 架构拆解、湖性能与历史退役**：(1) 将 `app/research_web/pit_cockpit_routes.py` 按查询/回测拆出 `pit_cockpit_queries.py` 与 `pit_cockpit_backtest.py`（保持全部 FastAPI 路由注册与契约不变），并将 `research_engine/ops/feishu_cards.py` 拆入 `research_engine/ops/cards/` 子包；(2) `research_engine/ingest/`（`lake_store.py`、`export_duckdb_parquet.py`、`daily_equity_sync.py`）落地 DuckDB 原生 SQLite 导出、增量目录、`LakeIngestRun` 与并行日频同步；(3) 退役旧 `connectors/`、`storage/` 及死代码 `data_layer/` 模块，并同步收紧 `docs/architecture/research-web/layer-boundaries.json` 中的 `core_legacy_ratchet`。

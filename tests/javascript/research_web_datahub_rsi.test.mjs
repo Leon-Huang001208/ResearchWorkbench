@@ -517,7 +517,12 @@ test('RSI Governance UI mounted bundle: empty state, KPIs, friction leaderboard,
   let handle = null;
   try {
     const shell = await import(pathToFileURL(SHELL_DIST_ENTRY).href);
-    assert.equal(typeof shell.DataHubCenterWorkspace, 'function');
+    assert.ok(
+      typeof shell.DataHubCenterWorkspace === 'function' ||
+        (typeof shell.DataHubCenterWorkspace === 'object' &&
+          typeof shell.DataHubCenterWorkspace?.type === 'function'),
+      'DataHubCenterWorkspace must be exported as a React component',
+    );
 
     const container = documentObj.createElement('div');
     documentObj.body.appendChild(container);

@@ -15,11 +15,15 @@ SSE/SZSE full Dragon-Tiger (LHB) & ChinaBond yield curve publication:
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import logging
 import math
+import sqlite3
 import time
+import urllib.error
 import urllib.request
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -32,6 +36,7 @@ from research_engine.frameworks.meta_scheduler import (
 )
 from research_engine.ingest.export_duckdb_parquet import export_lake_to_parquet_and_duckdb
 from research_engine.ingest.lake_store import (
+    LakeIngestRun,
     connect_research,
     lake_write_lock,
     refresh_data_catalog_stats,
@@ -47,6 +52,35 @@ from research_engine.ops.decay_monitor import (
 )
 
 log = logging.getLogger(__name__)
+
+_HTTP_FETCH_ERRORS: tuple[type[BaseException], ...] = (
+    urllib.error.URLError,
+    TimeoutError,
+    OSError,
+    json.JSONDecodeError,
+    ValueError,
+    KeyError,
+    TypeError,
+)
+
+_UPSTREAM_FETCH_ERRORS: tuple[type[BaseException], ...] = (
+    urllib.error.URLError,
+    TimeoutError,
+    OSError,
+    json.JSONDecodeError,
+    ValueError,
+    KeyError,
+    TypeError,
+    AttributeError,
+    LookupError,
+    RuntimeError,
+    ImportError,
+)
+
+_STEP_ISOLATION_ERRORS: tuple[type[BaseException], ...] = (
+    sqlite3.Error,
+    *_UPSTREAM_FETCH_ERRORS,
+)
 
 BAR_COLS: list[str] = [
     "symbol",
@@ -145,17 +179,13 @@ def _no_proxy_get(
         return resp.read()
 
 
-def sync_benchmarks_and_global_incremental(
-    *,
-    db_path: Path = DB_PATH,
-    lake_root: Path = LAKE_ROOT,
-    lookback_days: int = 25,
-) -> dict[str, Any]:
-    """Incrementally sync 5 A-share benchmarks + HSI/IXIC via Tencent fqkline."""
-    rows_to_write: list[tuple[Any, ...]] = []
+def _fetch_tencent_benchmark_rows(
+    lookback_days: int,
+) -> tuple[list[tuple[Any, ...]], str | None, list[str]]:
+    """Fetch A-share & global benchmarks sequentially from Tencent fqkline (single domain)."""
+    rows: list[tuple[Any, ...]] = []
     latest_a_date: str | None = None
     errors: list[str] = []
-
     for sym, tcode, asset_type, _name in BENCHMARK_TENCENT_MAP:
         try:
             url = f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={tcode},day,,,{lookback_days},qfq"
@@ -172,7 +202,7 @@ def sync_benchmarks_and_global_incremental(
                 if c is None or c <= 0:
                     continue
                 pct = round((c / prev_c - 1.0) * 100.0, 4) if (prev_c and prev_c > 0) else None
-                rows_to_write.append(
+                rows.append(
                     (
                         sym,
                         dt,
@@ -199,11 +229,16 @@ def sync_benchmarks_and_global_incremental(
                 prev_c = c
                 if sym == "000300.SH" and (latest_a_date is None or dt > latest_a_date):
                     latest_a_date = dt
-        except Exception as exc:  # noqa: BLE001
+        except _HTTP_FETCH_ERRORS as exc:
             log.warning("daily_sync_benchmark_failed symbol=%s error=%s", sym, exc)
             errors.append(f"{sym}:{type(exc).__name__}")
+    return rows, latest_a_date, errors
 
-    # COMEX Gold native futures daily kline via Sina (replaces ETF proxy)
+
+def _fetch_comex_gold_sina_rows(lookback_days: int) -> tuple[list[tuple[Any, ...]], list[str]]:
+    """Fetch COMEX Gold native futures daily kline from Sina (independent upstream domain)."""
+    rows: list[tuple[Any, ...]] = []
+    errors: list[str] = []
     try:
         gc_raw = _no_proxy_get(
             "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20x=/GlobalFuturesService.getGlobalFuturesDailyKLine?symbol=GC",
@@ -226,7 +261,7 @@ def sync_benchmarks_and_global_incremental(
                     if (prev_c_gc and prev_c_gc > 0)
                     else None
                 )
-                rows_to_write.append(
+                rows.append(
                     (
                         "GC.CMX",
                         dt,
@@ -251,9 +286,29 @@ def sync_benchmarks_and_global_incremental(
                     )
                 )
                 prev_c_gc = c
-    except Exception as exc:  # noqa: BLE001
+    except _HTTP_FETCH_ERRORS as exc:
         log.warning("daily_sync_comex_gold_failed error=%s", exc)
         errors.append(f"GC.CMX:{type(exc).__name__}")
+    return rows, errors
+
+
+def sync_benchmarks_and_global_incremental(
+    *,
+    db_path: Path = DB_PATH,
+    lake_root: Path = LAKE_ROOT,
+    lookback_days: int = 25,
+) -> dict[str, Any]:
+    """Incrementally sync A-share benchmarks + global indices (Tencent) & COMEX Gold (Sina)."""
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=2, thread_name_prefix="bench-fetch"
+    ) as pool:
+        f_tencent = pool.submit(_fetch_tencent_benchmark_rows, lookback_days)
+        f_sina = pool.submit(_fetch_comex_gold_sina_rows, lookback_days)
+        tencent_rows, latest_a_date, tencent_errors = f_tencent.result()
+        sina_rows, sina_errors = f_sina.result()
+
+    rows_to_write = tencent_rows + sina_rows
+    errors = tencent_errors + sina_errors
 
     written = 0
     if rows_to_write:
@@ -309,7 +364,7 @@ def sync_csi_official_indices_incremental(
         if idx_i > 0 and pause_seconds > 0:
             time.sleep(pause_seconds)
         df = None
-        last_exc: Exception | None = None
+        last_exc: BaseException | None = None
         for attempt in range(2):
             try:
                 _csindex_fn = (
@@ -322,7 +377,7 @@ def sync_csi_official_indices_incremental(
                 )
                 last_exc = None
                 break
-            except Exception as exc:  # noqa: BLE001
+            except _UPSTREAM_FETCH_ERRORS as exc:
                 last_exc = exc
                 if attempt == 0:
                     time.sleep(max(1.0, pause_seconds * 3))
@@ -453,30 +508,15 @@ def sync_csi_official_indices_incremental(
     }
 
 
-def sync_sw31_and_etfs_incremental(
-    *,
-    db_path: Path = DB_PATH,
-    lake_root: Path = LAKE_ROOT,
-    lookback_days: int = 25,
-) -> dict[str, Any]:
-    """Incrementally sync 31 Shenwan L1 industries and 20 core ETFs into `bars_daily_raw`."""
-    strip_proxies()
-    import akshare as ak  # lazy import to keep offline callers lightweight
-
+def _fetch_sw31_rows(
+    ak: Any,
+    sw_list: list[tuple[str, str]],
+    lookback_days: int,
+) -> tuple[list[tuple[Any, ...]], str | None, list[str]]:
+    """Fetch 31 Shenwan L1 industries sequentially with per-domain polite pacing."""
     sw_rows_all: list[tuple[Any, ...]] = []
-    etf_rows_all: list[tuple[Any, ...]] = []
-    errors: list[str] = []
     sw_latest: str | None = None
-    etf_latest: str | None = None
-
-    with connect_research(db_path=db_path, readonly=True) as conn:
-        sw_list = [
-            (str(r["symbol"]), str(r["name"]))
-            for r in conn.execute(
-                "SELECT symbol, name FROM dim_assets WHERE asset_type = 'sw1'"
-            ).fetchall()
-        ]
-
+    errors: list[str] = []
     for sym, _name in sw_list:
         code_raw = sym.split(".")[0]
         try:
@@ -518,13 +558,23 @@ def sync_sw31_and_etfs_incremental(
                 prev_c = c
                 if sw_latest is None or dt > sw_latest:
                     sw_latest = dt
-        except Exception as exc:  # noqa: BLE001
+        except _UPSTREAM_FETCH_ERRORS as exc:
             log.warning("daily_sync_sw1_failed symbol=%s error=%s", sym, exc)
             errors.append(f"sw1:{sym}:{type(exc).__name__}")
         time.sleep(0.03)
+    return sw_rows_all, sw_latest, errors
 
-    cfg = load_universe_config()
-    for etf in cfg.get("core_etfs") or []:
+
+def _fetch_core_etf_rows(
+    ak: Any,
+    core_etfs: list[dict[str, Any]],
+    lookback_days: int,
+) -> tuple[list[tuple[Any, ...]], str | None, list[str]]:
+    """Fetch core ETFs sequentially from Sina with per-domain polite pacing."""
+    etf_rows_all: list[tuple[Any, ...]] = []
+    etf_latest: str | None = None
+    errors: list[str] = []
+    for etf in core_etfs:
         code = str(etf["code"])
         sina_sym = str(etf["symbol"])
         try:
@@ -532,7 +582,7 @@ def sync_sw31_and_etfs_incremental(
             if df is None or df.empty:
                 continue
             df = df.sort_values("date").tail(lookback_days + 1).reset_index(drop=True)
-            prev_c = None
+            prev_c: float | None = None
             for _, r in df.iterrows():
                 dt = str(r["date"])[:10]
                 c = _f(r["close"])
@@ -566,11 +616,42 @@ def sync_sw31_and_etfs_incremental(
                 prev_c = c
                 if etf_latest is None or dt > etf_latest:
                     etf_latest = dt
-        except Exception as exc:  # noqa: BLE001
+        except _UPSTREAM_FETCH_ERRORS as exc:
             log.warning("daily_sync_etf_failed code=%s error=%s", code, exc)
             errors.append(f"etf:{code}:{type(exc).__name__}")
         time.sleep(0.03)
+    return etf_rows_all, etf_latest, errors
 
+
+def sync_sw31_and_etfs_incremental(
+    *,
+    db_path: Path = DB_PATH,
+    lake_root: Path = LAKE_ROOT,
+    lookback_days: int = 25,
+) -> dict[str, Any]:
+    """Incrementally sync 31 Shenwan L1 industries and 20 core ETFs into `bars_daily_raw`."""
+    strip_proxies()
+    import akshare as ak  # lazy import to keep offline callers lightweight
+
+    with connect_research(db_path=db_path, readonly=True) as conn:
+        sw_list = [
+            (str(r["symbol"]), str(r["name"]))
+            for r in conn.execute(
+                "SELECT symbol, name FROM dim_assets WHERE asset_type = 'sw1'"
+            ).fetchall()
+        ]
+    cfg = load_universe_config()
+    core_etfs = list(cfg.get("core_etfs") or [])
+
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=2, thread_name_prefix="sw-etf-fetch"
+    ) as pool:
+        f_sw = pool.submit(_fetch_sw31_rows, ak, sw_list, lookback_days)
+        f_etf = pool.submit(_fetch_core_etf_rows, ak, core_etfs, lookback_days)
+        sw_rows_all, sw_latest, sw_errors = f_sw.result()
+        etf_rows_all, etf_latest, etf_errors = f_etf.result()
+
+    errors = sw_errors + etf_errors
     written_sw = 0
     written_etf = 0
     with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
@@ -618,7 +699,7 @@ def sync_all_a_shares_latest_snapshot(
                     headers={"Referer": "https://vip.stock.finance.sina.com.cn/mkt/"},
                 ).decode("gbk", errors="replace")
                 arr = json.loads(raw)
-            except Exception as exc:  # noqa: BLE001
+            except _HTTP_FETCH_ERRORS as exc:
                 log.warning("sina_spot_page_failed node=%s page=%d error=%s", node, page, exc)
                 errors.append(f"{node}:p{page}:{type(exc).__name__}")
                 break
@@ -698,27 +779,15 @@ def sync_all_a_shares_latest_snapshot(
     }
 
 
-def sync_lhb_and_margin_incremental(
-    *,
-    db_path: Path = DB_PATH,
-    lake_root: Path = LAKE_ROOT,
-    lookback_calendar_days: int = 14,
-) -> dict[str, Any]:
-    """Incrementally sync trailing Eastmoney full LHB (`flow_margin_pit`) & SSE/SZSE margin balances."""
-    strip_proxies()
-    import akshare as ak
-
-    today = (datetime.now(UTC) + timedelta(hours=8)).date()
-    start_s = (today - timedelta(days=lookback_calendar_days)).strftime("%Y%m%d")
-    end_s = today.strftime("%Y%m%d")
-
+def _fetch_lhb_rows(
+    ak: Any,
+    start_s: str,
+    end_s: str,
+) -> tuple[list[tuple[Any, ...]], str | None, list[str]]:
+    """Fetch Eastmoney Dragon-Tiger (LHB) rows (independent Eastmoney domain)."""
     lhb_rows: list[tuple[Any, ...]] = []
     lhb_latest: str | None = None
-    margin_rows: list[tuple[Any, ...]] = []
-    margin_latest: str | None = None
     errors: list[str] = []
-
-    # 1. Eastmoney full LHB
     try:
         df = ak.stock_lhb_detail_em(start_date=start_s, end_date=end_s)
         if df is not None and not df.empty:
@@ -763,11 +832,21 @@ def sync_lhb_and_margin_incremental(
                 )
                 if lhb_latest is None or dt > lhb_latest:
                     lhb_latest = dt
-    except Exception as exc:  # noqa: BLE001
+    except _UPSTREAM_FETCH_ERRORS as exc:
         log.warning("daily_sync_lhb_failed error=%s", exc)
         errors.append(f"lhb:{type(exc).__name__}")
+    return lhb_rows, lhb_latest, errors
 
-    # 2. SSE & SZSE margin balances (in 亿元 to match existing CN_MARGIN_BALANCE_*_YI series)
+
+def _fetch_margin_rows(
+    ak: Any,
+    start_s: str,
+    end_s: str,
+) -> tuple[list[tuple[Any, ...]], str | None, list[str]]:
+    """Fetch SSE/SZSE margin balances (exchange domains, sequential SZSE date lookup)."""
+    margin_rows: list[tuple[Any, ...]] = []
+    margin_latest: str | None = None
+    errors: list[str] = []
     sh_map: dict[str, float] = {}
     sz_map: dict[str, float] = {}
     try:
@@ -782,12 +861,11 @@ def sync_lhb_and_margin_incremental(
                     tot_yi = round((rz + rq) / 1e8, 4)
                     if tot_yi > 0:
                         sh_map[dt] = tot_yi
-    except Exception as exc:  # noqa: BLE001
+    except _UPSTREAM_FETCH_ERRORS as exc:
         log.warning("daily_sync_margin_sse_failed error=%s", exc)
         errors.append(f"margin_sse:{type(exc).__name__}")
 
     try:
-        # SZSE margin API takes single dates; query recent trading dates found in sh_map
         for dt in sorted(sh_map.keys())[-5:]:
             try:
                 sz_df = ak.stock_margin_szse(date=dt.replace("-", ""))
@@ -795,12 +873,11 @@ def sync_lhb_and_margin_incremental(
                     r = sz_df.iloc[0]
                     val = _f(r.get("融资融券余额"))
                     if val is not None and val > 0:
-                        # AKShare stock_margin_szse returns 亿元 directly when < 1e6, else 元
                         sz_map[dt] = round(val / 1e8, 4) if val > 1e6 else round(val, 4)
-            except Exception as exc:  # noqa: BLE001
+            except _UPSTREAM_FETCH_ERRORS as exc:
                 log.debug("daily_sync_margin_szse_day_skipped date=%s error=%s", dt, exc)
                 continue
-    except Exception as exc:  # noqa: BLE001
+    except _UPSTREAM_FETCH_ERRORS as exc:
         log.warning("daily_sync_margin_szse_failed error=%s", exc)
         errors.append(f"margin_szse:{type(exc).__name__}")
 
@@ -849,7 +926,32 @@ def sync_lhb_and_margin_incremental(
             )
         if margin_latest is None or dt > margin_latest:
             margin_latest = dt
+    return margin_rows, margin_latest, errors
 
+
+def sync_lhb_and_margin_incremental(
+    *,
+    db_path: Path = DB_PATH,
+    lake_root: Path = LAKE_ROOT,
+    lookback_calendar_days: int = 14,
+) -> dict[str, Any]:
+    """Incrementally sync trailing Eastmoney full LHB (`flow_margin_pit`) & SSE/SZSE margin balances."""
+    strip_proxies()
+    import akshare as ak
+
+    today = (datetime.now(UTC) + timedelta(hours=8)).date()
+    start_s = (today - timedelta(days=lookback_calendar_days)).strftime("%Y%m%d")
+    end_s = today.strftime("%Y%m%d")
+
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=2, thread_name_prefix="lhb-margin-fetch"
+    ) as pool:
+        f_lhb = pool.submit(_fetch_lhb_rows, ak, start_s, end_s)
+        f_margin = pool.submit(_fetch_margin_rows, ak, start_s, end_s)
+        lhb_rows, lhb_latest, lhb_errors = f_lhb.result()
+        margin_rows, margin_latest, margin_errors = f_margin.result()
+
+    errors = lhb_errors + margin_errors
     lhb_written = 0
     margin_written = 0
     lhb_cols = [
@@ -1075,8 +1177,20 @@ def recompute_daily_regime_veto_and_signals(
             ],
         )
         try:
-            refresh_data_catalog_stats(conn)
-        except Exception as exc:  # noqa: BLE001
+            refresh_data_catalog_stats(
+                conn,
+                tables=["market_regime_daily", "veto_flags_daily", "macro_allocation_signals"],
+                incremental_counts={
+                    "veto_flags_daily": veto_written,
+                    "macro_allocation_signals": 1,
+                },
+                incremental_max_dates={
+                    "market_regime_daily": latest_date,
+                    "veto_flags_daily": latest_date,
+                    "macro_allocation_signals": latest_date,
+                },
+            )
+        except (sqlite3.Error, ValueError, OSError) as exc:
             log.warning("daily_sync_catalog_refresh_failed error=%s", exc)
 
     exported = False
@@ -1100,7 +1214,7 @@ def recompute_daily_regime_veto_and_signals(
                 ],
             )
             exported = True
-        except Exception as exc:  # noqa: BLE001
+        except _STEP_ISOLATION_ERRORS as exc:
             log.warning("daily_sync_parquet_export_failed error=%s", exc)
 
     return {
@@ -1114,14 +1228,149 @@ def recompute_daily_regime_veto_and_signals(
     }
 
 
+def _run_isolated_step(step_name: str, fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Execute one sync step with structured timing logs and isolated error capture."""
+    t_step = time.monotonic()
+    try:
+        res = fn()
+        log.info(
+            "daily_equity_sync_step_done step=%s status=%s elapsed_s=%.2f",
+            step_name,
+            res.get("status") if isinstance(res, dict) else "unknown",
+            time.monotonic() - t_step,
+        )
+        return res
+    except _STEP_ISOLATION_ERRORS as exc:
+        log.warning(
+            "daily_equity_sync_step_failed step=%s error_type=%s error=%s elapsed_s=%.2f",
+            step_name,
+            type(exc).__name__,
+            exc,
+            time.monotonic() - t_step,
+        )
+        return {
+            "status": "failed_isolated",
+            "error": f"{type(exc).__name__}:{exc}",
+        }
+
+
+def _record_step_metrics(run: LakeIngestRun, steps: dict[str, Any], target_dt: str | None) -> None:
+    """Fold per-step write counts into `LakeIngestRun` for fast incremental catalog refresh."""
+    bench = steps.get("benchmarks_and_global")
+    if isinstance(bench, dict) and int(bench.get("rows_written") or 0) > 0:
+        run.add_rows(
+            "bars_daily_raw",
+            written=int(bench["rows_written"]),
+            read=int(bench["rows_written"]),
+            max_date=bench.get("latest_a_share_trade_date") or target_dt,
+        )
+
+    csi = steps.get("csi_official_indices")
+    if isinstance(csi, dict) and int(csi.get("rows_written") or 0) > 0:
+        run.add_rows(
+            "bars_daily_raw",
+            written=int(csi["rows_written"]),
+            read=int(csi["rows_written"]),
+            max_date=csi.get("latest_trade_date") or target_dt,
+        )
+
+    full_idx = steps.get("full_index_universe_daily")
+    if isinstance(full_idx, dict):
+        bar_w = int(full_idx.get("bars_written") or full_idx.get("rows_written") or 0)
+        if bar_w > 0:
+            run.add_rows("bars_daily_raw", written=bar_w, read=bar_w, max_date=target_dt)
+        dim_w = int(full_idx.get("dim_assets_written") or 0)
+        if dim_w > 0:
+            run.add_rows("dim_assets", written=dim_w, read=dim_w)
+
+    ext_csi = steps.get("extended_csi_total_return")
+    if isinstance(ext_csi, dict) and int(ext_csi.get("rows_written") or 0) > 0:
+        run.add_rows(
+            "bars_daily_raw",
+            written=int(ext_csi["rows_written"]),
+            read=int(ext_csi["rows_written"]),
+            max_date=ext_csi.get("latest_trade_date") or target_dt,
+        )
+
+    cbond = steps.get("chinabond_yield_curve")
+    if isinstance(cbond, dict) and int(cbond.get("rows_written") or 0) > 0:
+        run.add_rows(
+            "macro_series_pit",
+            written=int(cbond["rows_written"]),
+            read=int(cbond["rows_written"]),
+            max_date=cbond.get("latest_date") or target_dt,
+        )
+
+    sw_etf = steps.get("sw31_and_etfs")
+    if isinstance(sw_etf, dict):
+        sw_w = int(sw_etf.get("sw1_rows_written") or 0)
+        etf_w = int(sw_etf.get("etf_rows_written") or 0)
+        if sw_w + etf_w > 0:
+            latest_sw_etf = max(
+                [d for d in (sw_etf.get("sw1_latest_date"), sw_etf.get("etf_latest_date")) if d],
+                default=target_dt,
+            )
+            run.add_rows(
+                "bars_daily_raw",
+                written=sw_w + etf_w,
+                read=sw_w + etf_w,
+                max_date=latest_sw_etf,
+            )
+
+    snap = steps.get("a_shares_snapshot")
+    if isinstance(snap, dict) and int(snap.get("stocks_written") or 0) > 0:
+        run.add_rows(
+            "bars_daily_raw",
+            written=int(snap["stocks_written"]),
+            read=int(snap["stocks_written"]),
+            max_date=snap.get("trade_date") or target_dt,
+        )
+
+    lhb_m = steps.get("lhb_and_margin")
+    if isinstance(lhb_m, dict):
+        lhb_w = int(lhb_m.get("lhb_rows_written") or 0)
+        if lhb_w > 0:
+            run.add_rows(
+                "flow_margin_pit",
+                written=lhb_w,
+                read=lhb_w,
+                max_date=lhb_m.get("lhb_latest_date") or target_dt,
+            )
+        margin_w = int(lhb_m.get("margin_rows_written") or 0)
+        if margin_w > 0:
+            run.add_rows(
+                "macro_series_pit",
+                written=margin_w,
+                read=margin_w,
+                max_date=lhb_m.get("margin_latest_date") or target_dt,
+            )
+
+    recomp = steps.get("recompute_signals")
+    if isinstance(recomp, dict):
+        veto_w = int(recomp.get("veto_rows_written") or 0)
+        if veto_w > 0:
+            run.add_rows(
+                "veto_flags_daily",
+                written=veto_w,
+                read=veto_w,
+                max_date=recomp.get("as_of_date") or target_dt,
+            )
+
+
 def run_daily_equity_and_signal_incremental(
     *,
     db_path: Path = DB_PATH,
     lake_root: Path = LAKE_ROOT,
     dry_run: bool = True,
     export_parquet: bool = True,
+    max_workers: int = 5,
 ) -> dict[str, Any]:
-    """Run full fault-isolated daily A-share market sync + regime/veto/signal refresh."""
+    """Run full fault-isolated daily A-share market sync + regime/veto/signal refresh.
+
+    Parallelizes independent upstream-domain fetch lanes via `ThreadPoolExecutor` while
+    preserving per-domain politeness (same upstream host serialized inside its lane) and
+    single-writer SQLite transactions (`lake_write_lock`).
+    """
     t0 = time.monotonic()
     if dry_run:
         return {
@@ -1143,118 +1392,174 @@ def run_daily_equity_and_signal_incremental(
     if not db_path.is_file():
         return {"status": "skipped_lake_missing", "db_path": str(db_path)}
 
+    strip_proxies()
+    worker_count = max(1, int(max_workers))
     steps: dict[str, Any] = {}
-    bench = sync_benchmarks_and_global_incremental(db_path=db_path, lake_root=lake_root)
-    steps["benchmarks_and_global"] = bench
-    target_dt = bench.get("latest_a_share_trade_date")
 
-    try:
-        steps["csi_official_indices"] = sync_csi_official_indices_incremental(
-            db_path=db_path, lake_root=lake_root
+    with LakeIngestRun(
+        pipeline_name="daily_equity_sync",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+        refresh_catalog=True,
+    ) as run:
+        # Phase 1: Discover latest A-share trading date via fast Tencent/Sina benchmarks
+        bench = _run_isolated_step(
+            "benchmarks_and_global",
+            lambda: sync_benchmarks_and_global_incremental(db_path=db_path, lake_root=lake_root),
         )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("daily_equity_sync_csi_official_failed error=%s", exc)
-        steps["csi_official_indices"] = {
-            "status": "failed_isolated",
-            "error": f"{type(exc).__name__}:{exc}",
-        }
+        steps["benchmarks_and_global"] = bench
+        target_dt = bench.get("latest_a_share_trade_date") if isinstance(bench, dict) else None
 
-    try:
-        from .index_universe_sync import (
-            sync_chinabond_yield_curve_incremental,
-            sync_extended_csi_total_return_incremental,
-            sync_full_index_universe_daily_snapshot,
-        )
+        # Phase 2: Parallelize independent upstream-domain lanes
+        # Each lane serializes requests to its own upstream domain for politeness;
+        # all SQLite writes acquire `lake_write_lock` for strict single-writer safety.
+        def _lane_csi_and_indices() -> dict[str, Any]:
+            lane_out: dict[str, Any] = {}
+            lane_out["csi_official_indices"] = _run_isolated_step(
+                "csi_official_indices",
+                lambda: sync_csi_official_indices_incremental(db_path=db_path, lake_root=lake_root),
+            )
+            try:
+                from .index_universe_sync import (
+                    sync_extended_csi_total_return_incremental,
+                    sync_full_index_universe_daily_snapshot,
+                )
+            except ImportError as exc:
+                log.warning("daily_equity_sync_index_universe_import_failed error=%s", exc)
+                lane_out["full_index_universe_daily"] = {
+                    "status": "failed_isolated",
+                    "error": f"{type(exc).__name__}:{exc}",
+                }
+                return lane_out
 
-        steps["full_index_universe_daily"] = sync_full_index_universe_daily_snapshot(
-            db_path=db_path, lake_root=lake_root, trade_date_override=target_dt
-        )
-        steps["extended_csi_total_return"] = sync_extended_csi_total_return_incremental(
-            db_path=db_path, lake_root=lake_root
-        )
-        steps["chinabond_yield_curve"] = sync_chinabond_yield_curve_incremental(
-            db_path=db_path, lake_root=lake_root
-        )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("daily_equity_sync_full_index_universe_failed error=%s", exc)
-        steps["full_index_universe_daily"] = {
-            "status": "failed_isolated",
-            "error": f"{type(exc).__name__}:{exc}",
-        }
+            lane_out["full_index_universe_daily"] = _run_isolated_step(
+                "full_index_universe_daily",
+                lambda: sync_full_index_universe_daily_snapshot(
+                    db_path=db_path, lake_root=lake_root, trade_date_override=target_dt
+                ),
+            )
+            lane_out["extended_csi_total_return"] = _run_isolated_step(
+                "extended_csi_total_return",
+                lambda: sync_extended_csi_total_return_incremental(
+                    db_path=db_path, lake_root=lake_root
+                ),
+            )
+            return lane_out
 
-    try:
-        steps["sw31_and_etfs"] = sync_sw31_and_etfs_incremental(
-            db_path=db_path, lake_root=lake_root
-        )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("daily_equity_sync_sw31_failed error=%s", exc)
-        steps["sw31_and_etfs"] = {
-            "status": "failed_isolated",
-            "error": f"{type(exc).__name__}:{exc}",
-        }
+        def _lane_chinabond() -> dict[str, Any]:
+            def _run_chinabond() -> dict[str, Any]:
+                from .index_universe_sync import sync_chinabond_yield_curve_incremental
 
-    if target_dt:
-        try:
-            steps["a_shares_snapshot"] = sync_all_a_shares_latest_snapshot(
-                trade_date=target_dt,
+                return sync_chinabond_yield_curve_incremental(db_path=db_path, lake_root=lake_root)
+
+            return {
+                "chinabond_yield_curve": _run_isolated_step("chinabond_yield_curve", _run_chinabond)
+            }
+
+        def _lane_sw_and_sina_equities() -> dict[str, Any]:
+            lane_out: dict[str, Any] = {}
+            lane_out["sw31_and_etfs"] = _run_isolated_step(
+                "sw31_and_etfs",
+                lambda: sync_sw31_and_etfs_incremental(db_path=db_path, lake_root=lake_root),
+            )
+            if target_dt:
+                lane_out["a_shares_snapshot"] = _run_isolated_step(
+                    "a_shares_snapshot",
+                    lambda: sync_all_a_shares_latest_snapshot(
+                        trade_date=target_dt,
+                        db_path=db_path,
+                        lake_root=lake_root,
+                    ),
+                )
+            else:
+                lane_out["a_shares_snapshot"] = {"status": "skipped_no_trade_date"}
+            return lane_out
+
+        def _lane_lhb_and_margin() -> dict[str, Any]:
+            return {
+                "lhb_and_margin": _run_isolated_step(
+                    "lhb_and_margin",
+                    lambda: sync_lhb_and_margin_incremental(db_path=db_path, lake_root=lake_root),
+                )
+            }
+
+        def _lane_multi_asset() -> dict[str, Any]:
+            def _run_multi() -> dict[str, Any]:
+                from research_engine.ingest.multi_asset_sync import (
+                    run_post_close_multi_asset_incremental,
+                )
+
+                return run_post_close_multi_asset_incremental(
+                    db_path=db_path,
+                    lake_root=lake_root,
+                    trade_date=target_dt,
+                    dry_run=False,
+                )
+
+            return {
+                "multi_asset_post_close": _run_isolated_step("multi_asset_post_close", _run_multi)
+            }
+
+        lanes: list[tuple[str, Callable[[], dict[str, Any]]]] = [
+            ("csi_index_domain", _lane_csi_and_indices),
+            ("chinabond_domain", _lane_chinabond),
+            ("sw_sina_equity_domain", _lane_sw_and_sina_equities),
+            ("eastmoney_margin_domain", _lane_lhb_and_margin),
+            ("multi_asset_domain", _lane_multi_asset),
+        ]
+
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(worker_count, len(lanes)),
+            thread_name_prefix="daily-sync-lane",
+        ) as pool:
+            future_map = {pool.submit(lane_fn): lane_name for lane_name, lane_fn in lanes}
+            for fut in concurrent.futures.as_completed(future_map):
+                lane_name = future_map[fut]
+                try:
+                    lane_result = fut.result()
+                    steps.update(lane_result)
+                except _STEP_ISOLATION_ERRORS as exc:
+                    log.warning(
+                        "daily_equity_sync_lane_failed lane=%s error_type=%s error=%s",
+                        lane_name,
+                        type(exc).__name__,
+                        exc,
+                    )
+                    steps[lane_name] = {
+                        "status": "failed_isolated",
+                        "error": f"{type(exc).__name__}:{exc}",
+                    }
+
+        # Phase 3: Derived regime / veto / allocation recompute & incremental export
+        steps["recompute_signals"] = _run_isolated_step(
+            "recompute_signals",
+            lambda: recompute_daily_regime_veto_and_signals(
                 db_path=db_path,
                 lake_root=lake_root,
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.warning("daily_equity_sync_snapshot_failed error=%s", exc)
-            steps["a_shares_snapshot"] = {
-                "status": "failed_isolated",
-                "error": f"{type(exc).__name__}:{exc}",
-            }
-    else:
-        steps["a_shares_snapshot"] = {"status": "skipped_no_trade_date"}
-
-    try:
-        steps["lhb_and_margin"] = sync_lhb_and_margin_incremental(
-            db_path=db_path, lake_root=lake_root
+                export_parquet=export_parquet,
+            ),
         )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("daily_equity_sync_lhb_margin_failed error=%s", exc)
-        steps["lhb_and_margin"] = {
-            "status": "failed_isolated",
-            "error": f"{type(exc).__name__}:{exc}",
-        }
 
-    try:
-        from research_engine.ingest.multi_asset_sync import run_post_close_multi_asset_incremental
-
-        steps["multi_asset_post_close"] = run_post_close_multi_asset_incremental(
-            db_path=db_path,
-            lake_root=lake_root,
-            trade_date=target_dt,
-            dry_run=False,
+        ok_count = sum(
+            1 for v in steps.values() if isinstance(v, dict) and v.get("status") == "succeeded"
         )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("daily_equity_sync_multi_asset_failed error=%s", exc)
-        steps["multi_asset_post_close"] = {
-            "status": "failed_isolated",
-            "error": f"{type(exc).__name__}:{exc}",
-        }
-
-    try:
-        steps["recompute_signals"] = recompute_daily_regime_veto_and_signals(
-            db_path=db_path,
-            lake_root=lake_root,
-            export_parquet=export_parquet,
+        status = (
+            "succeeded" if ok_count == len(steps) else ("partial" if ok_count > 0 else "failed")
         )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("daily_equity_recompute_failed error=%s", exc)
-        steps["recompute_signals"] = {
-            "status": "failed_isolated",
-            "error": f"{type(exc).__name__}:{exc}",
-        }
+        _record_step_metrics(run, steps, target_dt)
+        run.set_status(status)
+        run.set_detail("latest_a_share_trade_date", target_dt)
+        run.set_detail(
+            "step_statuses",
+            {k: v.get("status") if isinstance(v, dict) else "unknown" for k, v in steps.items()},
+        )
+        run_id = run.run_id
 
-    ok_count = sum(
-        1 for v in steps.values() if isinstance(v, dict) and v.get("status") == "succeeded"
-    )
-    status = "succeeded" if ok_count == len(steps) else ("partial" if ok_count > 0 else "failed")
     return {
         "status": status,
+        "run_id": run_id,
         "latest_a_share_trade_date": target_dt,
         "elapsed_seconds": round(time.monotonic() - t0, 2),
         "steps": steps,
