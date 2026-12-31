@@ -1,0 +1,549 @@
+/* Pillar 7 — Unified Portfolio Ledger, Look-through Risk, Decision Center & Attribution
+ * Strict V3 Ultra-Minimalist CSS (UI_STANDARDS.md):
+ * - Zero bare hex / rgb / rgba colors (semantic tokens only)
+ * - Zero bare px > 3px (only 0, 1px, 2px, 3px structural hairlines)
+ * - Zero pills/capsules (no 999px / --radius-pill), zero decorative dots (no 50%)
+ * - Zero boxy card wrappers, zero vertical KPI dividers, zero left accent bars
+ * - Dual reduced-motion guardrails
+ */
+
+.rsi600-portfolio {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-6);
+  padding-block: var(--space-4) var(--space-8);
+  padding-inline: var(--space-4);
+  background: transparent;
+  border: 0;
+  color: var(--text);
+}
+
+/* ── Quiet Header ──────────────────────────────────────────────────────────── */
+
+.rsi600-portfolio-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  min-inline-size: 0;
+}
+
+.rsi600-portfolio-title-wrap {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.rsi600-portfolio-title {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  letter-spacing: -0.015em;
+  color: var(--text);
+  text-wrap: balance;
+}
+
+.rsi600-portfolio-subtitle {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+.rsi600-portfolio-header-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+/* ── 4-KPI Horizontal Strip (Borderless, Zero Vertical Dividers) ────────────── */
+
+.rsi600-portfolio-kpis {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-6);
+  padding-block: var(--space-2) var(--space-3);
+  border-block-end: 1px solid var(--line);
+}
+
+.rsi600-kpi-cell {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1);
+  align-content: start;
+}
+
+.rsi600-kpi-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.rsi600-kpi-value {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.02em;
+  line-height: var(--leading-tight);
+  color: var(--text);
+}
+
+.rsi600-kpi-sub {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+/* ── Pure-Text Underline Tabs (T2) ─────────────────────────────────────────── */
+
+.rsi600-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.rsi600-tab-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  padding-block: var(--space-2) var(--space-2-5);
+  padding-inline: var(--space-0-5);
+  margin-block-end: -1px;
+  font-size: var(--text-md);
+  font-weight: var(--weight-normal);
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color var(--duration-fast) var(--glass-ease),
+    border-color var(--duration-fast) var(--glass-ease);
+}
+
+.rsi600-tab-btn:hover {
+  color: var(--text);
+}
+
+.rsi600-tab-btn[aria-selected='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  border-block-end-color: var(--accent);
+}
+
+.rsi600-tab-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rsi600-tab-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* ── Section Layout & Toolbar ──────────────────────────────────────────────── */
+
+.rsi600-section {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-5);
+}
+
+.rsi600-subsection {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+}
+
+.rsi600-subsection-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+}
+
+.rsi600-subsection-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+}
+
+.rsi600-subsection-meta {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* ── Account Switcher & Cash Buckets ───────────────────────────────────────── */
+
+.rsi600-account-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.rsi600-account-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: transparent;
+  padding: var(--space-1-5) var(--space-2-5);
+  font-size: var(--text-sm);
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--glass-ease),
+    background-color var(--duration-fast) var(--glass-ease),
+    border-color var(--duration-fast) var(--glass-ease);
+}
+
+.rsi600-account-btn:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.rsi600-account-btn[aria-pressed='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  border-block-end-color: var(--accent);
+}
+
+.rsi600-account-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rsi600-cash-grid {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-5);
+  padding-block: var(--space-3);
+  border-block: 1px solid var(--line);
+}
+
+.rsi600-metric-item {
+  display: grid;
+  gap: var(--space-0-5);
+  min-inline-size: 0;
+}
+
+.rsi600-metric-label {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rsi600-metric-val {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+/* ── Borderless Data Tables ────────────────────────────────────────────────── */
+
+.rsi600-table-scroll {
+  overflow-x: auto;
+  min-inline-size: 0;
+}
+
+.rsi600-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+.rsi600-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--canvas);
+  padding: var(--space-2) var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rsi600-table tbody td {
+  padding: var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+  vertical-align: middle;
+  line-height: var(--leading-snug);
+}
+
+.rsi600-table tbody tr:hover {
+  background: var(--hover);
+}
+
+.rsi600-table .is-num {
+  text-align: end;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-normal);
+  white-space: nowrap;
+}
+
+.rsi600-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.rsi600-tone-up {
+  color: var(--color-up);
+}
+
+.rsi600-tone-down {
+  color: var(--color-down);
+}
+
+.rsi600-tone-success {
+  color: var(--color-success);
+}
+
+.rsi600-tone-warning {
+  color: var(--color-warning);
+}
+
+.rsi600-tone-danger {
+  color: var(--color-danger);
+}
+
+.rsi600-muted {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+/* ── Forms & Recessed Soft-Well Inputs (Scheme A) ──────────────────────────── */
+
+.rsi600-form-panel {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--line);
+}
+
+.rsi600-form-grid {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-3);
+  align-items: end;
+}
+
+.rsi600-field {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.rsi600-field-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.rsi600-input,
+.rsi600-select,
+.rsi600-textarea {
+  inline-size: 100%;
+  min-inline-size: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  padding: var(--space-1-5) var(--space-2-5);
+  box-sizing: border-box;
+  transition: background-color var(--duration-fast) var(--glass-ease);
+}
+
+.rsi600-input,
+.rsi600-select {
+  block-size: var(--space-8);
+}
+
+.rsi600-textarea {
+  min-block-size: var(--space-12);
+  resize: vertical;
+  line-height: var(--leading-normal);
+}
+
+.rsi600-input:focus-visible,
+.rsi600-select:focus-visible,
+.rsi600-textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rsi600-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rsi600-inline-error {
+  font-size: var(--text-xs);
+  color: var(--color-danger);
+  margin: 0;
+}
+
+/* ── Attribution Waterfall Bars (Minimalist Hairline / Well) ───────────────── */
+
+.rsi600-waterfall-list {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.rsi600-waterfall-row {
+  display: grid;
+  grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr) minmax(5.5rem, auto);
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-1-5);
+  border-block-end: 1px solid var(--line);
+}
+
+.rsi600-waterfall-track {
+  position: relative;
+  block-size: var(--space-2);
+  background: var(--color-well);
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+
+.rsi600-waterfall-bar {
+  block-size: 100%;
+  border-radius: var(--radius-xs);
+  transition: transform var(--duration-base) var(--glass-ease);
+}
+
+.rsi600-waterfall-bar[data-sign='pos'] {
+  background: var(--color-up);
+}
+
+.rsi600-waterfall-bar[data-sign='neg'] {
+  background: var(--color-down);
+}
+
+.rsi600-waterfall-bar[data-sign='zero'] {
+  background: var(--muted);
+}
+
+/* ── Memo Version Stack & Details ──────────────────────────────────────────── */
+
+.rsi600-memo-item {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+  border-block-end: 1px solid var(--line);
+}
+
+.rsi600-memo-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rsi600-memo-counter {
+  margin: 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--line);
+  font-size: var(--text-sm);
+  color: var(--text);
+  line-height: var(--leading-normal);
+}
+
+.rsi600-drawer-stack {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+/* ── Responsive Breakpoints ────────────────────────────────────────────────── */
+
+@media (max-width: 65.625rem) {
+  .rsi600-portfolio-kpis,
+  .rsi600-cash-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 37.5rem) {
+  .rsi600-portfolio-kpis,
+  .rsi600-cash-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rsi600-waterfall-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .rsi600-waterfall-track {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ── Dual Reduced Motion Guardrails ────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .rsi600-tab-btn,
+  .rsi600-account-btn,
+  .rsi600-input,
+  .rsi600-select,
+  .rsi600-textarea,
+  .rsi600-waterfall-bar {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+:root[data-motion='reduced'] .rsi600-tab-btn,
+:root[data-motion='reduced'] .rsi600-account-btn,
+:root[data-motion='reduced'] .rsi600-input,
+:root[data-motion='reduced'] .rsi600-select,
+:root[data-motion='reduced'] .rsi600-textarea,
+:root[data-motion='reduced'] .rsi600-waterfall-bar {
+  transition: none !important;
+  animation: none !important;
+}
