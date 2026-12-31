@@ -184,6 +184,12 @@ def catalog(request: Request):
     return request.app.state.research.datahub.catalog()
 
 
+@router.get("/data/reliability")
+def data_reliability(request: Request) -> dict[str, Any]:
+    """Read-only DataHub FinOps local-lake hit-rate and circuit-breaker snapshot (zero secrets)."""
+    return request.app.state.research.datahub.reliability_snapshot()
+
+
 @router.get("/data/registry")
 def data_registry() -> dict[str, Any]:
     """Read-only SSOT summary of asset families and canonical benchmark indices (zero secrets)."""

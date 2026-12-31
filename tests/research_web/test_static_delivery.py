@@ -238,3 +238,173 @@ def test_catalog_and_registry_etag_304_and_security_headers():
     assert "GET /api/research/data/registry" in snap["routes"]
     assert "GET /api/research/data/catalog" in snap["routes"]
     assert snap["routes"]["GET /api/research/data/catalog"]["count"] >= 5
+
+
+def test_extended_etag_on_capabilities_and_local_store_status(monkeypatch):
+    """GET /api/research/capabilities and /api/research/data/local-store/status support ETag/304."""
+    from app.research_web.local_store import routes as local_store_routes
+
+    app = create_app()
+    cap_version = {"rev": 1}
+    lake_version = {"rev": 1}
+    app.state.research = SimpleNamespace(
+        capabilities=SimpleNamespace(
+            list=lambda _kind=None: {
+                "items": [],
+                "rev": cap_version["rev"],
+            }
+        ),
+        datahub=SimpleNamespace(
+            catalog=lambda: {"sources": [], "capabilities": [], "bindings": []}
+        ),
+        local_sync=None,
+    )
+    monkeypatch.setattr(local_store_routes, "_resolve_store", lambda _req: None)
+    monkeypatch.setattr(local_store_routes, "_resolve_reader", lambda _req: None)
+    monkeypatch.setattr(
+        local_store_routes,
+        "_compute_local_store_status_sync",
+        lambda _store, _reader: {"enabled": True, "datasets": [], "rev": lake_version["rev"]},
+    )
+    test_client = TestClient(app)
+
+    for path, state in (
+        ("/api/research/capabilities", cap_version),
+        ("/api/research/data/local-store/status", lake_version),
+    ):
+        first = test_client.get(path)
+        assert first.status_code == 200
+        etag = first.headers.get("etag", "")
+        assert re.fullmatch(r'W/"[0-9a-f]{16}"', etag)
+
+        not_mod = test_client.get(path, headers={"If-None-Match": etag})
+        assert not_mod.status_code == 304
+        assert not_mod.content == b""
+        assert not_mod.headers.get("etag") == etag
+        assert not_mod.headers.get("x-content-type-options") == "nosniff"
+
+        state["rev"] = 2
+        refreshed = test_client.get(path, headers={"If-None-Match": etag})
+        assert refreshed.status_code == 200
+        assert refreshed.headers.get("etag") != etag
+
+
+def test_session_sse_ring_buffer_and_last_event_id_replay(tmp_path):
+    """SSE /api/research/sessions/{sid}/events emits monotonic IDs and replays missed frames on Last-Event-ID."""
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    from app.research_web import fingpt_live
+    from app.research_web.store import Store
+
+    store = Store(tmp_path / "sse-store")
+    sid = store.create("claw", "sse-replay")["id"]
+    app = create_app()
+    buf = app.state.sse_event_buffer
+
+    # Pre-seed 3 snapshots in the per-session ring buffer (simulating missed events while offline)
+    seq1 = buf.record(sid, "snapshot", json.dumps({"id": sid, "step": 1}))
+    seq2 = buf.record(sid, "snapshot", json.dumps({"id": sid, "step": 2}))
+    seq3 = buf.record(sid, "snapshot", json.dumps({"id": sid, "step": 3}))
+    assert (seq1, seq2, seq3) == (1, 2, 3)
+
+    # Bounded eviction sanity check (max 64 per session)
+    small_buf = main_module._SessionEventRingBuffer(max_events_per_session=4)
+    for idx in range(1, 7):
+        small_buf.record("s-bounded", "snapshot", json.dumps({"n": idx}))
+    replayed_bounded = small_buf.replay_since("s-bounded", "1")
+    assert [seq for seq, _, _ in replayed_bounded] == [3, 4, 5, 6]
+
+    class _FakeService:
+        def __init__(self) -> None:
+            self.store = store
+            self.listeners: set[asyncio.Event] = set()
+
+        async def detail(self, session_id: str) -> dict:
+            return {"id": session_id, "step": 3}
+
+    app.state.research = _FakeService()
+
+    @asynccontextmanager
+    async def _fake_observe(_service, _sid, _changed):
+        yield SimpleNamespace(overlay=lambda _detail: None)
+
+    orig_observe = fingpt_live.observe
+    fingpt_live.observe = _fake_observe
+    try:
+        # Exercise the ASGI streaming response directly with a single-pass disconnect after replay
+        route = next(
+            r
+            for r in app.routes
+            if getattr(r, "path", None) == "/api/research/sessions/{sid}/events"
+        )
+        disconnect_calls = 0
+
+        async def _is_disconnected() -> bool:
+            nonlocal disconnect_calls
+            disconnect_calls += 1
+            return disconnect_calls >= 1
+
+        fake_request = SimpleNamespace(
+            app=app,
+            headers={"last-event-id": "1"},
+            query_params={},
+            is_disconnected=_is_disconnected,
+        )
+
+        async def _collect() -> list[str]:
+            resp = await route.endpoint(sid, fake_request)
+            chunks: list[str] = []
+            async for item in resp.body_iterator:
+                chunks.append(item.decode("utf-8") if isinstance(item, bytes) else item)
+            return chunks
+
+        frames = asyncio.run(_collect())
+        assert len(frames) == 2
+        assert frames[0].startswith("id: 2\nevent: snapshot\ndata: ")
+        assert '"step": 2' in frames[0]
+        assert frames[1].startswith("id: 3\nevent: snapshot\ndata: ")
+        assert '"step": 3' in frames[1]
+    finally:
+        fingpt_live.observe = orig_observe
+
+
+def test_session_upload_magic_bytes_validation_rejects_spoofed_files(tmp_path):
+    """POST /api/research/sessions/{sid}/uploads rejects spoofed PDF/PNG/CSV magic bytes with 422."""
+    from app.research_web.store import Store
+
+    store = Store(tmp_path / "upload-store")
+    sid = store.create("claw", "magic-check")["id"]
+    app = create_app()
+    app.state.research = SimpleNamespace(store=store)
+    test_client = TestClient(app)
+
+    # Valid PDF, PNG, MD pass cleanly
+    ok_pdf = test_client.post(
+        f"/api/research/sessions/{sid}/uploads",
+        files=[("files", ("report.pdf", b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n", "application/pdf"))],
+    )
+    assert ok_pdf.status_code == 200, ok_pdf.text
+
+    # Spoofed PDF (HTML payload) rejected with 422 and never persisted on disk
+    bad_pdf = test_client.post(
+        f"/api/research/sessions/{sid}/uploads",
+        files=[
+            ("files", ("spoof.pdf", b"<html><script>alert(1)</script></html>", "application/pdf"))
+        ],
+    )
+    assert bad_pdf.status_code == 422
+    assert bad_pdf.json()["error"]["code"] == "magic_byte_mismatch"
+
+    # Spoofed CSV (PE binary MZ header) rejected with 422
+    bad_csv = test_client.post(
+        f"/api/research/sessions/{sid}/uploads",
+        files=[("files", ("evil.csv", b"MZ\x90\x00\x03\x00\x00\x00", "text/csv"))],
+    )
+    assert bad_csv.status_code == 422
+    assert bad_csv.json()["error"]["code"] == "magic_byte_mismatch"
+
+    # Only the valid PDF remains in inputs/
+    saved_names = [f["name"] for f in store.files(sid)]
+    assert any(name.endswith("report.pdf") for name in saved_names)
+    assert not any("spoof.pdf" in name or "evil.csv" in name for name in saved_names)

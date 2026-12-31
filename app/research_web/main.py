@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -83,6 +84,7 @@ from .mcp_facade.pit_routes import router as pit_read_router
 from .mcp_registry import RegistryError
 from .mcp_registry.routes import router as mcp_registry_router
 from .mcp_runtime.routes import router as mcp_runtime_router
+from .multiuser.collaboration_policy import validate_upload_magic_bytes
 from .operations import router as operations_router
 from .p3_platform import PlatformV3Error
 from .p3_platform.routes import router as p3_platform_router
@@ -333,9 +335,72 @@ class AppearanceUpdate(BaseModel):
         return self
 
 
+_CONDITIONAL_ETAG_PATHS: frozenset[str] = ETAG_ENABLED_PATHS | frozenset(
+    {
+        "/api/research/capabilities",
+        "/api/research/data/local-store/status",
+    }
+)
+
+
+class _SessionEventRingBuffer:
+    """Bounded per-session SSE frame ring buffer supporting ``Last-Event-ID`` replay."""
+
+    def __init__(self, *, max_events_per_session: int = 64, max_sessions: int = 256) -> None:
+        self._max_events = max(1, int(max_events_per_session))
+        self._max_sessions = max(1, int(max_sessions))
+        self._buffers: dict[str, deque[tuple[int, str, str]]] = {}
+        self._next_ids: dict[str, int] = {}
+
+    def record(self, sid: str, event: str, payload: str) -> int:
+        buf = self._buffers.get(sid)
+        if buf is None:
+            if len(self._buffers) >= self._max_sessions:
+                oldest = next(iter(self._buffers))
+                self._buffers.pop(oldest, None)
+                self._next_ids.pop(oldest, None)
+            buf = deque(maxlen=self._max_events)
+            self._buffers[sid] = buf
+            self._next_ids[sid] = 0
+        elif buf and buf[-1][1] == event and buf[-1][2] == payload:
+            return buf[-1][0]
+        seq = self._next_ids[sid] + 1
+        self._next_ids[sid] = seq
+        buf.append((seq, event, payload))
+        return seq
+
+    def replay_since(self, sid: str, last_event_id: str | None) -> list[tuple[int, str, str]]:
+        if not last_event_id:
+            return []
+        raw = str(last_event_id).strip()
+        if not raw.isdigit():
+            return []
+        cursor = int(raw)
+        buf = self._buffers.get(sid)
+        if not buf:
+            return []
+        return [(seq, event, payload) for seq, event, payload in buf if seq > cursor]
+
+    def latest_for_cursor(self, sid: str, last_event_id: str | None) -> str | None:
+        if not last_event_id:
+            return None
+        raw = str(last_event_id).strip()
+        if not raw.isdigit():
+            return None
+        cursor = int(raw)
+        buf = self._buffers.get(sid)
+        if not buf:
+            return None
+        for seq, event, payload in reversed(buf):
+            if seq == cursor and event == "snapshot":
+                return payload
+        return None
+
+
 _SERVICE_ONLY_READ = frozenset(
     {
         "runtime",
+        "runtime/telemetry",
         "workspaces",
         "sessions",
         "knowledge",
@@ -345,6 +410,7 @@ _SERVICE_ONLY_READ = frozenset(
         "tools",
         "workflows",
         "data/catalog",
+        "data/reliability",
         "data/tools",
         "market",
     }
@@ -521,6 +587,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     )
 
     telemetry = RuntimeTelemetry()
+    sse_event_buffer = _SessionEventRingBuffer(max_events_per_session=64)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -564,6 +631,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
 
     app = FastAPI(title="Research Workbench Research Web", lifespan=lifespan)
     app.state.runtime_telemetry = telemetry
+    app.state.sse_event_buffer = sse_event_buffer
     install_openapi_parameter_docs(app)
 
     @app.get("/api/research/release")
@@ -661,7 +729,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
         response = await call_next(request)
         if (
             request.method not in {"GET", "HEAD"}
-            or request.url.path not in ETAG_ENABLED_PATHS
+            or request.url.path not in _CONDITIONAL_ETAG_PATHS
             or response.status_code != 200
         ):
             return response
@@ -1359,6 +1427,12 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             "research_bot": research_bot_diagnostic(research_bot_configuration(research)),
         }
 
+    @app.get("/api/research/runtime/telemetry")
+    async def runtime_telemetry_endpoint(request: Request):
+        """Read-only runtime telemetry (route latencies, RSS, loop lag, deprecations, LLM FinOps; zero secrets)."""
+        active_telemetry: RuntimeTelemetry = request.app.state.runtime_telemetry
+        return active_telemetry.snapshot()
+
     @app.post("/api/research/runtime/refresh")
     async def refresh_runtime_diagnostics(request: Request):
         if request.headers.get("X-Research-User-Action") != "?1":
@@ -1692,14 +1766,21 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     async def events(sid: str, request: Request):
         service = svc(request)
         service.store.session(sid)
+        last_event_id = request.headers.get("last-event-id") or request.query_params.get(
+            "last_event_id"
+        )
 
         async def stream():
             changed = asyncio.Event()
             service.listeners.add(changed)
-            previous = None
+            previous = sse_event_buffer.latest_for_cursor(sid, last_event_id)
             from .fingpt_live import observe
 
             try:
+                for seq, evt_name, evt_payload in sse_event_buffer.replay_since(sid, last_event_id):
+                    yield f"id: {seq}\nevent: {evt_name}\ndata: {evt_payload}\n\n"
+                    if evt_name == "snapshot":
+                        previous = evt_payload
                 async with observe(service, sid, changed) as live:
                     while not await request.is_disconnected():
                         changed.clear()
@@ -1708,18 +1789,19 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                             live.overlay(detail)
                             payload = json.dumps(detail, ensure_ascii=False)
                             if payload != previous:
-                                yield f"event: snapshot\ndata: {payload}\n\n"
+                                seq = sse_event_buffer.record(sid, "snapshot", payload)
+                                yield f"id: {seq}\nevent: snapshot\ndata: {payload}\n\n"
                                 previous = payload
                         except StoreError as exc:
                             log.warning("research_session_stream_unavailable", code=exc.code)
-                            yield "event: runtime_error\ndata: " + json.dumps(
-                                {"message": str(exc)}, ensure_ascii=False
-                            ) + "\n\n"
+                            err_payload = json.dumps({"message": str(exc)}, ensure_ascii=False)
+                            seq = sse_event_buffer.record(sid, "runtime_error", err_payload)
+                            yield f"id: {seq}\nevent: runtime_error\ndata: {err_payload}\n\n"
                             break
                         except RuntimeFailure as exc:
-                            yield "event: runtime_error\ndata: " + json.dumps(
-                                {"message": str(exc)}, ensure_ascii=False
-                            ) + "\n\n"
+                            err_payload = json.dumps({"message": str(exc)}, ensure_ascii=False)
+                            seq = sse_event_buffer.record(sid, "runtime_error", err_payload)
+                            yield f"id: {seq}\nevent: runtime_error\ndata: {err_payload}\n\n"
                         try:
                             await asyncio.wait_for(
                                 changed.wait(), timeout=resolve_sse_heartbeat_seconds()
@@ -1763,6 +1845,8 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             safe_name = re.sub(r"[^\w.\-\u4e00-\u9fff]", "_", name)[:160]
             path = root / f"{uuid4().hex[:12]}-{safe_name}"
             digest = hashlib.sha256()
+            head_chunks = bytearray()
+            head_limit = 4 * 1024 * 1024 if extension in {".docx", ".xlsx"} else 65536
             size = 0
             try:
                 with path.open("xb") as output:
@@ -1771,8 +1855,27 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                         size += len(chunk)
                         if size > 30 * 1024 * 1024:
                             raise StoreError("单文件超过 30 MB")
+                        if len(head_chunks) < head_limit:
+                            need = head_limit - len(head_chunks)
+                            head_chunks.extend(chunk[:need])
                         output.write(chunk)
                         digest.update(chunk)
+                if size > 0:
+                    magic_check = validate_upload_magic_bytes(
+                        name, bytes(head_chunks), raise_on_error=False
+                    )
+                    if not magic_check.ok and magic_check.reason != "unsupported_file_type":
+                        log.warning(
+                            "research_upload_magic_bytes_rejected",
+                            session_id=sid,
+                            extension=extension,
+                            reason=magic_check.reason,
+                        )
+                        raise StoreError(
+                            "上传文件内容与扩展名签名不匹配",
+                            magic_check.reason or "magic_byte_mismatch",
+                            422,
+                        )
                 if uploader and uploader == upload_principal(request):
                     relative = "inputs/" + path.name
                     fid = hashlib.sha256(relative.encode()).hexdigest()[:24]

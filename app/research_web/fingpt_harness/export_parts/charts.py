@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+from ...multiuser.collaboration_policy import sanitize_csv_cell
 from ..chart_spec import CHART_SPEC_SUFFIX, ChartSpecError
 from ..events import HarnessRuntimeError
 from ..workspace import SessionWorkspace
@@ -326,9 +327,9 @@ def _serialize_rows_to_csv(columns: list[str], rows: list[list[Any]]) -> bytes:
     buf = io.StringIO()
     writer = csv.writer(buf)
     if columns:
-        writer.writerow(columns)
+        writer.writerow([sanitize_csv_cell(col) for col in columns])
     for row in rows:
-        writer.writerow(["" if cell is None else cell for cell in row])
+        writer.writerow([sanitize_csv_cell(cell) for cell in row])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
