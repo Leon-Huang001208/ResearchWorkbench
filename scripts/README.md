@@ -20,6 +20,8 @@ Categorized reference of active automation, verification, build, governance, dat
 | `check_asset_vendor.mjs` | Verify vendored local chart distributions offline without network installs. |
 | `check_ui_route_integrity.mjs` | Zero-browser static guardrail for UI routes, shell chunks, and navigation parity. |
 | `check_ui_tokens.mjs` | Enforce CSS design-token compliance and debt ratchets (`app/research_web/ui/.token-debt.json`). |
+| `ui_perf_and_compat_smoke.mjs` | Static performance budget, chunk ceiling, and browser/runtime compatibility smoke gate for `shell-dist`. |
+| `platform_handoff_verify.py` | Zero-pydantic cross-platform handoff verifier (Windows/Linux/macOS locking, encoding, path & health checks). |
 | `contract_reuse.mjs` | Evaluate safe reuse of Web contract verification results across main-branch updates. |
 | `delivery_preflight.mjs` | Early read-only preflight feedback against `.agents/verification-policy.json`. |
 | `local_node_checks.mjs` | Run the Node test slice of a clean Git-bound verification plan. |

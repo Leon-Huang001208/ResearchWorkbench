@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "热修复全量 GB2312 二级字及金融 GBK 汉字拼音首字母覆盖与本地湖/FinGPT @mentions 检索接线：1) `app/research_web/asset_directory.py` 保留 GB2312 一级字 O(1) 区间查表并内置纯 stdlib 3,028 字扩展拼音首字母表（覆盖全部 3,008 个 GB2312 二级字与实盘 `dim_assets` 中 19 个 GBK/扩展汉字，WorkDisk 51,326 标的汉字丢字由 185 字/468 标的降至 0/0）及多音字补齐（`莞`/`晟`/`鹄`/`禅`/`伽`/`茜`）；2) `app/research_web/local_store/lake_reader/status_and_preview.py` 在 `load_dim_assets_search_index` 一次性预计算拼音首字母与多音字变体索引，使 `search_lake_assets_cached` 支持 `<1ms` 拼音首字母检索；3) `app/research_web/fingpt_harness/mentions.py` 接入多音字评分与 `local_reader.search_lake_assets_cached` 检索路径。不新增依赖、路由、端口或外部使用方式变更。",
-  "reason": "本次热修复仅补齐内部证券名称拼音首字母映射、本地湖内存索引及 FinGPT @mentions 标的检索来源，未改变安装入口、端口、鉴权模型或根 README 所述对外使用方式。"
+  "summary": "Wave 5 18 维全面工程跃升（Tracks A–I 集成）：1) 前端 CSS 设计令牌零欠账（23/23 样式表 barePx=0/0、bareColor=0/0）、零 TSX innerHTML、6 个超长 TSX 拆分（<1,100L）、VirtualList/useLocalDraft/GlassModal 焦点陷阱与 36 分片（最大 190 KiB）；2) 后端 9 个超长模块拆分（storage_parts/lake_store_parts/calendar_parts/pit_cockpit_parts/route_parts/office_parts/verifier_parts/seed_parts/event_parts），resident 保持扁平（33 文件/0 子目录）；3) 实时接线熔断器/命中率（GET /api/research/data/reliability）、ETag/SSE Last-Event-ID 遥测（GET /api/research/runtime/telemetry）、单标的 BFF（GET /api/research/assets/{symbol}/bootstrap）与 ?format=columnar 预览、DuckDB 2.0.1 F9/筛选加速、lake_hot_backup.py 与 deploy/docker-compose.prod.yml；4) 新增协作 UX（CommandPaletteModal/OnboardingGuideCard/UndoToastHost/CollaborationPanels/share_links/sso_oauth）、AI FinOps/产品分析/PIT 归因/Copilot、领域事件总线/背压/LLM 脱敏及跨平台验收与合同同步 CLI（sync_all_contracts.py/platform_handoff_verify.py/ui_perf_and_compat_smoke.mjs）。",
+  "reason": "本次 Wave 5 工程跃升属于内部代码拆分、零欠账设计令牌收敛、运维与治理脚本增强及增量只读/观测/BFF API 扩展，未改变公开一键安装入口、默认端口、鉴权模型或根 README 所述对外使用方式。"
 }

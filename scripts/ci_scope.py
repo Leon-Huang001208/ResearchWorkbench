@@ -227,6 +227,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_asset_workspace.py",
         "tests/research_web/test_commodity_and_derivatives.py",
         "tests/research_web/test_datahub_cjpy.py",
+        "tests/research_web/test_local_store_integration.py",
         "tests/research_web/test_logic_os_backend.py",
         "tests/research_web/test_mcp_harness_pit_tools.py",
         "tests/research_web/test_v2_lake_dq_and_readthrough.py",
@@ -429,6 +430,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_observability_type_contract.py",
         "tests/research_web/test_resident.py",
         "tests/research_web/test_static_delivery.py",
+        "tests/research_web/test_strategy_workspace_v2.py",
     ),
     "app/research_web/analytics_routes.py": (
         "tests/research_web/test_event_api.py",
@@ -537,10 +539,32 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_documentation.py",
     ),
     "scripts/lake_hot_backup.py": (
+        "tests/research_web/test_local_store_integration.py",
         "tests/research_web/test_v2_lake_dq_and_readthrough.py",
         "tests/research_web/test_v2_track_d_skills_mcp_and_ops.py",
         "tests/research_web/test_v3_commercial_and_bond_lake.py",
     ),
+    "app/research_web/multiuser/share_links.py": (
+        "tests/research_web/test_team_watchlists_and_groups.py",
+    ),
+    "app/research_web/multiuser/sso_oauth.py": (
+        "tests/research_web/test_team_watchlists_and_groups.py",
+    ),
+    "app/research_web/ai_finops.py": ("tests/research_web/test_strategy_workspace_v2.py",),
+    "app/research_web/decision_attribution.py": (
+        "tests/research_web/test_strategy_workspace_v2.py",
+    ),
+    "app/research_web/product_analytics.py": ("tests/research_web/test_automation_drafts.py",),
+    "app/research_web/ai_native_copilot.py": ("tests/research_web/test_automation_drafts.py",),
+    "app/research_web/domain_events.py": ("tests/research_web/test_gateway_security_shield.py",),
+    "app/research_web/task_backpressure.py": (
+        "tests/research_web/test_gateway_security_shield.py",
+    ),
+    "app/research_web/llm_privacy_guard.py": (
+        "tests/research_web/test_gateway_security_shield.py",
+    ),
+    "scripts/platform_handoff_verify.py": ("tests/research_web/test_gateway_security_shield.py",),
+    "scripts/ui_perf_and_compat_smoke.mjs": ("tests/research_web/test_shell_assets.py",),
     "research_engine/knowledge/pdf_batch_intake.py": (
         "tests/research_web/test_research_wiki_v2.py",
     ),
@@ -575,6 +599,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "app/research_web/local_store/lake_reader/",
         (
             "test_local_store_",
+            "test_static_delivery.py",
             "test_v2_lake_dq_and_readthrough.py",
             "test_datahub_warehouse.py",
             "test_api_parameter_docs.py",
@@ -586,6 +611,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "app/research_web/local_store/ingest_parts/",
         (
             "test_local_store_",
+            "test_static_delivery.py",
             "test_v2_lake_dq_and_readthrough.py",
             "test_datahub_warehouse.py",
             "test_api_parameter_docs.py",
@@ -597,6 +623,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "app/research_web/local_store/storage_parts/",
         (
             "test_local_store_",
+            "test_static_delivery.py",
             "test_v2_lake_dq_and_readthrough.py",
             "test_datahub_warehouse.py",
             "test_api_parameter_docs.py",
@@ -608,6 +635,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "app/research_web/local_store/",
         (
             "test_local_store_",
+            "test_static_delivery.py",
             "test_v2_lake_dq_and_readthrough.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
@@ -631,6 +659,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_asset_loading.py",
             "test_asset_workspace.py",
             "test_local_reports_mount_m5.py",
+            "test_local_store_integration.py",
             "test_multiuser_governance_m2.py",
             "test_multiuser_users_console.py",
             "test_external_sources.py",

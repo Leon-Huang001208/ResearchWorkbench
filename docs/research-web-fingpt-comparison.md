@@ -371,3 +371,5 @@ MCP/DataHub 精确 lane 的路径选择器。本次不执行 FinGPT 三组比较
 > **2026-12-31 Swarm Wave 3 CI 范围与退役同步**：扩展 `scripts/ci_scope.py` 精确范围覆盖 Wave 3 新增后端子包（`gateway_parts/`、`service_manager_parts/`、`strategy_parts/`、`insights_parts/`、`news_parts/`、`export_parts/`、`lake_reader/`、`ingest_parts/`、`wind_client/`、`zhiqiu_client/`）并清理已退役历史模块对应旧单测；不改变 GitHub Actions 四路分片拓扑、超时或 FinGPT 对比基线。
 
 > **2026-12-31 Swarm Wave 4 CI 范围与脚本索引同步**：扩展 `scripts/ci_scope.py` 覆盖 Wave 4 新增模块（`collaboration_policy.py`、`runtime_telemetry.py`、`automation/service_parts/`、`capabilities/catalog_parts/`、`logic/storage_parts/`、`multi_asset_parts/`）与 `scripts/README.md`，保留 RSI Wave 9 登记项；不改变 GitHub Actions 四路分片拓扑、超时或 FinGPT 对比基线。
+
+> **2026-12-31 Swarm Wave 5 契约一键同步与 CI 范围扩展**：新增 `scripts/sync_all_contracts.py`（统一同步与校检文档中心、API Atlas、Python 文件索引与分层边界）、`scripts/lake_hot_backup.py`、`scripts/platform_handoff_verify.py` 与 `scripts/ui_perf_and_compat_smoke.mjs`，并在 `scripts/ci_scope.py` 与 `scripts/README.md` 登记全部 Wave 5 新增子包、模块与脚本；不改变 GitHub Actions 四路分片拓扑、超时或 FinGPT 对比基线。

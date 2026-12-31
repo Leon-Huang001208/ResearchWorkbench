@@ -190,6 +190,103 @@ Imports:
 - `runtime_contract`
 
 
+## `app/research_web/ai_finops.py`
+
+Module docstring:
+> LLM FinOps: semantic response cache and complexity-based model tier router.
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `hashlib`
+- `json`
+- `math`
+- `re`
+- `runtime_telemetry`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `SemanticCacheKey`
+  - Normalized composite key for semantic LLM response caching.
+  - methods: as_tuple
+- `CacheEntry`
+  - Single cached LLM response with expiry and FinOps cost metadata.
+- `CacheLookupResult`
+  - Structured cache lookup result including hit status and savings metadata.
+- `SemanticResponseCache`
+  - Thread-safe bounded LRU+TTL cache keyed by `(task_type, symbol, prompt_hash, context_digest)`.
+  - methods: __init__, cache_hits, cache_misses, estimated_usd_saved, _purge_expired_locked, put, lookup, get, invalidate, clear, stats
+- `ModelProfileSpec`
+  - Cost and capability profile for one routed model tier.
+  - methods: estimate_cost_usd
+- `RoutingDecision`
+  - Deterministic model tier routing output with cost-savings estimation.
+  - methods: to_dict
+- `ModelTierRouter`
+  - Classifies task complexity into `fast`/`standard`/`flagship` and estimates FinOps savings.
+  - methods: __init__, profile_for, classify_task_tier, route, record_routed_usage
+
+Functions:
+- `normalize_prompt_text`
+  - Normalize prompt text by trimming and collapsing whitespace.
+- `compute_prompt_hash`
+  - Return a deterministic SHA-256 hex digest of normalized prompt text.
+- `compute_context_digest`
+  - Return a deterministic SHA-256 digest for optional structured or text context.
+- `build_cache_key`
+  - Build a normalized `SemanticCacheKey` from task metadata, prompt, and context.
+- `estimate_tokens_from_chars`
+  - Conservative token estimator handling mixed CJK/English research prompts.
+
+
+## `app/research_web/ai_native_copilot.py`
+
+Module docstring:
+> AI-native research copilot helpers: NL automation drafts, multi-doc matrix, memory recall.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `math`
+- `re`
+- `typing`
+
+Classes:
+- `AutomationDraftPlan`
+  - Schema-validated, human-confirmable automation draft plan (never auto-armed).
+  - methods: to_dict
+
+Functions:
+- `_extract_time_hm`
+  - Return `(hour, minute, explicit)` parsed from CN/EN text or market-session cues.
+- `_parse_schedule`
+  - Parse schedule into `(cron_5field, AutomationSchedule-aligned dict, matched, warnings)`.
+- `_extract_symbols`
+- `_extract_delivery_channel`
+- `_extract_condition`
+- `parse_nl_automation_draft`
+  - Deterministically parse a CN/EN NL instruction into a human-confirmable `AutomationDraftPlan`.
+- `_to_numeric`
+- `_extract_metric_from_pages`
+- `build_multidoc_comparison_matrix`
+  - Align metric rows across multiple filings/PDFs with exact `(doc_id, page_number, excerpt)` citations.
+- `_tokenize_bilingual`
+  - Extract lowercase ASCII tokens and CJK 2-grams for dependency-free lexical matching.
+- `_evaluate_numeric_rule`
+- `_recency_boost`
+- `_detect_card_alerts`
+- `recall_research_memory`
+  - Score and recall relevant historical research memory cards and flag drift/falsification.
+
+
 ## `app/research_web/ai_news_routes.py`
 
 Module docstring:
@@ -1271,10 +1368,14 @@ Module docstring:
 Imports:
 - `__future__`
 - `asset_directory`
+- `asyncio`
+- `core.observability`
 - `datetime`
 - `fastapi`
 - `pydantic`
+- `re`
 - `schemas_responses`
+- `sqlite3`
 - `typing`
 
 Classes:
@@ -1340,6 +1441,15 @@ Functions:
 - `notifications`
 - `asset_pit_insights`
   - Read-only PIT empirical diagnosis, 7D resonance backfill, wiki Era slot & specialist routing.
+- `_normalize_bootstrap_symbol`
+  - Validate and normalize a path symbol to canonical lake form plus lookup aliases.
+- `_parse_bootstrap_fields`
+- `_fetch_lake_bars_bootstrap`
+  - Read latest bar, date coverage, and dim_assets metadata via RO SQLite PK index seeks.
+- `_fetch_pit_bootstrap`
+- `_fetch_watchlist_bootstrap`
+- `asset_bootstrap`
+  - Read-only BFF aggregating local lake latest bar/coverage, PIT insights, and watchlist membership.
 
 
 ## `app/research_web/asset_scope.py`
@@ -2079,32 +2189,76 @@ Functions:
 - `build_calendar_feed_response`
 
 
-## `app/research_web/calendar_sources.py`
+## `app/research_web/calendar_parts/__init__.py`
 
 Module docstring:
-> External & local multi-source calendar fetchers and user bookmark/custom store.
+> Modular parts for calendar_sources.
+
+Imports:
+- `baidu`
+- `cache_and_http`
+- `central_bank_macro`
+- `cls_and_holidays`
+- `eastmoney`
+- `market_mechanics`
+- `treasury_auctions`
+- `user_store`
+
+
+## `app/research_web/calendar_parts/_facade.py`
+
+Module docstring:
+> Shared facade module lookup for calendar_parts.
 
 Imports:
 - `__future__`
+- `importlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_facade`
+  - Return the calendar_sources facade module so monkeypatching always works.
+
+
+## `app/research_web/calendar_parts/baidu.py`
+
+Module docstring:
+> Baidu Gushitong economic data & earnings calendar fetcher.
+
+Imports:
+- `__future__`
+- `_facade`
+- `asyncio`
+- `datetime`
+- `discovery.sources`
+- `pathlib`
+- `typing`
+- `urllib.parse`
+
+Functions:
+- `_normalize_baidu_economic`
+- `_normalize_baidu_earnings`
+- `fetch_baidu_calendar`
+
+
+## `app/research_web/calendar_parts/cache_and_http.py`
+
+Module docstring:
+> HTTP fetch, disk cache, region/number parsing, and watchlist matching helpers.
+
+Imports:
+- `__future__`
+- `_facade`
 - `asyncio`
 - `core.observability`
-- `datetime`
 - `discovery.sources`
 - `json`
 - `os`
 - `pathlib`
 - `re`
-- `threading`
 - `time`
 - `typing`
-- `urllib.error`
-- `urllib.parse`
-- `uuid`
-
-Classes:
-- `CalendarUserStore`
-  - Lightweight atomic JSON store for user calendar bookmarks & custom events.
-  - methods: __init__, _state_path, _load, _save, read_state, toggle_bookmark, add_custom_event, delete_custom_event
 
 Functions:
 - `_infer_region_from_text`
@@ -2120,17 +2274,79 @@ Functions:
 - `_extract_watchlist_sets`
   - Return (full_codes e.g. 600519.SH, bare_codes e.g. 600519 / AAPL / 00700).
 - `_is_watchlist_match`
-- `_normalize_baidu_economic`
-- `_normalize_baidu_earnings`
-- `fetch_baidu_calendar`
-- `_em_query`
-- `fetch_eastmoney_calendar`
+
+
+## `app/research_web/calendar_parts/central_bank_macro.py`
+
+Module docstring:
+> Deterministic China monthly macro schedule hints and official ECB & BoJ decision dates.
+
+Imports:
+- `__future__`
+- `_facade`
+- `datetime`
+- `market_mechanics`
+- `typing`
+
+Functions:
+- `central_bank_and_china_macro_items`
+  - Deterministic China monthly macro schedule hints + official ECB & BoJ decision dates.
+
+
+## `app/research_web/calendar_parts/cls_and_holidays.py`
+
+Module docstring:
+> CLS investment calendar, CN/US/HK statutory holidays, and curated major events.
+
+Imports:
+- `__future__`
+- `_facade`
+- `asyncio`
+- `core.observability`
+- `datetime`
+- `discovery.sources`
+- `pathlib`
+- `typing`
+
+Functions:
 - `_classify_cls_event`
   - Return (sub_category, kind_badge, sector_tag).
 - `_holiday_badge_for`
 - `fetch_cls_calendar`
 - `fetch_public_holidays_cn_us_hk`
 - `curated_major_event_items`
+
+
+## `app/research_web/calendar_parts/eastmoney.py`
+
+Module docstring:
+> Eastmoney Datacenter A-share IPO, forecasts, dividends, and unlocks calendar.
+
+Imports:
+- `__future__`
+- `_facade`
+- `core.observability`
+- `discovery.sources`
+- `pathlib`
+- `typing`
+- `urllib.parse`
+
+Functions:
+- `_em_query`
+- `fetch_eastmoney_calendar`
+
+
+## `app/research_web/calendar_parts/market_mechanics.py`
+
+Module docstring:
+> Pure-rule deterministic market-mechanics key dates and date arithmetic helpers.
+
+Imports:
+- `__future__`
+- `datetime`
+- `typing`
+
+Functions:
 - `_iter_year_months`
 - `_nth_weekday`
   - Return the n-th occurrence (1-indexed) of weekday (Mon=0..Sun=6) in year-month.
@@ -2139,13 +2355,60 @@ Functions:
 - `_prev_business_day`
 - `market_mechanics_event_items`
   - Pure deterministic market-mechanics key dates (zero external calls).
-- `central_bank_and_china_macro_items`
-  - Deterministic China monthly macro schedule hints + official ECB & BoJ decision dates.
+
+
+## `app/research_web/calendar_parts/treasury_auctions.py`
+
+Module docstring:
+> US Treasury upcoming securities auctions calendar fetcher and normalizer.
+
+Imports:
+- `__future__`
+- `_facade`
+- `discovery.sources`
+- `pathlib`
+- `re`
+- `typing`
+
+Functions:
 - `_format_treasury_term_zh`
 - `_format_usd_offering`
 - `_normalize_treasury_auctions`
 - `fetch_treasury_auctions`
   - Fetch upcoming US Treasury securities auctions from registered ext_treasury/upcoming.
+
+
+## `app/research_web/calendar_parts/user_store.py`
+
+Module docstring:
+> Persistent user calendar bookmarks and custom tracked events store.
+
+Imports:
+- `__future__`
+- `datetime`
+- `discovery.sources`
+- `json`
+- `os`
+- `pathlib`
+- `threading`
+- `typing`
+- `uuid`
+
+Classes:
+- `CalendarUserStore`
+  - Lightweight atomic JSON store for user calendar bookmarks & custom events.
+  - methods: __init__, _state_path, _load, _save, read_state, toggle_bookmark, add_custom_event, delete_custom_event
+
+
+## `app/research_web/calendar_sources.py`
+
+Module docstring:
+> External & local multi-source calendar fetchers and user bookmark/custom store.
+
+Imports:
+- `__future__`
+- `calendar_parts`
+- `core.observability`
 
 
 ## `app/research_web/capabilities/__init__.py`
@@ -2767,6 +3030,42 @@ Functions:
   - Freeze the complete action source and a method-specific explicit entry.
 
 
+## `app/research_web/capabilities/seed_parts/__init__.py`
+
+Module docstring:
+> Partitioned built-in capability seed declarations.
+
+Imports:
+- `atomic_specs`
+- `core_skill_specs`
+- `market_and_empirical_specs`
+- `quant_skill_specs`
+
+
+## `app/research_web/capabilities/seed_parts/atomic_specs.py`
+
+Module docstring:
+> Track D atomic institute skill specs (SW1 31 + GJ reports + thematic).
+
+
+## `app/research_web/capabilities/seed_parts/core_skill_specs.py`
+
+Module docstring:
+> Core research, document, fund, market, and stage-2 built-in skill specs.
+
+
+## `app/research_web/capabilities/seed_parts/market_and_empirical_specs.py`
+
+Module docstring:
+> Market analysis and empirical-institute PIT built-in skill specs.
+
+
+## `app/research_web/capabilities/seed_parts/quant_skill_specs.py`
+
+Module docstring:
+> Quant, fixed-income, timing, and sector-cycle built-in skill specs.
+
+
 ## `app/research_web/capabilities/seeds.py`
 
 Module docstring:
@@ -2778,6 +3077,7 @@ Imports:
 - `packages`
 - `pathlib`
 - `scenario_method_packages`
+- `seed_parts`
 
 Functions:
 - `builtin_initial_status`
@@ -3069,7 +3369,7 @@ Imports:
 
 Classes:
 - `DataHub`
-  - methods: __init__, _storage, authenticate, asset_registry_summary, admission_catalog, catalog, copy_for_upgrade, copy_selected, list, rows, short, _local_authorization_query, _authorize_query, _execute_business, execute_tool, execute_owned_latest_cls_news, execute_internal_business_query, execute_registered_feed, query_system, query, _wait_query, _query, cancel, close
+  - methods: __init__, _storage, authenticate, asset_registry_summary, reliability_snapshot, admission_catalog, catalog, copy_for_upgrade, copy_selected, list, rows, short, _local_authorization_query, _authorize_query, _execute_business, execute_tool, execute_owned_latest_cls_news, execute_internal_business_query, execute_registered_feed, query_system, query, _wait_query, _query, cancel, close
 
 Functions:
 - `summarize_large_result`
@@ -7272,6 +7572,8 @@ Functions:
 - `research_warehouse_control`
 - `_credential_error`
 - `catalog`
+- `data_reliability`
+  - Read-only DataHub FinOps local-lake hit-rate and circuit-breaker snapshot (zero secrets).
 - `data_registry`
   - Read-only SSOT summary of asset families and canonical benchmark indices (zero secrets).
 - `connections`
@@ -8458,6 +8760,34 @@ Functions:
   - 清理无关内容
 
 
+## `app/research_web/decision_attribution.py`
+
+Module docstring:
+> Decision Journal 1W / 1M / 3M forward outcome attribution BI (strict PIT).
+
+Imports:
+- `__future__`
+- `bisect`
+- `collections.abc`
+- `core.observability`
+- `datetime`
+- `math`
+- `statistics`
+- `typing`
+
+Functions:
+- `_parse_iso_date`
+- `_normalize_price_series`
+  - Normalize a price series into strictly ascending `(dates, closes)` capped at `as_of_date`.
+- `_action_direction`
+- `_pit_price_on_or_before`
+  - Strict PIT lookup: latest available bar with `bar_date <= target_date`.
+- `_aggregate_returns`
+- `_group_attribution`
+- `evaluate_decision_outcomes`
+  - Evaluate 1W/1M/3M forward outcomes and equity attribution strictly respecting PIT bars.
+
+
 ## `app/research_web/delivery.py`
 
 Module docstring:
@@ -9188,6 +9518,51 @@ Functions:
 - `read_document`
   - Open every directory and the final file without following links (POSIX only).
 - `architecture_document`
+
+
+## `app/research_web/domain_events.py`
+
+Module docstring:
+> Lightweight in-process domain event bus with fault-isolated subscribers.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `inspect`
+- `threading`
+- `typing`
+- `uuid`
+
+Classes:
+- `DomainEvent`
+  - Immutable domain event envelope stored in the history ring.
+  - methods: to_dict
+- `SubscriberError`
+  - Structured record of an isolated subscriber failure.
+  - methods: to_dict
+- `PublishResult`
+  - Outcome of dispatching a single event across all matching subscribers.
+  - methods: ok, to_dict
+- `_SubscriberRecord`
+- `SubscriptionHandle`
+  - Handle returned by `subscribe()` allowing idempotent unsubscribe.
+  - methods: unsubscribe
+- `DomainEventBus`
+  - Thread-safe sync/async domain event bus with bounded history and fault isolation.
+  - methods: __init__, max_history, subscribe, unsubscribe, subscriber_count, _prepare_event, _record_stats, _make_error, publish, _run_awaitable_sync, publish_async, recent_events, snapshot
+
+Functions:
+- `_validate_topic`
+- `_handler_name`
+- `get_domain_event_bus`
+  - Return the process-wide default `DomainEventBus` instance.
+- `reset_domain_event_bus`
+  - Replace and return a fresh default `DomainEventBus` (for tests).
 
 
 ## `app/research_web/dossier_preservation.py`
@@ -10868,40 +11243,30 @@ Functions:
   - Async generator yielding ('snapshot', detail), granular events, or ('heartbeat', None).
 
 
-## `app/research_web/fingpt_harness/events.py`
+## `app/research_web/fingpt_harness/event_parts/__init__.py`
 
 Module docstring:
-> Unified FinGPT external harness event, ledger, and 5-artifact projection schema.
+> Partitioned FinGPT external harness event, normalization, and projection helpers.
+
+
+## `app/research_web/fingpt_harness/event_parts/inputs.py`
+
+Module docstring:
+> Core constants, error types, and input/token/plan/attribution normalizers for FinGPT harness.
 
 Imports:
 - `__future__`
-- `ast`
 - `copy`
 - `core.observability`
-- `dataclasses`
 - `datetime`
-- `json`
-- `os`
-- `pathlib`
-- `projection`
 - `re`
 - `store`
-- `tempfile`
-- `threading`
-- `time`
 - `typing`
-- `urllib.parse`
 
 Classes:
 - `HarnessRuntimeError`
   - Typed FinGPT external harness runtime error compatible with Research Web HTTP handlers.
   - methods: __init__
-- `AdapterEvent`
-  - Normalized internal event yielded by any external HarnessAdapter.
-  - methods: __post_init__
-- `SessionLedgerStore`
-  - Atomic, RLock-protected per-session ledger storage under <session_root>/.control/.
-  - methods: __init__, _path, load, save, invalidate
 
 Functions:
 - `validate_as_of_date`
@@ -10927,6 +11292,50 @@ Functions:
 - `normalize_plan_status`
 - `normalize_plan_items`
 - `normalize_source_kind`
+- `normalize_reasoning_effort`
+- `_attach_attribution`
+- `apply_file_attributions`
+  - Overlay persisted agent/branch attributions onto workspace file payloads without mutating inputs.
+
+
+## `app/research_web/fingpt_harness/event_parts/projection.py`
+
+Module docstring:
+> Session summary, detail projection, and quality summary builders for FinGPT harness.
+
+Imports:
+- `__future__`
+- `copy`
+- `inputs`
+- `source_normalization`
+- `tool_formatting`
+- `typing`
+
+Functions:
+- `_synthesize_legacy_timeline_for_turn`
+  - Project clean timeline entries from historical turns that only persisted `steps`.
+- `project_session_summary`
+- `compute_quality_summary`
+  - Compute source caliber breakdown and clean deduplicated Chinese warnings (no raw MCP dict leaks).
+- `project_session_detail`
+  - Project the unified SessionDetail JSON contract across M1-M3 + V2-M1 timeline & capabilities.
+
+
+## `app/research_web/fingpt_harness/event_parts/source_normalization.py`
+
+Module docstring:
+> URL sanitization, focus normalization, source enrichment, and deduplication for FinGPT harness.
+
+Imports:
+- `__future__`
+- `copy`
+- `inputs`
+- `re`
+- `tool_formatting`
+- `typing`
+- `urllib.parse`
+
+Functions:
 - `sanitize_url`
 - `_registrable_domain`
 - `normalize_web_url`
@@ -10934,6 +11343,36 @@ Functions:
 - `_web_title_domain_key`
 - `_merge_web_source`
 - `_source_citation_index`
+- `normalize_focus_selection`
+  - Validate and normalize a partial follow-up focus selection payload.
+- `normalize_focus_selections`
+  - Normalize a list of quoted report excerpts + optional annotations.
+- `_normalize_institution`
+- `_extract_source_date`
+- `format_source_query_group`
+  - Format a concise AlphaEngine query_group label from a tool name and its primary search intent.
+- `_derive_query_group`
+- `_enrich_source_metadata`
+  - Attach additive AlphaEngine source grouping fields (query_group, institution, source_date).
+- `deduplicate_sources`
+  - Purify meta/error sources and deduplicate web sources by canonical URL or (title, domain).
+- `align_report_citations`
+  - Reconcile local `[S#]` legends, strip dangling out-of-range tags, and attach captured URL tags.
+
+
+## `app/research_web/fingpt_harness/event_parts/tool_formatting.py`
+
+Module docstring:
+> Tool timeline classification, friendly labels, and MCP error unwrapping for FinGPT harness.
+
+Imports:
+- `__future__`
+- `ast`
+- `json`
+- `re`
+- `typing`
+
+Functions:
 - `format_subagent_live_action`
   - Build a crisp Chinese live-action line for a running subagent row.
 - `normalize_harness_display_name`
@@ -10953,25 +11392,40 @@ Functions:
 - `_format_mcp_error_code_and_message`
 - `unwrap_mcp_error_message`
   - Extract a clean, human-readable Chinese error reason from raw MCP CallToolResult envelopes or dicts.
-- `normalize_focus_selection`
-  - Validate and normalize a partial follow-up focus selection payload.
-- `normalize_focus_selections`
-  - Normalize a list of quoted report excerpts + optional annotations.
-- `_normalize_institution`
-- `_extract_source_date`
-- `format_source_query_group`
-  - Format a concise AlphaEngine query_group label from a tool name and its primary search intent.
-- `_derive_query_group`
-- `_enrich_source_metadata`
-  - Attach additive AlphaEngine source grouping fields (query_group, institution, source_date).
-- `deduplicate_sources`
-  - Purify meta/error sources and deduplicate web sources by canonical URL or (title, domain).
-- `align_report_citations`
-  - Reconcile local `[S#]` legends, strip dangling out-of-range tags, and attach captured URL tags.
-- `normalize_reasoning_effort`
-- `_attach_attribution`
-- `apply_file_attributions`
-  - Overlay persisted agent/branch attributions onto workspace file payloads without mutating inputs.
+
+
+## `app/research_web/fingpt_harness/events.py`
+
+Module docstring:
+> Unified FinGPT external harness event, ledger, and 5-artifact projection schema.
+
+Imports:
+- `__future__`
+- `copy`
+- `dataclasses`
+- `event_parts.inputs`
+- `event_parts.projection`
+- `event_parts.source_normalization`
+- `event_parts.tool_formatting`
+- `json`
+- `os`
+- `pathlib`
+- `projection`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `AdapterEvent`
+  - Normalized internal event yielded by any external HarnessAdapter.
+  - methods: __post_init__
+- `SessionLedgerStore`
+  - Atomic, RLock-protected per-session ledger storage under <session_root>/.control/.
+  - methods: __init__, _path, load, save, invalidate
+
+Functions:
 - `build_turn_meta`
 - `workspace_file_payload`
 - `empty_ledger`
@@ -10981,13 +11435,6 @@ Functions:
   - Create or update a collapsible step/thinking/tool_call entry in the ledger.
 - `upsert_timeline_item`
   - Create or update an ordered interleaved timeline entry in the session ledger.
-- `_synthesize_legacy_timeline_for_turn`
-  - Project clean timeline entries from historical turns that only persisted `steps`.
-- `project_session_summary`
-- `compute_quality_summary`
-  - Compute source caliber breakdown and clean deduplicated Chinese warnings (no raw MCP dict leaks).
-- `project_session_detail`
-  - Project the unified SessionDetail JSON contract across M1-M3 + V2-M1 timeline & capabilities.
 
 
 ## `app/research_web/fingpt_harness/export_parts/__init__.py`
@@ -11019,6 +11466,7 @@ Imports:
 - `events`
 - `io`
 - `models`
+- `multiuser.collaboration_policy`
 - `pathlib`
 - `stat`
 - `typing`
@@ -14112,6 +14560,31 @@ Functions:
 - `main`
 
 
+## `app/research_web/llm_privacy_guard.py`
+
+Module docstring:
+> Outbound LLM PII, credential, and portfolio amount redaction guard.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `re`
+- `typing`
+
+Classes:
+- `RedactionReport`
+  - Summary of redactions performed (never contains raw redacted secrets).
+  - methods: to_dict
+
+Functions:
+- `_apply_sub`
+- `redact_outbound_llm_payload`
+  - Redact secrets, PII, account IDs, and optional cash/share amounts from outbound text.
+- `redact_payload_mapping`
+  - Recursively redact all strings within a JSON-like payload structure.
+
+
 ## `app/research_web/llm_wiki/__init__.py`
 
 Module docstring:
@@ -14382,30 +14855,135 @@ Functions:
 - `local_integration_verification`
 
 
-## `app/research_web/local_integrations/verifiers.py`
+## `app/research_web/local_integrations/verifier_parts/__init__.py`
 
 Module docstring:
-> Explicit, process-isolated macOS Office and Wind verification.
+> Modular parts for local_integrations.verifiers.
+
+Imports:
+- `native_excel`
+- `native_powerpoint`
+- `native_word`
+- `office_checks`
+- `phases_and_fs`
+- `process_tree`
+- `wind_checks`
+
+
+## `app/research_web/local_integrations/verifier_parts/_facade.py`
+
+Module docstring:
+> Shared facade module lookup for verifier_parts.
 
 Imports:
 - `__future__`
+- `importlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_facade`
+  - Return the local_integrations.verifiers facade module so monkeypatching always works.
+
+
+## `app/research_web/local_integrations/verifier_parts/native_excel.py`
+
+Module docstring:
+> Native macOS Excel document read/edit verification worker.
+
+Imports:
+- `__future__`
+- `_facade`
 - `collections.abc`
+- `core.observability`
+- `pathlib`
+- `phases_and_fs`
+- `re`
+- `stat`
+- `subprocess`
+
+Functions:
+- `_excel_process_baseline`
+- `_launch_excel_document_pid`
+  - Delegate one owned file to a new Excel instance through Launch Services.
+- `_native_excel_document`
+  - Use the existing xlwings provider on a private input copy, without refresh.
+
+
+## `app/research_web/local_integrations/verifier_parts/native_powerpoint.py`
+
+Module docstring:
+> Native macOS PowerPoint document read/modify verification worker.
+
+Imports:
+- `__future__`
+- `_facade`
+- `core.observability`
+- `json`
+- `pathlib`
+- `re`
+
+Functions:
+- `_native_powerpoint_document`
+  - Edit bounded text shapes in a private copy through the installed app.
+
+
+## `app/research_web/local_integrations/verifier_parts/native_word.py`
+
+Module docstring:
+> Native macOS Word document generate/read/modify verification worker.
+
+Imports:
+- `__future__`
+- `_facade`
+- `core.observability`
+- `json`
+- `pathlib`
+- `re`
+
+Functions:
+- `_native_word_document`
+  - Create/read/edit a bounded plain Word document through the installed app.
+
+
+## `app/research_web/local_integrations/verifier_parts/office_checks.py`
+
+Module docstring:
+> Office smoke-verification workers for Excel, Word, and PowerPoint.
+
+Imports:
+- `__future__`
+- `_facade`
+- `collections.abc`
+- `core.observability`
+- `pathlib`
+- `typing`
+
+Functions:
+- `_verify_excel_macos`
+- `_verify_excel`
+- `_verify_word`
+- `_verify_powerpoint`
+
+
+## `app/research_web/local_integrations/verifier_parts/phases_and_fs.py`
+
+Module docstring:
+> Phase tracking, run-directory storage safety, and Office sandbox helpers.
+
+Imports:
+- `__future__`
+- `_facade`
 - `contextlib`
 - `core.observability`
 - `hashlib`
 - `json`
 - `math`
-- `multiprocessing`
 - `os`
 - `pathlib`
 - `re`
 - `shutil`
-- `signal`
 - `stat`
-- `subprocess`
-- `sys`
-- `threading`
-- `time`
 - `typing`
 - `uuid`
 
@@ -14426,11 +15004,50 @@ Functions:
 - `_office_documents_root`
 - `_office_artifact_path`
 - `_remove_office_artifact`
-- `_verify_excel_macos`
-- `_verify_excel`
 - `_office_diagnostics`
-- `_verify_word`
-- `_verify_powerpoint`
+
+
+## `app/research_web/local_integrations/verifier_parts/process_tree.py`
+
+Module docstring:
+> Process-isolated verification worker dispatch, tree cleanup, and entrypoint.
+
+Imports:
+- `__future__`
+- `_facade`
+- `core.observability`
+- `os`
+- `pathlib`
+- `phases_and_fs`
+- `signal`
+- `stat`
+- `subprocess`
+- `threading`
+- `typing`
+
+Functions:
+- `_child`
+- `_terminate_process_tree`
+  - Terminate the worker and descendants without leaking vendor processes.
+- `verify_target`
+  - Run an allowlisted verification in a terminable spawned process.
+
+
+## `app/research_web/local_integrations/verifier_parts/wind_checks.py`
+
+Module docstring:
+> Wind Excel add-in formula and workbook verification helpers.
+
+Imports:
+- `__future__`
+- `_facade`
+- `collections.abc`
+- `core.observability`
+- `pathlib`
+- `subprocess`
+- `typing`
+
+Functions:
 - `_verify_wind_formula`
   - Verify the Wind add-in through the production formula client.
 - `_launch_macos_excel`
@@ -14438,20 +15055,23 @@ Functions:
 - `_wind_security_verification_required`
   - Detect Wind's visible Excel authorization prompt without reading its content.
 - `_verify_wind`
-- `_excel_process_baseline`
-- `_launch_excel_document_pid`
-  - Delegate one owned file to a new Excel instance through Launch Services.
-- `_native_excel_document`
-  - Use the existing xlwings provider on a private input copy, without refresh.
-- `_native_word_document`
-  - Create/read/edit a bounded plain Word document through the installed app.
-- `_native_powerpoint_document`
-  - Edit bounded text shapes in a private copy through the installed app.
-- `_child`
-- `_terminate_process_tree`
-  - Terminate the worker and descendants without leaking vendor processes.
-- `verify_target`
-  - Run an allowlisted verification in a terminable spawned process.
+
+
+## `app/research_web/local_integrations/verifiers.py`
+
+Module docstring:
+> Explicit, process-isolated macOS Office and Wind verification.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `multiprocessing`
+- `os`
+- `pathlib`
+- `subprocess`
+- `sys`
+- `time`
+- `verifier_parts`
 
 
 ## `app/research_web/local_store/__init__.py`
@@ -14772,6 +15392,14 @@ Functions:
 - `_valuation_xsec_sqlite`
 - `compute_valuation_percentile_cross_section`
   - Compute vectorized PE/PB/PS historical & cross-sectional percentiles with SQLite fallback.
+- `_format_financial_pit_row`
+- `_query_financials_pit_sqlite`
+- `query_financials_pit_accelerated`
+  - Query F9 PIT financial history via DuckDB Parquet/SQLite with automatic SQLite fallback.
+- `_format_screen_row`
+- `_screen_pit_symbols_sqlite`
+- `screen_pit_symbols_accelerated`
+  - Multi-symbol PIT valuation + financial screening via DuckDB with SQLite fallback.
 
 
 ## `app/research_web/local_store/lake_reader/helpers.py`
@@ -15081,25 +15709,74 @@ Module docstring:
 
 Imports:
 - `__future__`
-- `collections.abc`
 - `contextlib`
 - `core.observability`
-- `datetime`
 - `json`
 - `models`
 - `os`
 - `pathlib`
 - `sqlite3`
 - `stat`
-- `typing`
+- `storage_parts`
 - `uuid`
 - `workdisk`
-- `zlib`
 
 Classes:
 - `LocalDataStore`
   - WorkDisk-isolated SQLite partition + content-addressed zlib original store.
-  - methods: __init__, manifest_path, catalog_path, staging_dir, originals_dir, partitions_dir, verify_root, _assert_no_symlinks_under_root, _read_manifest_store_id, _cleanup_staging, initialize, _ensure_initialized_locked, partition_path_for, _original_rel_path, _original_abs_path, _store_or_verify_originals_locked, _record_values_for_insert, _upsert_partition_record, _commit_partition_records_locked, upsert_dataset_spec, _upsert_dataset_in_tx, start_run, finish_run, _count_partition_rows, reconcile_interrupted_runs, get_watermark, get_checkpoint, save_checkpoint, _upsert_checkpoint_in_tx, commit_batch, _resolve_table_name, _candidate_partition_files, _row_to_dict, query_records, _filter_as_of, detect_gaps, list_open_gaps, status_summary
+  - methods: __init__, manifest_path, catalog_path, staging_dir, originals_dir, partitions_dir, _open_ro, _open_rw, _write_bytes, _now_iso, _compute_dir_size, _workdisk_lock, verify_root, _assert_no_symlinks_under_root, _read_manifest_store_id, _cleanup_staging, initialize, _ensure_initialized_locked, partition_path_for, _original_rel_path, _original_abs_path
+
+
+## `app/research_web/local_store/storage_parts/__init__.py`
+
+Module docstring:
+> Cohesive submodules for `app.research_web.local_store.storage`.
+
+Imports:
+- `queries`
+- `schema`
+- `writer`
+
+
+## `app/research_web/local_store/storage_parts/queries.py`
+
+Module docstring:
+> Read-only partition queries, PIT/BEA filtering, gap detection, and status summary mixin.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `datetime`
+- `json`
+- `models`
+- `pathlib`
+- `schema`
+- `sqlite3`
+- `typing`
+- `zlib`
+
+Classes:
+- `LocalStoreQueryMixin`
+  - Read-only query, PIT filtering, gap detection, and status methods for `LocalDataStore`.
+  - methods: _count_partition_rows, get_watermark, get_checkpoint, _resolve_table_name, _candidate_partition_files, _row_to_dict, query_records, _filter_as_of, detect_gaps, list_open_gaps, status_summary
+
+
+## `app/research_web/local_store/storage_parts/schema.py`
+
+Module docstring:
+> SQLite DDL schemas, column metadata, and tuned connection helpers for LocalDataStore.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.lake_common`
+- `core.observability`
+- `datetime`
+- `models`
+- `os`
+- `pathlib`
+- `sqlite3`
 
 Functions:
 - `_utc_now_iso`
@@ -15107,6 +15784,30 @@ Functions:
 - `_dir_size_bytes`
 - `_open_rw_sqlite`
 - `_open_ro_sqlite`
+  - Open a tuned read-only SQLite connection (`mmap_size`, `cache_size`, `temp_store=MEMORY`).
+
+
+## `app/research_web/local_store/storage_parts/writer.py`
+
+Module docstring:
+> Write, commit, catalog lifecycle, and originals persistence mixin for LocalDataStore.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `models`
+- `pathlib`
+- `schema`
+- `sqlite3`
+- `typing`
+- `uuid`
+- `zlib`
+
+Classes:
+- `LocalStoreWriteMixin`
+  - Crash-safe write/commit/catalog methods mixed into `LocalDataStore`.
+  - methods: _store_or_verify_originals_locked, _record_values_for_insert, _upsert_partition_record, _commit_partition_records_locked, upsert_dataset_spec, _upsert_dataset_in_tx, start_run, finish_run, reconcile_interrupted_runs, save_checkpoint, _upsert_checkpoint_in_tx, commit_batch
 
 
 ## `app/research_web/local_store/sync_engine.py`
@@ -15838,6 +16539,7 @@ Imports:
 - `capabilities.routes`
 - `claw_routes`
 - `client`
+- `collections`
 - `contextlib`
 - `core.observability`
 - `credential_backend`
@@ -15852,8 +16554,7 @@ Imports:
 - `discovery.routes`
 - `documentation`
 - `dossier_signal_routes`
-- `dossiers.routes`
-- ... 73 more
+- ... 75 more
 
 Classes:
 - `NewSession`
@@ -15874,6 +16575,9 @@ Classes:
   - methods: profile_name
 - `AppearanceUpdate`
   - methods: reject_explicit_null_preferences
+- `_SessionEventRingBuffer`
+  - Bounded per-session SSE frame ring buffer supporting ``Last-Event-ID`` replay.
+  - methods: __init__, record, replay_since, latest_for_cursor
 
 Functions:
 - `_service_only_route_allowed`
@@ -18668,6 +19372,7 @@ Imports:
 - `fingpt`
 - `mcp_facade.config`
 - `plugins`
+- `security`
 - `shared_reports`
 - `shared_templates`
 - `shared_watchlists`
@@ -19083,6 +19788,119 @@ Functions:
 - `_identifier_fingerprint`
 - `_safe_display_label`
 - `_sanitize_event_path`
+
+
+## `app/research_web/multiuser/share_links.py`
+
+Module docstring:
+> Controlled read-only share snapshot links with HMAC-SHA256 signing and access audit.
+
+Imports:
+- `__future__`
+- `base64`
+- `collections.abc`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `hmac`
+- `json`
+- `os`
+- `pathlib`
+- `secrets`
+- `sqlite3`
+- `stat`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `ShareLinkError`
+  - Structured error for read-only share link creation, verification, and revocation.
+  - methods: __init__, to_payload
+- `ShareLinkAuditHit`
+  - Single read-only share link verification or lifecycle audit record.
+  - methods: to_dict
+- `ShareLinkStore`
+  - SQLite-backed HMAC-SHA256 expiring read-only share snapshot link store.
+  - methods: __init__, _db, _sign_payload, _record_hit, create_link, verify_link, revoke_link, list_audit_hits
+
+Functions:
+- `_b64url_encode`
+- `_b64url_decode`
+- `_iso_from_ts`
+- `_clean_short_str`
+- `_canonical_json_bytes`
+- `_hash_user_agent`
+- `_load_or_create_signing_key`
+
+
+## `app/research_web/multiuser/sso_oauth.py`
+
+Module docstring:
+> Pure-stdlib OAuth2/OIDC enterprise SSO registry, PKCE/state flow, and account mapping skeleton.
+
+Imports:
+- `__future__`
+- `base64`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `hmac`
+- `os`
+- `re`
+- `secrets`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `SsoOAuthError`
+  - Structured error raised during SSO provider lookup, authorize, callback, or mapping.
+  - methods: __init__, to_payload
+- `KeyringLike`
+  - Minimal keyring protocol matching ``CredentialBackend`` without hard coupling.
+  - methods: get_password
+- `AccountStoreLike`
+  - Minimal account-store protocol compatible with ``multiuser.accounts.AccountStore``.
+  - methods: list_users, create_user
+- `SsoProviderSpec`
+  - Immutable OAuth2 / OIDC enterprise identity provider descriptor (zero embedded secrets).
+  - methods: resolved_keyring_secret_account, resolved_keyring_client_id_account, to_public_dict
+- `SsoProviderRegistry`
+  - Thread-safe registry for built-in and custom enterprise SSO providers.
+  - methods: __init__, register_provider, get_provider, list_providers
+- `SsoStateRecord`
+  - Single-use pending OAuth2/OIDC state and PKCE verifier record.
+- `SsoAuthorizeRequest`
+  - Prepared OAuth2/OIDC authorization redirect payload (never contains client_secret).
+- `SsoStateStore`
+  - Bounded-memory, thread-safe, single-use TTL store for OAuth2 callback states.
+  - methods: __init__, ttl_seconds, _prune_locked, put, consume
+- `ExternalIdentity`
+  - Normalized enterprise identity attributes returned after an IdP token/userinfo exchange.
+- `SsoIdentityMapping`
+  - Result of mapping an external enterprise identity to a local workbench account.
+
+Functions:
+- `resolve_sso_credentials`
+  - Read ``(client_id, client_secret)`` exclusively from keyring or environment variables.
+- `generate_pkce_pair`
+  - Generate RFC 7636 PKCE ``(code_verifier, code_challenge)`` using ``S256``.
+- `_validate_https_or_local_url`
+- `_validate_return_to`
+- `build_authorize_url`
+  - Construct a PKCE-protected OAuth2/OIDC authorize URL and register single-use state.
+- `verify_callback_state`
+  - Validate and atomically consume a pending OAuth2/OIDC callback state.
+- `_derive_safe_username`
+- `map_external_identity_to_account`
+  - Map a verified external SSO identity to an existing or newly provisioned local account.
 
 
 ## `app/research_web/multiuser/system_device.py`
@@ -19798,18 +20616,46 @@ Functions:
   - Run pure read-only PIT ETF portfolio backtest (static or 5-state regime-dynamic).
 
 
-## `app/research_web/pit_cockpit_queries.py`
+## `app/research_web/pit_cockpit_parts/__init__.py`
 
 Module docstring:
-> Pure-stdlib SQLite read-only query helpers for PIT Alpha Cockpit routes.
+> Modular implementation parts for `app.research_web.pit_cockpit_queries`.
 
 Imports:
 - `__future__`
-- `collections.abc`
-- `core.observability`
+- `common`
+- `factors_industries_vetoes`
+- `overview_and_patterns`
+- `portfolio_and_journal`
+- `pulses`
+
+
+## `app/research_web/pit_cockpit_parts/_facade.py`
+
+Module docstring:
+> Shared facade module lookup for pit_cockpit_parts.
+
+Imports:
+- `__future__`
+- `importlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_facade`
+  - Return the pit_cockpit_queries facade module so monkeypatching always works.
+
+
+## `app/research_web/pit_cockpit_parts/common.py`
+
+Module docstring:
+> Common constants, formatting, SQLite metadata, and domain helper functions for PIT cockpit.
+
+Imports:
+- `__future__`
+- `_facade`
 - `json`
 - `math`
-- `pathlib`
 - `sqlite3`
 - `typing`
 
@@ -19825,27 +20671,30 @@ Functions:
 - `_round_float`
 - `_fmt_num`
 - `_compound_return_pct`
-- `_read_macro_pit_pulse`
-  - Read local PIT macro pulse series (latest value, deltas, 60D/250D series).
-- `_read_cne6_style_pulse`
-  - Read Barra CNE6 core style factor 5D / 20D / 60D compounded returns.
 - `_compute_pattern_status`
 - `_extract_regime_win_rate`
 - `_compute_industry_quadrant`
 - `_resolve_stock_sw1_industry`
-- `_empty_portfolio_summary`
-- `_read_target_equity_budget_pct`
-- `_compute_portfolio_summary`
 - `_compute_decay_light`
 - `_derive_asset_allocation`
-- `_evaluate_journal_entries`
-- `_lookup_entry_context`
-  - Pure-stdlib PIT context enrichment (veto status, framework kill-switch status, market regime era).
 - `_build_alerts_markdown`
-- `query_pit_cockpit_overview`
-  - Query market regime soil, weekly allocation brief, decay lights, and pulses.
-- `query_pit_cockpit_patterns`
-  - Query PIT pattern probability cards with conditional regime win rates.
+
+
+## `app/research_web/pit_cockpit_parts/factors_industries_vetoes.py`
+
+Module docstring:
+> Factor shelf, SW1 industry cycle matrix, and hard-veto queries for PIT Alpha Cockpit.
+
+Imports:
+- `__future__`
+- `_facade`
+- `collections.abc`
+- `core.observability`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Functions:
 - `query_pit_cockpit_factors`
   - Query PIT quant factor shelf metrics with audit badges and filtering.
 - `query_pit_cockpit_industries`
@@ -19854,6 +20703,76 @@ Functions:
   - Query latest-date hard-veto radar with search, reason counts, and pagination.
 - `query_pit_cockpit_veto_check`
   - Query single-symbol hard-veto status, latest close, and SW1 industry.
+
+
+## `app/research_web/pit_cockpit_parts/overview_and_patterns.py`
+
+Module docstring:
+> Overview and pattern probability card queries for PIT Alpha Cockpit.
+
+Imports:
+- `__future__`
+- `_facade`
+- `collections.abc`
+- `core.observability`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Functions:
+- `query_pit_cockpit_overview`
+  - Query market regime soil, weekly allocation brief, decay lights, and pulses.
+- `query_pit_cockpit_patterns`
+  - Query PIT pattern probability cards with conditional regime win rates.
+
+
+## `app/research_web/pit_cockpit_parts/portfolio_and_journal.py`
+
+Module docstring:
+> Portfolio risk summary and trade decision journal evaluation helpers.
+
+Imports:
+- `__future__`
+- `_facade`
+- `sqlite3`
+- `typing`
+
+Functions:
+- `_empty_portfolio_summary`
+- `_read_target_equity_budget_pct`
+- `_compute_portfolio_summary`
+- `_evaluate_journal_entries`
+- `_lookup_entry_context`
+  - Pure-stdlib PIT context enrichment (veto status, framework kill-switch status, market regime era).
+
+
+## `app/research_web/pit_cockpit_parts/pulses.py`
+
+Module docstring:
+> Macro PIT pulse and Barra CNE6 style factor pulse readers.
+
+Imports:
+- `__future__`
+- `_facade`
+- `sqlite3`
+- `typing`
+
+Functions:
+- `_read_macro_pit_pulse`
+  - Read local PIT macro pulse series (latest value, deltas, 60D/250D series).
+- `_read_cne6_style_pulse`
+  - Read Barra CNE6 core style factor 5D / 20D / 60D compounded returns.
+
+
+## `app/research_web/pit_cockpit_queries.py`
+
+Module docstring:
+> Pure-stdlib SQLite read-only query facade for PIT Alpha Cockpit routes.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `pit_cockpit_parts`
 
 
 ## `app/research_web/pit_cockpit_routes.py`
@@ -20362,6 +21281,36 @@ Functions:
 - `build_web_process_spec`
 
 
+## `app/research_web/product_analytics.py`
+
+Module docstring:
+> Privacy-first local-only product funnel analytics (SQLite backed).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `json`
+- `math`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `threading`
+- `typing`
+
+Classes:
+- `LocalProductAnalytics`
+  - Privacy-first local SQLite product funnel, zero-result search, and tool failure tracker.
+  - methods: __init__, close, __enter__, __exit__, record_event, funnel_summary, top_zero_result_queries, top_failed_tools
+
+Functions:
+- `_redact_text`
+- `_anonymize_session`
+- `_sanitize_metadata`
+- `_normalize_timestamp`
+
+
 ## `app/research_web/project_plans.py`
 
 Module docstring:
@@ -20811,41 +21760,14 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
-- `contextlib`
-- `copy`
 - `fastapi`
-- `fastapi.responses`
-- `hashlib`
-- `io`
-- `pathlib`
-- `pydantic`
-- `re`
 - `report_workflows`
 - `report_workflows.models`
-- `time`
-- `typing`
-
-Classes:
-- `DraftUpdate`
-- `WorkflowCopy`
-- `RenameWorkflowRequest`
-- `ReorderWorkflowsRequest`
-- `QuickCreateWorkflowRequest`
-- `DispatchRunRequest`
-- `ClaimRunRequest`
-- `ExternalStatusUpdateRequest`
-- `ArtifactIngestRequest`
-- `ReviewRunRequest`
-- `IndependentFile`
-  - Host attests an unrelated origin and current access for this exact account request.
-- `DeliveryPresendVerifyRequest`
-- `DeliveryTrackingRequest`
-- `DeliveryCorrectionPlanRequest`
-- `DeliveryNotificationSummaryRequest`
+- `report_workflows.route_parts`
+- `report_workflows.route_parts.access_guards`
+- `report_workflows.route_parts.schemas`
 
 Functions:
-- `_authorize_handoff_content`
-- `_authorize_source_run`
 - `report_workflows`
 - `due_report_workflows`
 - `quick_create_report_workflow`
@@ -20859,7 +21781,6 @@ Functions:
 - `delete_report_workflow`
 - `report_workflow_brief`
 - `dispatch_report_workflow`
-- `_report_grant`
 - `claim_report_workflow_run`
 - `prepare_weekly_production`
 - `update_report_workflow_draft`
@@ -20888,16 +21809,6 @@ Functions:
 - `update_report_run_status`
 - `upload_report_run_artifact`
 - `ingest_report_run_artifact`
-- `_delivery_denied`
-- `_records`
-- `_protected_run`
-- `_guard_editor_preview`
-- `upload_principal`
-- `_reject_related`
-- `_verify_upload`
-- `_verify_origin`
-- `open_session_file`
-- `_controlled_pdf`
 - `preview_report_run_artifact`
 - `download_report_run_artifact`
 - `review_report_run`
@@ -20976,7 +21887,6 @@ Functions:
 - `report_run_deliveries_preview`
 - `report_run_deliveries_execute`
 - `report_run_deliveries_retry_failed`
-- `_read_staged_pdf`
 - `report_run_deliveries_presend_verify`
   - 发送前对固定客户 PDF 执行更正窗、字节哈希、定稿绑定与送达状态同步核验（绝不执行实际外发）。
 - `report_run_deliveries_tracking`
@@ -22267,93 +23177,13 @@ Module docstring:
 
 Imports:
 - `__future__`
-- `asyncio`
-- `collections.abc`
-- `contextlib`
-- `copy`
 - `core.observability`
-- `difflib`
-- `external_harness`
-- `fastapi`
-- `fastapi.responses`
-- `hashlib`
-- `json`
-- `models`
-- `office_edits`
-- `os`
-- `pathlib`
-- `pydantic`
-- `re`
-- `subprocess`
-- `sys`
-- `threading`
-- `time`
-- `typing`
-- `urllib.parse`
-- `uuid`
-- `xml.sax.saxutils`
-
-Classes:
-- `OfficeSelection`
-- `OfficeStreamRequest`
-- `WebApplyOperationItem`
-- `ApplyWebOperationsRequest`
-- `OpenInOfficeRequest`
-
-Functions:
-- `require_user_action`
-- `_validate_doc_key`
-- `_scrub`
-- `build_diff_segments`
-  - Produce fine-grained inline Track Changes segments (`eq` / `del` / `ins`).
-- `_extract_unit_near`
-- `_extract_period_near`
-- `_extract_numeric_tokens`
-- `_units_match`
-- `_periods_match`
-- `check_proposal_numbers`
-  - Deterministically verify numbers in proposed text against original & workbook evidence.
-- `_aggregate_numeric_checks`
-- `_thread_path`
-- `_load_thread`
-- `_save_thread`
-- `get_thread`
-- `clear_thread`
-- `_discover_harnesses_readonly`
-  - Read-only bridge to unified HarnessRegistryService, excluding desktop_app & legacy builtin engines.
-- `_detect_macos_office_apps`
-- `_request_origin`
-- `bootstrap`
-- `validate_manifest_origin`
-- `render_office_manifest_xml`
-- `manifest_response`
-- `_read_linked_run_context`
-  - Return (workflow_id, docx_paragraphs, workbook_metric_snippets) from a linked run.
-- `_synthesize_operations`
-  - Produce structured OfficeOperation[] and concise reply when offline/deterministic.
-- `_build_companion_prompt`
-  - Build a structured FinGPT institutional report editing prompt for live external Harnesses.
-- `_extract_json_object`
-- `_parse_companion_llm_output`
-  - Parse structured FinGPT reply & OfficeOperation[] from live external Harness output.
-- `_resolve_live_harness_profile`
-  - Resolve an executable external Harness profile from unified HarnessRegistryService.
-- `_extract_partial_json_reply`
-  - Best-effort extraction of the streaming `reply` field from a partial JSON payload.
-- `_stream_openai_compatible_async`
-  - Real SSE streaming against an OpenAI-compatible HTTP endpoint (1-3s TTFT).
-- `_run_local_cli_async`
-  - Cancellable async local CLI execution so Stop immediately terminates the subprocess.
-- `_execute_live_harness_sync`
-- `_enrich_operations_with_checks`
-- `_sse_frame`
-- `_run_office_stream`
-- `stream_route`
-- `apply_web_operations`
-  - Apply accepted Word operations to a run's .docx via office_edits.py with SHA-256 snapshot.
-- `_launch_macos_office_app`
-- `open_in_office`
-  - Safely launch the run's Office file in native Microsoft Word / Excel / PowerPoint on macOS.
+- `office_parts.diff_numeric`
+- `office_parts.models`
+- `office_parts.prompt_parser`
+- `office_parts.streaming`
+- `office_parts.threads_bootstrap`
+- `office_parts.web_apply`
 
 
 ## `app/research_web/report_workflows/office_edits.py`
@@ -22384,6 +23214,212 @@ Classes:
 Functions:
 - `_number`
 - `_coordinates`
+
+
+## `app/research_web/report_workflows/office_parts/__init__.py`
+
+Module docstring:
+> Modular implementation parts for `office_companion`.
+
+
+## `app/research_web/report_workflows/office_parts/_facade.py`
+
+Module docstring:
+> Shared facade module lookup for office_parts.
+
+Imports:
+- `__future__`
+- `importlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_facade`
+  - Return the office_companion facade module so monkeypatching always works.
+
+
+## `app/research_web/report_workflows/office_parts/diff_numeric.py`
+
+Module docstring:
+> Word-level inline diff segments and deterministic numeric consistency checker.
+
+Imports:
+- `__future__`
+- `difflib`
+- `models`
+- `re`
+- `time`
+- `typing`
+
+Functions:
+- `build_diff_segments`
+  - Produce fine-grained inline Track Changes segments (`eq` / `del` / `ins`).
+- `_extract_unit_near`
+- `_extract_period_near`
+- `_extract_numeric_tokens`
+- `_units_match`
+- `_periods_match`
+- `check_proposal_numbers`
+  - Deterministically verify numbers in proposed text against original & workbook evidence.
+- `_aggregate_numeric_checks`
+
+
+## `app/research_web/report_workflows/office_parts/models.py`
+
+Module docstring:
+> Constants, Pydantic models, and validation helpers for the Office Companion.
+
+Imports:
+- `__future__`
+- `fastapi`
+- `models`
+- `pydantic`
+- `re`
+- `threading`
+- `typing`
+
+Classes:
+- `OfficeSelection`
+- `OfficeStreamRequest`
+- `WebApplyOperationItem`
+- `ApplyWebOperationsRequest`
+- `OpenInOfficeRequest`
+
+Functions:
+- `require_user_action`
+- `_validate_doc_key`
+- `_scrub`
+
+
+## `app/research_web/report_workflows/office_parts/prompt_parser.py`
+
+Module docstring:
+> Run-context extraction, prompt construction, offline synthesis, and LLM output parsing.
+
+Imports:
+- `__future__`
+- `copy`
+- `diff_numeric`
+- `json`
+- `models`
+- `office_edits`
+- `pathlib`
+- `re`
+- `typing`
+- `uuid`
+
+Functions:
+- `_read_linked_run_context`
+  - Return (workflow_id, docx_paragraphs, workbook_metric_snippets) from a linked run.
+- `_synthesize_operations`
+  - Produce structured OfficeOperation[] and concise reply when offline/deterministic.
+- `_build_companion_prompt`
+  - Build a structured FinGPT institutional report editing prompt for live external Harnesses.
+- `_extract_json_object`
+- `_parse_companion_llm_output`
+  - Parse structured FinGPT reply & OfficeOperation[] from live external Harness output.
+- `_extract_partial_json_reply`
+  - Best-effort extraction of the streaming `reply` field from a partial JSON payload.
+- `_enrich_operations_with_checks`
+
+
+## `app/research_web/report_workflows/office_parts/streaming.py`
+
+Module docstring:
+> Live external harness resolution, SSE streaming execution, and stream endpoint.
+
+Imports:
+- `__future__`
+- `_facade`
+- `asyncio`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `json`
+- `models`
+- `os`
+- `pathlib`
+- `time`
+- `typing`
+- `uuid`
+
+Functions:
+- `_resolve_live_harness_profile`
+  - Resolve an executable external Harness profile from unified HarnessRegistryService.
+- `_stream_openai_compatible_async`
+  - Real SSE streaming against an OpenAI-compatible HTTP endpoint (1-3s TTFT).
+- `_run_local_cli_async`
+  - Cancellable async local CLI execution so Stop immediately terminates the subprocess.
+- `_execute_live_harness_sync`
+- `_sse_frame`
+- `_run_office_stream`
+- `stream_route`
+
+
+## `app/research_web/report_workflows/office_parts/threads_bootstrap.py`
+
+Module docstring:
+> Per-document thread ledger, harness bootstrap discovery, and Office.js XML manifest.
+
+Imports:
+- `__future__`
+- `_facade`
+- `copy`
+- `core.observability`
+- `external_harness`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `json`
+- `models`
+- `pathlib`
+- `sys`
+- `time`
+- `typing`
+- `urllib.parse`
+- `xml.sax.saxutils`
+
+Functions:
+- `_thread_path`
+- `_load_thread`
+- `_save_thread`
+- `get_thread`
+- `clear_thread`
+- `_discover_harnesses_readonly`
+  - Read-only bridge to unified HarnessRegistryService, excluding desktop_app & legacy builtin engines.
+- `_detect_macos_office_apps`
+- `_request_origin`
+- `bootstrap`
+- `validate_manifest_origin`
+- `render_office_manifest_xml`
+- `manifest_response`
+
+
+## `app/research_web/report_workflows/office_parts/web_apply.py`
+
+Module docstring:
+> Web Reader inline Track Changes write-back and macOS native Office launcher.
+
+Imports:
+- `__future__`
+- `_facade`
+- `core.observability`
+- `fastapi`
+- `models`
+- `office_edits`
+- `pathlib`
+- `subprocess`
+- `sys`
+- `typing`
+
+Functions:
+- `apply_web_operations`
+  - Apply accepted Word operations to a run's .docx via office_edits.py with SHA-256 snapshot.
+- `_launch_macos_office_app`
+- `open_in_office`
+  - Safely launch the run's Office file in native Microsoft Word / Excel / PowerPoint on macOS.
 
 
 ## `app/research_web/report_workflows/ooxml_engine.py`
@@ -22899,6 +23935,166 @@ Functions:
   - Return filtered cross-module research sources and per-kind counts.
 - `resolve_research_sources`
   - Resolve selected source references into full records with content_markdown.
+
+
+## `app/research_web/report_workflows/route_parts/__init__.py`
+
+Module docstring:
+> Modular implementation parts for `report_workflow_routes`.
+
+
+## `app/research_web/report_workflows/route_parts/_facade.py`
+
+Module docstring:
+> Shared facade module lookup for route_parts.
+
+Imports:
+- `__future__`
+- `importlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_facade`
+  - Return the report_workflow_routes facade module so monkeypatching always works.
+
+
+## `app/research_web/report_workflows/route_parts/access_guards.py`
+
+Module docstring:
+> Authorization, controlled delivery, upload/origin verification, and PDF helpers.
+
+Imports:
+- `__future__`
+- `_facade`
+- `contextlib`
+- `copy`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `io`
+- `models`
+- `pathlib`
+- `re`
+- `schemas`
+- `time`
+- `typing`
+
+Functions:
+- `_authorize_handoff_content`
+- `_authorize_source_run`
+- `_report_grant`
+- `_delivery_denied`
+- `_records`
+- `_protected_run`
+- `_guard_editor_preview`
+- `upload_principal`
+- `_reject_related`
+- `_verify_upload`
+- `_verify_origin`
+- `open_session_file`
+- `_controlled_pdf`
+- `_read_staged_pdf`
+
+
+## `app/research_web/report_workflows/route_parts/handlers.py`
+
+Module docstring:
+> Multi-line route handler implementations delegated from `report_workflow_routes`.
+
+Imports:
+- `__future__`
+- `_facade`
+- `asyncio`
+- `copy`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `models`
+- `schemas`
+- `time`
+- `typing`
+
+Functions:
+- `quick_create_workflow_handler`
+- `workflow_brief_handler`
+- `dispatch_workflow_handler`
+- `claim_workflow_run_handler`
+- `update_run_status_handler`
+- `ingest_run_artifact_handler`
+- `review_run_handler`
+- `editor_upload_handler`
+- `editor_upload_office_handler`
+- `handoff_lookup_handler`
+- `style_rules_list_handler`
+- `create_template_package_handler`
+- `upload_report_resource_handler`
+- `report_resources_handler`
+- `download_report_resource_handler`
+- `report_run_handler`
+- `cancel_report_run_handler`
+- `report_refresh_manifests_handler`
+- `report_delivery_handler`
+- `report_run_brief_handler`
+- `upload_report_run_artifact_handler`
+- `preview_report_run_artifact_handler`
+- `download_report_run_artifact_handler`
+- `extract_smart_templates_handler`
+- `run_smart_update_handler`
+- `presend_verify_handler`
+- `delivery_tracking_handler`
+- `correction_plan_handler`
+- `notifications_summary_handler`
+- `upload_template_package_handler`
+- `preview_status_handler`
+- `preview_render_handler`
+- `preview_pdf_handler`
+- `preview_page_handler`
+
+
+## `app/research_web/report_workflows/route_parts/schemas.py`
+
+Module docstring:
+> Pydantic request models, path/query/form aliases, and parameter bundles for report workflow routes.
+
+Imports:
+- `__future__`
+- `dataclasses`
+- `fastapi`
+- `pydantic`
+- `typing`
+
+Classes:
+- `DraftUpdate`
+- `WorkflowCopy`
+- `RenameWorkflowRequest`
+- `ReorderWorkflowsRequest`
+- `QuickCreateWorkflowRequest`
+- `DispatchRunRequest`
+- `ClaimRunRequest`
+- `ExternalStatusUpdateRequest`
+- `ArtifactIngestRequest`
+- `ReviewRunRequest`
+- `IndependentFile`
+  - Host attests an unrelated origin and current access for this exact account request.
+- `DeliveryPresendVerifyRequest`
+- `DeliveryTrackingRequest`
+- `DeliveryCorrectionPlanRequest`
+- `DeliveryNotificationSummaryRequest`
+- `WorkflowBriefParams`
+- `EditorSourcesParams`
+- `EditorUploadForm`
+- `EditorUploadOfficeForm`
+- `HandoffLookupParams`
+- `SmartTemplatesListParams`
+- `SmartTemplatesExtractForm`
+- `SmartUpdateForm`
+- `StyleRulesListParams`
+- `ReportLibrarySearchParams`
+- `ViewpointsListParams`
+- `ViewpointsTraceParams`
+- `TemplatePackagesListParams`
+- `TemplatePackageUploadForm`
 
 
 ## `app/research_web/report_workflows/runtime.py`
@@ -28252,6 +29448,48 @@ Classes:
   - methods: __init__, config, _validate_config, configure, status, access, _require_grant, tabs, live_markers
 
 
+## `app/research_web/task_backpressure.py`
+
+Module docstring:
+> Heavy-task concurrency and queue backpressure guards for Research Web.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `threading`
+- `typing`
+
+Classes:
+- `LanePolicy`
+  - Static concurrency and queueing limits for a single workload lane.
+  - methods: __post_init__
+- `BackpressureRejectedError`
+  - Structured error raised when a lane rejects work due to backpressure.
+  - methods: __init__, to_dict
+- `_Waiter`
+  - Represents a queued sync or async caller awaiting a slot handoff.
+- `_SlotLease`
+  - Idempotent lease handle ensuring a slot is released at most once.
+  - methods: __init__, release
+- `BackpressureGate`
+  - Thread-safe sync/async concurrency cap and bounded FIFO queue for one lane.
+  - methods: __init__, lane, policy, _compute_retry_after, _reject, _release_slot, _cancel_or_release_waiter, try_acquire, acquire, acquire_async, snapshot
+- `BackpressureRegistry`
+  - Registry managing named `BackpressureGate` lanes and aggregate telemetry.
+  - methods: __init__, register, gate, lanes, acquire, acquire_async, snapshot
+
+Functions:
+- `get_backpressure_registry`
+  - Return the process-wide default `BackpressureRegistry`.
+- `reset_backpressure_registry`
+  - Replace and return a fresh default `BackpressureRegistry` (for tests).
+
+
 ## `app/research_web/tenant_policy.py`
 
 Module docstring:
@@ -31778,6 +33016,48 @@ Functions:
   - Main import process.
 
 
+## `scripts/lake_hot_backup.py`
+
+Module docstring:
+> Pure-stdlib SQLite online hot-backup, integrity check, optimize, and rolling retention CLI.
+
+Imports:
+- `__future__`
+- `argparse`
+- `datetime`
+- `hashlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `sys`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `HotBackupError`
+  - Structured error raised when online hot-backup validation or integrity checks fail.
+  - methods: __init__
+
+Functions:
+- `_managed_backup_regex`
+- `_receipt_path_for_backup`
+- `_sha256_file`
+- `_atomic_write_json`
+- `_list_managed_backups`
+  - Return managed backups sorted newest-first as `(timestamp_token, path)`.
+- `_collect_table_row_counts`
+- `verify_backup_receipt`
+  - Verify a backup SQLite file against its JSON receipt (SHA-256, size, integrity_check, row counts).
+- `run_hot_backup`
+  - Execute online SQLite `.backup()`, verify integrity, write JSON receipt, and prune old backups.
+- `build_arg_parser`
+- `main`
+
+
 ## `scripts/merge_huaan_layout_with_native_charts.py`
 
 Module docstring:
@@ -31944,6 +33224,43 @@ Functions:
   - Sunday 19:30 weekly asset allocation & dynamic framework switch brief card.
 - `render_launchd_plist_templates`
   - Render standard macOS launchd plist templates into `output_dir` (NEVER installs to ~/Library/LaunchAgents).
+- `main`
+
+
+## `scripts/platform_handoff_verify.py`
+
+Module docstring:
+> Cross-platform self-check CLI for macOS/Windows/Linux handoff evidence.
+
+Imports:
+- `__future__`
+- `argparse`
+- `importlib.util`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `platform`
+- `shutil`
+- `subprocess`
+- `sys`
+- `tempfile`
+- `typing`
+- `urllib.error`
+- `urllib.parse`
+- `urllib.request`
+
+Functions:
+- `_run_cmd`
+- `_collect_host_info`
+- `_collect_git_info`
+- `_collect_toolchains`
+- `_check_locking_compatibility`
+- `_check_utf8_path_roundtrip`
+- `_check_setup_web_presence`
+- `_check_health_url`
+- `run_verification`
+  - Run all cross-platform handoff checks and return deterministic JSON-ready evidence.
 - `main`
 
 
@@ -32736,6 +34053,42 @@ Functions:
 - `_replace_element`
 - `switch_template_to_native_charts`
   - Replace chart images in the Huaan Word template with native chart drawings.
+
+
+## `scripts/sync_all_contracts.py`
+
+Module docstring:
+> One-command contract syncer & drift verifier for Research Workbench.
+
+Imports:
+- `__future__`
+- `argparse`
+- `collections.abc`
+- `dataclasses`
+- `json`
+- `logging`
+- `pathlib`
+- `shutil`
+- `subprocess`
+- `sys`
+- `time`
+
+Classes:
+- `ContractStep`
+  - Single executable step in either the sync or verify phase.
+- `StepResult`
+- `ContractRunReport`
+
+Functions:
+- `_tail`
+- `build_command`
+  - Resolve the concrete subprocess argv for `step` anchored at `root`.
+- `execute_step`
+  - Run one sync/verify step and return a structured `StepResult`.
+- `run_contracts`
+  - Execute `--check` or `--sync` contract workflow and return the full report.
+- `_format_human_summary`
+- `main`
 
 
 ## `scripts/test_artifact_retention.py`
