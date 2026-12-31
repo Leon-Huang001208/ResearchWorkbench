@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from typing import Any, TypeGuard
 
@@ -250,6 +251,13 @@ def strategy_label(strategy_id: str | None) -> str:
     if strategy_id and strategy_id in STRATEGY_TEMPLATES:
         return str(STRATEGY_TEMPLATES[strategy_id]["label"])
     return "未知策略"
+
+
+def get_tech_indicator_defaults(indicator: str) -> dict[str, Any]:
+    """Return a fresh copy of standard GF default params for one classic technical indicator."""
+    if indicator not in _TECH_INDICATOR_DEFAULTS:
+        raise StoreError("未知技术指标字段", "invalid_strategy_template", 422)
+    return {"indicator": indicator, **deepcopy(_TECH_INDICATOR_DEFAULTS[indicator])}
 
 
 def _validate_field_name(name: object) -> bool:
@@ -1773,3 +1781,691 @@ def compare_period(
         }.intersection(fields)
     )
     return fields, action_changed
+
+
+def _bench_period_index(period: str) -> int | None:
+    if not isinstance(period, str) or not _PERIOD_RE.fullmatch(period):
+        return None
+    return int(period[:4]) * 12 + int(period[5:7]) - 1
+
+
+def _bench_next_period(period: str) -> str | None:
+    idx = _bench_period_index(period)
+    if idx is None:
+        return None
+    nxt = idx + 1
+    return f"{nxt // 12:04d}-{nxt % 12 + 1:02d}"
+
+
+def _extract_benchmark_field_map(
+    raw_series: Any,
+    periods: Sequence[str],
+) -> tuple[dict[str, float], bool]:
+    """Extract `{period: finite_float}` from mapping, coverage points, or aligned sequence.
+
+    Returns `(values_by_period, has_invalid_value)` without mutating caller data.
+    """
+    values: dict[str, float] = {}
+    has_invalid = False
+    period_set = set(periods)
+
+    if isinstance(raw_series, Mapping):
+        for period, raw_val in raw_series.items():
+            if not isinstance(period, str) or period not in period_set:
+                continue
+            if raw_val is None:
+                continue
+            if is_finite_number(raw_val):
+                values[period] = float(raw_val)
+            else:
+                has_invalid = True
+        return values, has_invalid
+
+    if isinstance(raw_series, Sequence) and not isinstance(raw_series, (str, bytes)):
+        if not raw_series:
+            return values, False
+        if isinstance(raw_series[0], Mapping):
+            for point in raw_series:
+                if not isinstance(point, Mapping):
+                    has_invalid = True
+                    continue
+                period = point.get("period")
+                if not isinstance(period, str) or period not in period_set:
+                    continue
+                status = point.get("status", "ready")
+                raw_val = point.get("value")
+                if status != "ready":
+                    continue
+                if is_finite_number(raw_val):
+                    values[period] = float(raw_val)
+                else:
+                    has_invalid = True
+            return values, has_invalid
+
+        if len(raw_series) != len(periods):
+            return {}, True
+        for period, raw_val in zip(periods, raw_series, strict=True):
+            if raw_val is None:
+                continue
+            if is_finite_number(raw_val):
+                values[period] = float(raw_val)
+            else:
+                has_invalid = True
+        return values, has_invalid
+
+    return {}, True
+
+
+def _extract_benchmark_returns(
+    index_returns: Mapping[str, Any] | Sequence[Any] | None,
+    series_by_field: Mapping[str, Any],
+    periods: Sequence[str],
+) -> tuple[dict[str, float], bool, bool]:
+    """Resolve optional monthly `index_return` mapping `(returns_map, provided, has_invalid)`."""
+    raw = index_returns
+    provided = raw is not None
+    if raw is None and "index_return" in series_by_field:
+        raw = series_by_field["index_return"]
+        provided = raw is not None
+    if not provided or raw is None:
+        return {}, False, False
+
+    values: dict[str, float] = {}
+    has_invalid = False
+    period_set = set(periods)
+
+    if isinstance(raw, Mapping):
+        for period, raw_val in raw.items():
+            if not isinstance(period, str) or period not in period_set:
+                continue
+            if raw_val is None:
+                continue
+            if is_finite_number(raw_val) and float(raw_val) >= -1.0:
+                values[period] = float(raw_val)
+            else:
+                has_invalid = True
+        return values, True, has_invalid
+
+    if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
+        if not raw:
+            return {}, True, False
+        if isinstance(raw[0], Mapping):
+            for point in raw:
+                if not isinstance(point, Mapping):
+                    has_invalid = True
+                    continue
+                period = point.get("period")
+                if not isinstance(period, str) or period not in period_set:
+                    continue
+                if point.get("status", "ready") != "ready":
+                    continue
+                raw_val = point.get("value")
+                if is_finite_number(raw_val) and float(raw_val) >= -1.0:
+                    values[period] = float(raw_val)
+                else:
+                    has_invalid = True
+            return values, True, has_invalid
+
+        if len(raw) != len(periods):
+            return {}, True, True
+        for period, raw_val in zip(periods, raw, strict=True):
+            if raw_val is None:
+                continue
+            if is_finite_number(raw_val) and float(raw_val) >= -1.0:
+                values[period] = float(raw_val)
+            else:
+                has_invalid = True
+        return values, True, has_invalid
+
+    return {}, True, True
+
+
+def _compute_zero_lookahead_perf(
+    replayed_periods: Sequence[dict[str, Any]],
+    returns_map: Mapping[str, float],
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Compute zero-lookahead performance metrics identical to `reproduction.compute_performance`.
+
+    Decision at month-end `t` sets `target_weight_t`, earning `index_return_{t+1}`.
+    """
+    matched: list[tuple[str, str, float, float, float]] = []
+    seen_return_periods: set[str] = set()
+    for row in replayed_periods:
+        decision_period = str(row["period"])
+        return_period = _bench_next_period(decision_period)
+        if (
+            return_period is None
+            or return_period in seen_return_periods
+            or return_period not in returns_map
+        ):
+            continue
+        weight = float(row["target_weight"])
+        bench_ret = float(returns_map[return_period])
+        strat_ret = weight * bench_ret
+        if (
+            not math.isfinite(bench_ret)
+            or bench_ret < -1.0
+            or not math.isfinite(strat_ret)
+            or strat_ret < -1.0
+        ):
+            return None, "收益率序列存在非法或非有限数值"
+        seen_return_periods.add(return_period)
+        matched.append((decision_period, return_period, weight, bench_ret, strat_ret))
+
+    n = len(matched)
+    if n < 2:
+        return None, "可用下期 index_return 匹配月数不足 2 个月，无法计算年化与夏普指标"
+
+    first_idx = _bench_period_index(matched[0][1])
+    last_idx = _bench_period_index(matched[-1][1])
+    if first_idx is None or last_idx is None or (last_idx - first_idx + 1) != n:
+        return None, "匹配收益期存在中间缺口，禁止跳月或插值编造绩效"
+
+    strat_nav = 1.0
+    bench_nav = 1.0
+    strat_peak = 1.0
+    bench_peak = 1.0
+    strat_max_dd = 0.0
+    bench_max_dd = 0.0
+    strat_rets: list[float] = []
+    bench_rets: list[float] = []
+    weights: list[float] = []
+
+    for _decision_period, _return_period, weight, bench_ret, strat_ret in matched:
+        weights.append(weight)
+        strat_rets.append(strat_ret)
+        bench_rets.append(bench_ret)
+
+        strat_nav *= 1.0 + strat_ret
+        bench_nav *= 1.0 + bench_ret
+        if not (math.isfinite(strat_nav) and math.isfinite(bench_nav)):
+            return None, "复利净值溢界或非有限"
+
+        strat_peak = max(strat_peak, strat_nav)
+        if strat_peak > 0.0:
+            strat_max_dd = min(strat_max_dd, (strat_nav - strat_peak) / strat_peak)
+
+        bench_peak = max(bench_peak, bench_nav)
+        if bench_peak > 0.0:
+            bench_max_dd = min(bench_max_dd, (bench_nav - bench_peak) / bench_peak)
+
+    cum_strat = strat_nav - 1.0
+    cum_bench = bench_nav - 1.0
+    cagr = (strat_nav ** (12.0 / n) - 1.0) if strat_nav > 0.0 else None
+    bench_cagr = (bench_nav ** (12.0 / n) - 1.0) if bench_nav > 0.0 else None
+
+    mean_s = math.fsum(strat_rets) / n
+    var_s = math.fsum((r - mean_s) ** 2 for r in strat_rets) / (n - 1)
+    annual_vol = math.sqrt(max(0.0, var_s)) * math.sqrt(12.0)
+
+    mean_b = math.fsum(bench_rets) / n
+    var_b = math.fsum((r - mean_b) ** 2 for r in bench_rets) / (n - 1)
+    bench_annual_vol = math.sqrt(max(0.0, var_b)) * math.sqrt(12.0)
+
+    sharpe_zero_rf = (cagr / annual_vol) if (cagr is not None and annual_vol > 1e-12) else None
+    drawdown_reduction_pct = (
+        ((abs(bench_max_dd) - abs(strat_max_dd)) / abs(bench_max_dd))
+        if bench_max_dd < -1e-12
+        else None
+    )
+
+    return (
+        {
+            "active_months": n,
+            "return_periods": n,
+            "start_period": matched[0][1],
+            "end_period": matched[-1][1],
+            "cumulative_return": round(cum_strat, 6),
+            "cagr": round(cagr, 6) if cagr is not None else None,
+            "annual_volatility": round(annual_vol, 6),
+            "max_drawdown": round(strat_max_dd, 6),
+            "drawdown_reduction_pct": (
+                round(drawdown_reduction_pct, 6) if drawdown_reduction_pct is not None else None
+            ),
+            "sharpe_zero_rf": round(sharpe_zero_rf, 6) if sharpe_zero_rf is not None else None,
+            "avg_weight": round(math.fsum(weights) / n, 6),
+            "invested_months": sum(1 for w in weights if w > 0.0),
+            "benchmark_cumulative_return": round(cum_bench, 6),
+            "benchmark_cagr": round(bench_cagr, 6) if bench_cagr is not None else None,
+            "benchmark_annual_volatility": round(bench_annual_vol, 6),
+            "benchmark_max_drawdown": round(bench_max_dd, 6),
+            "excess_cumulative_return": round(cum_strat - cum_bench, 6),
+        },
+        None,
+    )
+
+
+def benchmark_technical_indicators(
+    series_by_field: Mapping[str, Any],
+    periods: Sequence[str],
+    *,
+    index_returns: Mapping[str, Any] | Sequence[Any] | None = None,
+    presets: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Pure read-only multi-indicator benchmark across classic GF technical indicators.
+
+    Runs `technical_indicator_timing` independently for each of `mfi_14`, `rsi_14`,
+    `macd_hist`, and `ma_spread` using exact zero-lookahead monthly signals (decision at
+    month-end `t` applied to `index_return_{t+1}`), ranks eligible indicators by
+    `sharpe_zero_rf`, and honestly marks missing/incomplete/invalid indicators as
+    `eligible=False` without fabricating values.
+    """
+    period_list = [str(p) for p in periods]
+    valid_periods = (
+        bool(period_list)
+        and all(_bench_period_index(p) is not None for p in period_list)
+        and len(set(period_list)) == len(period_list)
+    )
+    if valid_periods:
+        indices = [_bench_period_index(p) for p in period_list]
+        if any(
+            indices[i] is None or indices[i - 1] is None or indices[i] != indices[i - 1] + 1
+            for i in range(1, len(indices))
+        ):
+            valid_periods = False
+
+    safe_series: Mapping[str, Any] = series_by_field if isinstance(series_by_field, Mapping) else {}
+    returns_map, returns_provided, returns_invalid = (
+        _extract_benchmark_returns(index_returns, safe_series, period_list)
+        if valid_periods
+        else ({}, index_returns is not None, False)
+    )
+
+    preset_overrides: Mapping[str, Mapping[str, Any]] = (
+        presets if isinstance(presets, Mapping) else {}
+    )
+
+    entries: list[dict[str, Any]] = []
+    for indicator in TECH_INDICATORS:
+        params = get_tech_indicator_defaults(indicator)
+        custom = preset_overrides.get(indicator)
+        if custom is not None:
+            if not isinstance(custom, Mapping):
+                entries.append(
+                    {
+                        "indicator": indicator,
+                        "eligible": False,
+                        "reason": f"指标 {indicator} 的预设参数格式无效",
+                        "rank": None,
+                        "parameters": params,
+                        "active_months": 0,
+                        "signal_months": 0,
+                        "avg_weight": None,
+                        "cumulative_return": None,
+                        "cagr": None,
+                        "annual_volatility": None,
+                        "max_drawdown": None,
+                        "drawdown_reduction_pct": None,
+                        "sharpe_zero_rf": None,
+                        "periods": [],
+                    }
+                )
+                continue
+            unknown_keys = sorted(set(custom) - _TECH_ALLOWED_PARAMS)
+            if unknown_keys:
+                entries.append(
+                    {
+                        "indicator": indicator,
+                        "eligible": False,
+                        "reason": f"指标 {indicator} 含未知参数: {', '.join(unknown_keys)}",
+                        "rank": None,
+                        "parameters": params,
+                        "active_months": 0,
+                        "signal_months": 0,
+                        "avg_weight": None,
+                        "cumulative_return": None,
+                        "cagr": None,
+                        "annual_volatility": None,
+                        "max_drawdown": None,
+                        "drawdown_reduction_pct": None,
+                        "sharpe_zero_rf": None,
+                        "periods": [],
+                    }
+                )
+                continue
+            params.update(deepcopy(dict(custom)))
+            params["indicator"] = indicator
+
+        param_errors = _validate_tech_indicator_params(params)
+        if param_errors:
+            entries.append(
+                {
+                    "indicator": indicator,
+                    "eligible": False,
+                    "reason": "；".join(param_errors),
+                    "rank": None,
+                    "parameters": params,
+                    "active_months": 0,
+                    "signal_months": 0,
+                    "avg_weight": None,
+                    "cumulative_return": None,
+                    "cagr": None,
+                    "annual_volatility": None,
+                    "max_drawdown": None,
+                    "drawdown_reduction_pct": None,
+                    "sharpe_zero_rf": None,
+                    "periods": [],
+                }
+            )
+            continue
+
+        if not valid_periods:
+            entries.append(
+                {
+                    "indicator": indicator,
+                    "eligible": False,
+                    "reason": "月度期间列表为空、存在重期/缺期或格式无效",
+                    "rank": None,
+                    "parameters": params,
+                    "active_months": 0,
+                    "signal_months": 0,
+                    "avg_weight": None,
+                    "cumulative_return": None,
+                    "cagr": None,
+                    "annual_volatility": None,
+                    "max_drawdown": None,
+                    "drawdown_reduction_pct": None,
+                    "sharpe_zero_rf": None,
+                    "periods": [],
+                }
+            )
+            continue
+
+        if indicator not in safe_series or safe_series[indicator] is None:
+            entries.append(
+                {
+                    "indicator": indicator,
+                    "eligible": False,
+                    "reason": f"缺少技术指标字段 {indicator} 的月度数据",
+                    "rank": None,
+                    "parameters": params,
+                    "active_months": 0,
+                    "signal_months": 0,
+                    "avg_weight": None,
+                    "cumulative_return": None,
+                    "cagr": None,
+                    "annual_volatility": None,
+                    "max_drawdown": None,
+                    "drawdown_reduction_pct": None,
+                    "sharpe_zero_rf": None,
+                    "periods": [],
+                }
+            )
+            continue
+
+        val_map, has_invalid = _extract_benchmark_field_map(safe_series[indicator], period_list)
+        if has_invalid:
+            entries.append(
+                {
+                    "indicator": indicator,
+                    "eligible": False,
+                    "reason": f"字段 {indicator} 存在非有限数值或长度不匹配，禁止编造",
+                    "rank": None,
+                    "parameters": params,
+                    "active_months": 0,
+                    "signal_months": 0,
+                    "avg_weight": None,
+                    "cumulative_return": None,
+                    "cagr": None,
+                    "annual_volatility": None,
+                    "max_drawdown": None,
+                    "drawdown_reduction_pct": None,
+                    "sharpe_zero_rf": None,
+                    "periods": [],
+                }
+            )
+            continue
+
+        available_positions = [idx for idx, p in enumerate(period_list) if p in val_map]
+        if not available_positions:
+            entries.append(
+                {
+                    "indicator": indicator,
+                    "eligible": False,
+                    "reason": f"字段 {indicator} 无有效月度观测值",
+                    "rank": None,
+                    "parameters": params,
+                    "active_months": 0,
+                    "signal_months": 0,
+                    "avg_weight": None,
+                    "cumulative_return": None,
+                    "cagr": None,
+                    "annual_volatility": None,
+                    "max_drawdown": None,
+                    "drawdown_reduction_pct": None,
+                    "sharpe_zero_rf": None,
+                    "periods": [],
+                }
+            )
+            continue
+
+        first_pos = available_positions[0]
+        last_pos = available_positions[-1]
+        if len(available_positions) != (last_pos - first_pos + 1):
+            entries.append(
+                {
+                    "indicator": indicator,
+                    "eligible": False,
+                    "reason": f"字段 {indicator} 在 {period_list[first_pos]} 至 {period_list[last_pos]} 期间存在缺口，禁止插值或缩窗",
+                    "rank": None,
+                    "parameters": params,
+                    "active_months": 0,
+                    "signal_months": 0,
+                    "avg_weight": None,
+                    "cumulative_return": None,
+                    "cagr": None,
+                    "annual_volatility": None,
+                    "max_drawdown": None,
+                    "drawdown_reduction_pct": None,
+                    "sharpe_zero_rf": None,
+                    "periods": [],
+                }
+            )
+            continue
+
+        span_periods = period_list[first_pos : last_pos + 1]
+        single_coverage = {
+            "status": "complete",
+            "fields": [
+                {
+                    "field": indicator,
+                    "expected": len(span_periods),
+                    "available": len(span_periods),
+                    "missing": 0,
+                    "points": [
+                        {
+                            "period": p,
+                            "status": "ready",
+                            "value": val_map[p],
+                            "cutoff": f"{p}-28T23:59:59+00:00",
+                            "version": "benchmark_ro",
+                        }
+                        for p in span_periods
+                    ],
+                }
+            ],
+        }
+        replayed = _replay_tech_indicator_timing({"parameters": params}, single_coverage)
+        sig_weights = [float(r["target_weight"]) for r in replayed]
+        sig_avg_weight = round(math.fsum(sig_weights) / len(sig_weights), 6)
+
+        if returns_provided:
+            if returns_invalid:
+                entries.append(
+                    {
+                        "indicator": indicator,
+                        "eligible": False,
+                        "reason": "index_return 序列包含非有限或非法数值（< -100%）",
+                        "rank": None,
+                        "parameters": params,
+                        "active_months": 0,
+                        "signal_months": len(replayed),
+                        "signal_start_period": span_periods[0],
+                        "signal_end_period": span_periods[-1],
+                        "avg_weight": sig_avg_weight,
+                        "cumulative_return": None,
+                        "cagr": None,
+                        "annual_volatility": None,
+                        "max_drawdown": None,
+                        "drawdown_reduction_pct": None,
+                        "sharpe_zero_rf": None,
+                        "periods": replayed,
+                    }
+                )
+                continue
+            perf, perf_err = _compute_zero_lookahead_perf(replayed, returns_map)
+            if perf is None:
+                entries.append(
+                    {
+                        "indicator": indicator,
+                        "eligible": False,
+                        "reason": perf_err or "缺少可用收益率数据",
+                        "rank": None,
+                        "parameters": params,
+                        "active_months": 0,
+                        "signal_months": len(replayed),
+                        "signal_start_period": span_periods[0],
+                        "signal_end_period": span_periods[-1],
+                        "avg_weight": sig_avg_weight,
+                        "cumulative_return": None,
+                        "cagr": None,
+                        "annual_volatility": None,
+                        "max_drawdown": None,
+                        "drawdown_reduction_pct": None,
+                        "sharpe_zero_rf": None,
+                        "periods": replayed,
+                    }
+                )
+                continue
+            entries.append(
+                {
+                    "indicator": indicator,
+                    "eligible": True,
+                    "reason": None,
+                    "rank": None,
+                    "parameters": params,
+                    "signal_months": len(replayed),
+                    "signal_start_period": span_periods[0],
+                    "signal_end_period": span_periods[-1],
+                    **perf,
+                    "periods": replayed,
+                }
+            )
+        else:
+            entries.append(
+                {
+                    "indicator": indicator,
+                    "eligible": True,
+                    "reason": None,
+                    "rank": None,
+                    "parameters": params,
+                    "active_months": len(replayed),
+                    "signal_months": len(replayed),
+                    "signal_start_period": span_periods[0],
+                    "signal_end_period": span_periods[-1],
+                    "start_period": span_periods[0],
+                    "end_period": span_periods[-1],
+                    "avg_weight": sig_avg_weight,
+                    "invested_months": sum(1 for w in sig_weights if w > 0.0),
+                    "cumulative_return": None,
+                    "cagr": None,
+                    "annual_volatility": None,
+                    "max_drawdown": None,
+                    "drawdown_reduction_pct": None,
+                    "sharpe_zero_rf": None,
+                    "periods": replayed,
+                }
+            )
+
+    order_map = {name: idx for idx, name in enumerate(TECH_INDICATORS)}
+
+    def _sort_key(item: dict[str, Any]) -> tuple[int, int, float, float, float, int]:
+        eligible_rank = 0 if item["eligible"] else 1
+        sharpe = item.get("sharpe_zero_rf")
+        has_sharpe = 0 if is_finite_number(sharpe) else 1
+        sharpe_key = -float(sharpe) if is_finite_number(sharpe) else 0.0
+        cagr = item.get("cagr")
+        cagr_key = -float(cagr) if is_finite_number(cagr) else 0.0
+        cum = item.get("cumulative_return")
+        cum_key = -float(cum) if is_finite_number(cum) else 0.0
+        return (
+            eligible_rank,
+            has_sharpe,
+            sharpe_key,
+            cagr_key,
+            cum_key,
+            order_map.get(item["indicator"], 99),
+        )
+
+    ranked_entries = sorted(entries, key=_sort_key)
+    eligible_entries: list[dict[str, Any]] = []
+    ineligible_names: list[str] = []
+    for item in ranked_entries:
+        if item["eligible"]:
+            item["rank"] = len(eligible_entries) + 1
+            eligible_entries.append(item)
+        else:
+            item["rank"] = None
+            ineligible_names.append(item["indicator"])
+
+    best_entry = eligible_entries[0] if eligible_entries else None
+    best_indicator = best_entry["indicator"] if best_entry is not None else None
+    best_sharpe = best_entry.get("sharpe_zero_rf") if best_entry is not None else None
+    by_indicator = {item["indicator"]: item for item in ranked_entries}
+
+    ranking_rows = [
+        {
+            "rank": item["rank"],
+            "indicator": item["indicator"],
+            "sharpe_zero_rf": item.get("sharpe_zero_rf"),
+            "cagr": item.get("cagr"),
+            "cumulative_return": item.get("cumulative_return"),
+            "annual_volatility": item.get("annual_volatility"),
+            "max_drawdown": item.get("max_drawdown"),
+            "drawdown_reduction_pct": item.get("drawdown_reduction_pct"),
+            "avg_weight": item.get("avg_weight"),
+            "active_months": item.get("active_months"),
+        }
+        for item in eligible_entries
+    ]
+
+    if best_indicator is not None and is_finite_number(best_sharpe):
+        summary_text = (
+            f"共评估 {len(TECH_INDICATORS)} 个经典技术指标，{len(eligible_entries)} 个有效；"
+            f"按零无风险夏普排名最优为 {best_indicator}（Sharpe={float(best_sharpe):.4f}）"
+        )
+    elif best_indicator is not None:
+        summary_text = (
+            f"共评估 {len(TECH_INDICATORS)} 个经典技术指标，{len(eligible_entries)} 个有效；"
+            "未提供 index_return，仅输出零前视月度信号与仓位统计"
+        )
+    else:
+        summary_text = f"共评估 {len(TECH_INDICATORS)} 个经典技术指标，0 个有效，未生成虚拟绩效排名"
+
+    log.info(
+        "rsi_tech_indicator_benchmark",
+        eligible_count=len(eligible_entries),
+        best_indicator=best_indicator,
+        has_index_returns=returns_provided,
+    )
+
+    return {
+        "strategy_template": RULE_TECH_INDICATOR,
+        "best_indicator": best_indicator,
+        "ranked_indicators": [item["indicator"] for item in eligible_entries],
+        "eligible_count": len(eligible_entries),
+        "ineligible_indicators": ineligible_names,
+        "has_index_returns": returns_provided,
+        "indicators": ranked_entries,
+        "by_indicator": by_indicator,
+        "benchmark_summary": {
+            "best_indicator": best_indicator,
+            "best_sharpe_zero_rf": best_sharpe,
+            "eligible_count": len(eligible_entries),
+            "total_indicators": len(TECH_INDICATORS),
+            "ineligible_indicators": ineligible_names,
+            "has_index_returns": returns_provided,
+            "ranking": ranking_rows,
+            "summary_text": summary_text,
+        },
+    }

@@ -1,6 +1,9 @@
 """Approval-bound paper journal. No broker dispatch or personal-account writes."""
 
-from datetime import timedelta
+import calendar
+from datetime import UTC, date, datetime, timedelta
+from math import isfinite
+from typing import Any
 
 from core.observability import get_logger
 
@@ -146,7 +149,10 @@ def _authorize(action, payload, context):
             and row["result"].get("account") == source["result"]["account"]
         ):
             require(False, "冻结或批准已更新、已使用", 409)
-    return {**source["result"], **values}
+    result = {**source["result"], **values}
+    if action == "start":
+        result["rebalance_advisory"] = _advisory_from_state(result, start_id=None, as_of=now)
+    return result
 
 
 def _month(index):
@@ -599,6 +605,7 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         "evidence_refs",
         "external_stop_at",
         "signal_window",
+        "rebalance_advisory",
     ):
         result.pop(key, None)
     _bound(payload, result)
@@ -660,6 +667,9 @@ def apply(action: str, payload: dict, context: dict) -> dict:
                 result["state"] = "paused"
             result.update(**unavailable(), reconciled=False)
             _observe(result, history, now, context["mode"])
+            result["rebalance_advisory"] = _advisory_from_state(
+                result, start_id=start["id"], as_of=now, history=history
+            )
             return result
         result["evidence_refs"] = refs
         if action == "event":
@@ -667,6 +677,9 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         else:
             _reconcile(result, payload.get("statement"))
     _observe(result, history, now, context["mode"])
+    result["rebalance_advisory"] = _advisory_from_state(
+        result, start_id=start["id"], as_of=now, history=history
+    )
     log.info("rsi_paper_journal", action=action, state=result["state"])
     return result
 
@@ -789,4 +802,480 @@ def verify_history(start: dict, history: list[dict], context: dict) -> bool:
         and previous["state"] == "ended"
         and previous["reconciled"]
         and not previous["pending"]
+    )
+
+
+DRIFT_HOLD_TOLERANCE = 0.005
+
+_ACTION_LABELS = {
+    "buy": "加仓",
+    "sell": "减仓",
+    "hold": "持仓不动",
+    "initial_entry": "待首笔建仓",
+    "await_signal": "等待月末信号",
+    "paused_or_ended": "已暂停或结束",
+}
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    numeric = float(value)
+    return numeric if isfinite(numeric) else None
+
+
+def _parse_as_of_utc(as_of: datetime | date | str | None) -> tuple[date, datetime]:
+    if as_of is None:
+        now_dt = datetime.now(UTC)
+        return now_dt.date(), now_dt
+    if isinstance(as_of, datetime):
+        dt = as_of.astimezone(UTC) if as_of.tzinfo is not None else as_of.replace(tzinfo=UTC)
+        return dt.date(), dt
+    if isinstance(as_of, date):
+        return as_of, datetime(as_of.year, as_of.month, as_of.day, tzinfo=UTC)
+    if isinstance(as_of, str):
+        text = as_of.strip()
+        if text:
+            try:
+                if len(text) == 10 and text[4] == "-" and text[7] == "-":
+                    parsed_date = date.fromisoformat(text)
+                    return parsed_date, datetime(
+                        parsed_date.year, parsed_date.month, parsed_date.day, tzinfo=UTC
+                    )
+                parsed_dt = datetime.fromisoformat(text)
+                dt = (
+                    parsed_dt.astimezone(UTC)
+                    if parsed_dt.tzinfo is not None
+                    else parsed_dt.replace(tzinfo=UTC)
+                )
+                return dt.date(), dt
+            except ValueError:
+                log.warning("rsi_advisory_invalid_as_of", as_of=text)
+    now_dt = datetime.now(UTC)
+    return now_dt.date(), now_dt
+
+
+def _parse_period_index(period: Any) -> int | None:
+    if not isinstance(period, str) or len(period) < 7:
+        return None
+    raw = period[:7]
+    if raw[4] != "-":
+        return None
+    try:
+        year = int(raw[:4])
+        month = int(raw[5:7])
+    except ValueError:
+        return None
+    if not (1 <= month <= 12 and 1900 <= year <= 9999):
+        return None
+    return year * 12 + (month - 1)
+
+
+def _month_end_date(year: int, month: int) -> date:
+    return date(year, month, calendar.monthrange(year, month)[1])
+
+
+def _schedule_from_as_of(as_of_date: date, signal_period: str | None) -> tuple[str, int, bool]:
+    as_of_idx = as_of_date.year * 12 + (as_of_date.month - 1)
+    sig_idx = _parse_period_index(signal_period)
+    if sig_idx is not None and sig_idx >= as_of_idx:
+        next_year, next_month_zero = divmod(as_of_idx + 1, 12)
+        next_date = _month_end_date(next_year, next_month_zero + 1)
+    else:
+        next_date = _month_end_date(as_of_date.year, as_of_date.month)
+    days_to_next = max(0, (next_date - as_of_date).days)
+    signal_stale = sig_idx is not None and (as_of_idx - sig_idx) > 1
+    return next_date.isoformat(), days_to_next, signal_stale
+
+
+def _extract_signal_info(
+    latest_result: dict[str, Any], history: list[dict[str, Any]] | None = None
+) -> tuple[float | None, str | None, str | None, str | None]:
+    signal = latest_result.get("signal")
+    source_created_at: str | None = None
+    if not isinstance(signal, dict) and history:
+        for row in reversed(history):
+            res = row.get("result")
+            if isinstance(res, dict) and isinstance(res.get("signal"), dict):
+                signal = res["signal"]
+                created = row.get("created_at")
+                source_created_at = created if isinstance(created, str) else None
+                break
+    if not isinstance(signal, dict):
+        return None, None, None, None
+
+    raw_target = signal.get("target_weight")
+    if raw_target is None:
+        raw_target = signal.get("target")
+    target = _finite_number(raw_target)
+    if target is not None and not (0.0 <= target <= 1.0):
+        target = None
+
+    raw_period = signal.get("period")
+    signal_period = raw_period if isinstance(raw_period, str) and raw_period.strip() else None
+
+    signal_date: str | None = None
+    for candidate in (
+        signal.get("date"),
+        signal.get("cutoff"),
+        signal.get("created_at"),
+        source_created_at,
+    ):
+        if isinstance(candidate, str) and len(candidate.strip()) >= 10:
+            signal_date = candidate.strip()[:10]
+            break
+
+    raw_id = signal.get("id")
+    signal_id = raw_id if isinstance(raw_id, str) and raw_id.strip() else None
+    return target, signal_period, signal_date, signal_id
+
+
+def _format_pct(value: float | None) -> str:
+    if value is None:
+        return "--"
+    return f"{value * 100:.1f}%"
+
+
+def _format_signed_pct(value: float | None) -> str:
+    if value is None:
+        return "--"
+    prefix = "+" if value > 0 else ""
+    return f"{prefix}{value * 100:.1f}%"
+
+
+def _format_money(value: float | None) -> str:
+    if value is None:
+        return "--"
+    return f"{value:,.2f}"
+
+
+def _advisory_from_state(
+    latest_result: dict[str, Any] | None,
+    *,
+    start_id: str | None,
+    as_of: datetime | date | str | None,
+    history: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    as_of_date, as_of_dt = _parse_as_of_utc(as_of)
+
+    if not isinstance(latest_result, dict):
+        next_date, days_to_next, _ = _schedule_from_as_of(as_of_date, None)
+        return {
+            "has_run": False,
+            "start_id": start_id,
+            "account": None,
+            "symbol": None,
+            "state": "none",
+            "expired": False,
+            "as_of": as_of_date.isoformat(),
+            "signal_id": None,
+            "signal_period": None,
+            "signal_date": None,
+            "target_weight": None,
+            "actual_weight": None,
+            "drift_weight": None,
+            "nav": None,
+            "cash": None,
+            "position_value": None,
+            "max_order_value": None,
+            "suggested_trade_value": None,
+            "uncapped_trade_value": None,
+            "action": "await_signal",
+            "action_label": _ACTION_LABELS["await_signal"],
+            "next_signal_date": next_date,
+            "days_to_next_signal": days_to_next,
+            "signal_stale": False,
+            "pending_count": 0,
+            "reconciled": False,
+            "reconcile_required": False,
+            "limit_exceeded": False,
+            "expires_at": None,
+            "summary_note": (
+                f"尚未启动模拟运行，距下次月末复核（{next_date}）还有 {days_to_next} 天。"
+            ),
+        }
+
+    raw_account = latest_result.get("account")
+    if isinstance(raw_account, dict):
+        account = raw_account.get("id") if isinstance(raw_account.get("id"), str) else None
+    elif isinstance(raw_account, str) and raw_account.strip():
+        account = raw_account.strip()
+    else:
+        account = None
+
+    vehicle = latest_result.get("vehicle")
+    symbol = (
+        vehicle.get("symbol")
+        if isinstance(vehicle, dict) and isinstance(vehicle.get("symbol"), str)
+        else None
+    )
+
+    state = str(latest_result.get("state") or "unknown")
+    expires_raw = latest_result.get("expires_at")
+    expires_at = expires_raw if isinstance(expires_raw, str) and expires_raw.strip() else None
+    expired = False
+    if expires_at is not None:
+        try:
+            expires_dt = datetime.fromisoformat(expires_at)
+            expires_dt = (
+                expires_dt.astimezone(UTC)
+                if expires_dt.tzinfo is not None
+                else expires_dt.replace(tzinfo=UTC)
+            )
+            expired = as_of_dt >= expires_dt
+        except ValueError:
+            expired = False
+
+    invalidated = bool(latest_result.get("invalidated"))
+    pending_list = latest_result.get("pending")
+    pending_count = len(pending_list) if isinstance(pending_list, list) else 0
+    reconciled = bool(latest_result.get("reconciled"))
+    differences = latest_result.get("differences")
+    has_differences = isinstance(differences, dict) and len(differences) > 0
+    reconcile_required = (not reconciled) or pending_count > 0 or has_differences
+
+    limits = latest_result.get("limits")
+    max_order_value = (
+        _finite_number(limits.get("max_order_value")) if isinstance(limits, dict) else None
+    )
+    if max_order_value is not None and max_order_value <= 0:
+        max_order_value = None
+
+    target_weight, signal_period, signal_date, signal_id = _extract_signal_info(
+        latest_result, history
+    )
+    next_date, days_to_next, signal_stale = _schedule_from_as_of(as_of_date, signal_period)
+
+    ledger_raw = latest_result.get("ledger")
+    ledger = ledger_raw if isinstance(ledger_raw, dict) else {}
+    cash = _finite_number(ledger.get("cash"))
+    price = _finite_number(ledger.get("price"))
+    fx = _finite_number(ledger.get("fx"))
+    if fx is None or fx <= 0:
+        fx = 1.0
+    nav_raw = _finite_number(ledger.get("nav"))
+
+    positions_raw = ledger.get("positions")
+    positions = positions_raw if isinstance(positions_raw, dict) else {}
+    numeric_positions = {
+        k: qty for k, v in positions.items() if (qty := _finite_number(v)) is not None
+    }
+    has_nonzero_position = any(abs(qty) > 0 for qty in numeric_positions.values())
+    if not has_nonzero_position:
+        position_value: float | None = 0.0
+    elif price is not None and price > 0:
+        if symbol and symbol in numeric_positions:
+            qty = numeric_positions[symbol]
+        else:
+            qty = sum(numeric_positions.values())
+        position_value = round(qty * price * fx, 2)
+    else:
+        position_value = None
+
+    if nav_raw is not None and nav_raw > 0:
+        nav: float | None = round(nav_raw, 2)
+    elif cash is not None and position_value is not None and (cash + position_value) > 0:
+        nav = round(cash + position_value, 2)
+    else:
+        nav = None
+
+    if has_nonzero_position:
+        if (
+            nav is not None
+            and nav > 0
+            and position_value is not None
+            and price is not None
+            and price > 0
+        ):
+            actual_weight: float | None = round(position_value / nav, 6)
+        else:
+            actual_weight = None
+    else:
+        if (nav is not None and nav > 0) or (cash is not None and cash > 0):
+            actual_weight = 0.0
+        else:
+            actual_weight = None
+
+    drift_weight: float | None = (
+        round(actual_weight - target_weight, 6)
+        if actual_weight is not None and target_weight is not None
+        else None
+    )
+
+    uncapped_trade_value: float | None = (
+        round((target_weight - actual_weight) * nav, 2)
+        if target_weight is not None and actual_weight is not None and nav is not None and nav > 0
+        else None
+    )
+
+    if state != "running" or expired or invalidated:
+        action = "paused_or_ended"
+    elif target_weight is None:
+        action = "await_signal"
+    elif actual_weight is None or abs(drift_weight or 0.0) <= DRIFT_HOLD_TOLERANCE:
+        action = "hold"
+    elif actual_weight == 0.0 and target_weight > DRIFT_HOLD_TOLERANCE:
+        action = "initial_entry"
+    elif (target_weight - actual_weight) > DRIFT_HOLD_TOLERANCE:
+        action = "buy"
+    else:
+        action = "sell"
+
+    if action in ("paused_or_ended", "await_signal"):
+        suggested_trade_value: float | None = None
+        limit_exceeded = False
+    elif (
+        action == "hold" and drift_weight is not None and abs(drift_weight) <= DRIFT_HOLD_TOLERANCE
+    ):
+        suggested_trade_value = 0.0
+        uncapped_trade_value = 0.0
+        limit_exceeded = False
+    elif uncapped_trade_value is not None:
+        limit_exceeded = bool(
+            max_order_value is not None and abs(uncapped_trade_value) > max_order_value + 1e-9
+        )
+        if limit_exceeded and max_order_value is not None:
+            suggested_trade_value = round(
+                max_order_value if uncapped_trade_value > 0 else -max_order_value, 2
+            )
+        else:
+            suggested_trade_value = uncapped_trade_value
+    else:
+        suggested_trade_value = None
+        limit_exceeded = False
+
+    action_label = _ACTION_LABELS[action]
+
+    # Build concise Chinese advisory sentence
+    notes: list[str] = []
+    if action == "paused_or_ended":
+        if state == "ended":
+            notes.append("本次模拟运行已结束，不再发起调仓。")
+        elif expired or invalidated:
+            notes.append("模拟审批已过期或失效，仅允许善后回执与对账。")
+        else:
+            notes.append("模拟运行已暂停，请先核清对账并恢复运行后再调仓。")
+    elif action == "await_signal":
+        notes.append(f"尚无已登记策略信号，距下次月末复核（{next_date}）还有 {days_to_next} 天。")
+    elif action == "initial_entry":
+        notes.append(
+            f"目标仓位 {_format_pct(target_weight)}，当前空仓，建议首笔建仓 {_format_money(abs(suggested_trade_value) if suggested_trade_value is not None else None)}。"
+        )
+    elif action == "buy":
+        notes.append(
+            f"当前仓位 {_format_pct(actual_weight)} 低于目标 {_format_pct(target_weight)}（偏离 {_format_signed_pct(drift_weight)}），建议加仓 {_format_money(abs(suggested_trade_value) if suggested_trade_value is not None else None)}。"
+        )
+    elif action == "sell":
+        notes.append(
+            f"当前仓位 {_format_pct(actual_weight)} 高于目标 {_format_pct(target_weight)}（偏离 {_format_signed_pct(drift_weight)}），建议减仓 {_format_money(abs(suggested_trade_value) if suggested_trade_value is not None else None)}。"
+        )
+    else:
+        if actual_weight is None:
+            notes.append(
+                f"目标仓位 {_format_pct(target_weight)}，但持仓缺少最新价格，请先登记估值或对账后再核算偏离。"
+            )
+        else:
+            notes.append(
+                f"当前仓位 {_format_pct(actual_weight)} 与目标 {_format_pct(target_weight)} 一致，建议持仓不动。"
+            )
+
+    if limit_exceeded and max_order_value is not None:
+        notes.append(
+            f"已触发单笔限额上限（{_format_money(max_order_value)}），建议按限额分笔执行。"
+        )
+    if pending_count > 0:
+        notes.append(f"存在 {pending_count} 笔在途委托待成交或结算。")
+    elif reconcile_required:
+        notes.append("台账尚未完成最新逐日对账。")
+    if signal_stale and signal_period:
+        notes.append(f"信号期 {signal_period} 已滞后超 1 个月，请复核当月信号。")
+
+    return {
+        "has_run": True,
+        "start_id": start_id,
+        "account": account,
+        "symbol": symbol,
+        "state": state,
+        "expired": expired,
+        "as_of": as_of_date.isoformat(),
+        "signal_id": signal_id,
+        "signal_period": signal_period,
+        "signal_date": signal_date,
+        "target_weight": target_weight,
+        "actual_weight": actual_weight,
+        "drift_weight": drift_weight,
+        "nav": nav,
+        "cash": cash,
+        "position_value": position_value,
+        "max_order_value": max_order_value,
+        "suggested_trade_value": suggested_trade_value,
+        "uncapped_trade_value": uncapped_trade_value,
+        "action": action,
+        "action_label": action_label,
+        "next_signal_date": next_date,
+        "days_to_next_signal": days_to_next,
+        "signal_stale": signal_stale,
+        "pending_count": pending_count,
+        "reconciled": reconciled,
+        "reconcile_required": reconcile_required,
+        "limit_exceeded": limit_exceeded,
+        "expires_at": expires_at,
+        "summary_note": "".join(notes),
+    }
+
+
+def build_rebalance_advisory(
+    records: list[dict[str, Any]],
+    *,
+    start_id: str | None = None,
+    as_of: datetime | date | str | None = None,
+) -> dict[str, Any]:
+    """Read-only monthly rebalance advisory & position drift diagnostics for a simulation run."""
+    runs: dict[str, dict[str, Any]] = {}
+    run_order: list[str] = []
+    for row in records or ():
+        if not isinstance(row, dict) or row.get("current") is False:
+            continue
+        action = row.get("action")
+        result = row.get("result")
+        if not isinstance(result, dict):
+            continue
+        if action == "start":
+            rid = row.get("id")
+            if isinstance(rid, str) and rid:
+                runs[rid] = {"latest": row, "history": [row]}
+                run_order.append(rid)
+        elif action in ("event", "reconcile", "resume"):
+            rid = result.get("start_id")
+            if isinstance(rid, str) and rid in runs:
+                runs[rid]["latest"] = row
+                runs[rid]["history"].append(row)
+
+    selected_id: str | None = None
+    if start_id is not None:
+        if start_id in runs:
+            selected_id = start_id
+        else:
+            return _advisory_from_state(None, start_id=start_id, as_of=as_of)
+    elif run_order:
+        active_id = next(
+            (
+                rid
+                for rid in reversed(run_order)
+                if (runs[rid]["latest"].get("result") or {}).get("state") != "ended"
+            ),
+            None,
+        )
+        selected_id = active_id or run_order[-1]
+
+    if selected_id is None:
+        return _advisory_from_state(None, start_id=None, as_of=as_of)
+
+    chosen = runs[selected_id]
+    latest_result = chosen["latest"].get("result")
+    return _advisory_from_state(
+        latest_result,
+        start_id=selected_id,
+        as_of=as_of,
+        history=chosen["history"],
     )

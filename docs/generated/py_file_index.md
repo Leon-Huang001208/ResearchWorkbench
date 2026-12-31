@@ -23645,6 +23645,7 @@ Classes:
   - methods: _reject_bool_numeric
 - `EtfBacktestCompareBody`
   - methods: _reject_bool_numeric
+- `RsiParamSensitivityBody`
 
 Functions:
 - `_drafts`
@@ -23680,6 +23681,7 @@ Functions:
 - `advance`
 - `page_text`
 - `page_image`
+- `reproduction_sensitivity`
 - `backtest_vehicles`
 - `backtest_plan`
 - `backtest_compare`
@@ -24113,6 +24115,7 @@ Module docstring:
 
 Imports:
 - `collections`
+- `collections.abc`
 - `contracts`
 - `copy`
 - `core.observability`
@@ -24157,6 +24160,8 @@ Functions:
 - `_market_supported`
 - `_supported`
   - Validate confirmed evidence support for structured data_rule and executable strategies.
+- `suggest_technical_indicator_preset`
+  - Inspect confirmed evidence items and recommend a `technical_indicator_timing` preset.
 - `_text_coverage`
 - `_summarize`
 - `apply`
@@ -24324,6 +24329,50 @@ Functions:
   - Read a verified local catalog PDF read-only and save it into caller's private uploads.
 
 
+## `app/research_web/research_rsi/param_sensitivity.py`
+
+Module docstring:
+> Read-only M3 2D parameter grid sensitivity matrix (Window x Threshold).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `data_adapter`
+- `datetime`
+- `math`
+- `re`
+- `research_drafts`
+- `service`
+- `store`
+- `typing`
+
+Functions:
+- `_fail_grid`
+- `_is_finite_number`
+- `_normalize_windows`
+- `_clean_threshold_num`
+- `_normalize_thresholds`
+- `_normalize_period_opt`
+- `_normalize_strategy_template`
+- `_pct_to_grid_threshold`
+- `_slice_coverage_until`
+  - Return a deep-copied coverage strictly truncated at `period <= end_month`.
+- `_validate_pb_series_for_window`
+- `_replay_pb_causal`
+  - Strictly causal inclusive rolling percentile PB timing for arbitrary window.
+- `_replay_cell`
+  - Execute one strictly causal `(window, threshold)` cell for the active template.
+- `_empty_cell`
+- `_avg_weight_pct`
+- `_select_best_cell`
+  - Select deterministic best eligible cell (highest value for excess, sharpe, and drawdown).
+- `_resolve_baseline`
+- `run_parameter_sensitivity`
+  - Evaluate a bounded read-only 2D parameter grid (Window x Threshold) for an RSI draft.
+
+
 ## `app/research_web/research_rsi/reproduction.py`
 
 Module docstring:
@@ -24421,11 +24470,14 @@ Module docstring:
 
 Imports:
 - `backtest`
+- `calendar`
 - `contracts`
 - `core.observability`
 - `datetime`
 - `ledger`
+- `math`
 - `reproduction`
+- `typing`
 
 Functions:
 - `_bound`
@@ -24445,6 +24497,18 @@ Functions:
 - `apply`
 - `verify_history`
   - Recheck the paper journal locally against the immutable approved strategy.
+- `_finite_number`
+- `_parse_as_of_utc`
+- `_parse_period_index`
+- `_month_end_date`
+- `_schedule_from_as_of`
+- `_extract_signal_info`
+- `_format_pct`
+- `_format_signed_pct`
+- `_format_money`
+- `_advisory_from_state`
+- `build_rebalance_advisory`
+  - Read-only monthly rebalance advisory & position drift diagnostics for a simulation run.
 
 
 ## `app/research_web/research_rsi/sources.py`
@@ -24532,6 +24596,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `collections.abc`
 - `contracts`
 - `copy`
 - `core.observability`
@@ -24545,6 +24610,8 @@ Functions:
 - `_require`
 - `get_template_meta`
 - `strategy_label`
+- `get_tech_indicator_defaults`
+  - Return a fresh copy of standard GF default params for one classic technical indicator.
 - `_validate_field_name`
 - `_validate_composite_params`
 - `_validate_sector_params`
@@ -24588,6 +24655,16 @@ Functions:
 - `_score_maps_differ`
 - `compare_period`
   - Compare two period records and return `(diff_fields, action_changed)`.
+- `_bench_period_index`
+- `_bench_next_period`
+- `_extract_benchmark_field_map`
+  - Extract `{period: finite_float}` from mapping, coverage points, or aligned sequence.
+- `_extract_benchmark_returns`
+  - Resolve optional monthly `index_return` mapping `(returns_map, provided, has_invalid)`.
+- `_compute_zero_lookahead_perf`
+  - Compute zero-lookahead performance metrics identical to `reproduction.compute_performance`.
+- `benchmark_technical_indicators`
+  - Pure read-only multi-indicator benchmark across classic GF technical indicators.
 
 
 ## `app/research_web/research_rsi/tech_indicators.py`

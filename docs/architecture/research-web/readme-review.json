@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "热修复全量 GB2312 二级字及金融 GBK 汉字拼音首字母覆盖与本地湖/FinGPT @mentions 检索接线：1) `app/research_web/asset_directory.py` 保留 GB2312 一级字 O(1) 区间查表并内置纯 stdlib 3,028 字扩展拼音首字母表（覆盖全部 3,008 个 GB2312 二级字与实盘 `dim_assets` 中 19 个 GBK/扩展汉字，WorkDisk 51,326 标的汉字丢字由 185 字/468 标的降至 0/0）及多音字补齐（`莞`/`晟`/`鹄`/`禅`/`伽`/`茜`）；2) `app/research_web/local_store/lake_reader/status_and_preview.py` 在 `load_dim_assets_search_index` 一次性预计算拼音首字母与多音字变体索引，使 `search_lake_assets_cached` 支持 `<1ms` 拼音首字母检索；3) `app/research_web/fingpt_harness/mentions.py` 接入多音字评分与 `local_reader.search_lake_assets_cached` 检索路径。不新增依赖、路由、端口或外部使用方式变更。",
-  "reason": "本次热修复仅补齐内部证券名称拼音首字母映射、本地湖内存索引及 FinGPT @mentions 标的检索来源，未改变安装入口、端口、鉴权模型或根 README 所述对外使用方式。"
+  "summary": "合入 RSI Wave 10 四轨集成 + 项目工作区 V3 极简双栏改版（同步最新主线 `origin/master` PR #695 拼音首字母修复）：1) M3 二维参数敏感性网格（`param_sensitivity.py` + `POST /api/research/research-drafts/{draft_id}/rsi/reproduction/sensitivity` + `RsiReproductionCompare.tsx` 热力矩阵与 `ResearchRsi.tsx`/`RsiFields.tsx` 一键预填）；2) M6 模拟运行月度调仓提醒与仓位偏离诊断（`simulation.py` `build_rebalance_advisory` + `RsiSimulationCockpit.tsx` 无框四列 KPI 带与复制清单，暂停/结束运行严格屏蔽交易额与限额提示）；3) 广发 125 指标中文规则识别、纯只读预设推荐（`suggest_technical_indicator_preset`）与 4 指标零前视横向基准（`benchmark_technical_indicators`）；4) 左栏 Dock 悬浮菜单收口（FinGPT 11→2 项四字入口、资产 2 项、能力 2 项、报告 1 项）、项目工作区 V3 `74rem` 居中两栏极简改版（`OperationsWorkspace.tsx`/`ClawProjectPanels.tsx`/`ResearchDrafts.tsx`/`phase3-ops-overlays.css`）及隐藏折叠态 16px 白条，并删除遗留资产占位页（`AssetWorkbenchSection.tsx` 及 `indexes`/`funds`/`bonds`）与能力页重复插件页签；同步文档中心、API Atlas、CI 分片与 Python 索引。不改变安装入口、端口、鉴权模型或外部使用方式。",
+  "reason": "本次迭代在既有 Research Web 应用路由、RSI 研究流水线与左栏壳层内扩展策略分析/调仓诊断、精简冗余导航占位并完成项目工作区 V3 极简双栏改版，完整保留最新主线改动，未改变根 README 所述安装命令、启动器、8088 端口、鉴权或核心依赖。"
 }

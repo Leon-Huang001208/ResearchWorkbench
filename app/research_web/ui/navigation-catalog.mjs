@@ -99,12 +99,8 @@ export const intelPrimaryTabs = [
 export const assetTabs = [
   ['search', '全市场看盘', '#/assets/search'],
   ['assets', '自选终端', '#/assets'],
-  ['indexes', '指数', '#/assets/indexes'],
-  ['funds', '基金', '#/assets/funds'],
-  ['bonds', '债券', '#/assets/bonds'],
 ];
 export function activeAssetTab(route = {}) {
-  if (['indexes', 'funds', 'bonds'].includes(route.section)) return route.section;
   return route.landingMode === 'search' ? 'search' : 'assets';
 }
 export function renderAssetTabs(active) {

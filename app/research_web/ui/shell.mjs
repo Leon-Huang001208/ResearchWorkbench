@@ -108,9 +108,30 @@ export function primaryRailModel(options = {}) {
         .map(item => ({ ...item, active: item.id === current }));
     } else {
       const entries = secondaryEntries(key === primaryPage ? route : { page: key }, { account, settingsSection: options.settingsSection });
-      // A direct legacy link may add a contextual tab to the page, but not to the global Dock.
-      const tabs = key === 'intel' ? intelPrimaryTabs : key === 'simulation' ? simulationTabs : null;
-      moduleItems[key] = tabs ? entries.filter(item => tabs.some(([id]) => id === item.id)) : entries;
+      if (key === 'assets') {
+        // Project the 2 core Assets Dock entries (全市场看盘, 自选终端).
+        moduleItems.assets = entries.filter(item => item.id === 'search' || item.id === 'assets');
+      } else if (key === 'skills') {
+        // Keep in-page skill views (mine/market/connections) reachable while projecting 2 core Dock entries.
+        const activeId = entries.find(item => item.active)?.id;
+        const dockActive = ['skill', 'mine'].includes(activeId)
+          ? 'skill'
+          : ['connector', 'market', 'connections'].includes(activeId)
+            ? 'connector'
+            : '';
+        moduleItems.skills = entries
+          .filter(item => item.id === 'skill' || item.id === 'connector')
+          .map(item => ({ ...item, active: item.id === dockActive }));
+      } else if (key === 'reports') {
+        // Keep in-page Reports tabs and #/reports?view=local working internally while projecting 1 clean Dock item.
+        moduleItems.reports = [
+          { id: 'reports', label: '报告', href: reportsAllowed ? '#/reports' : '#/reports?view=local', active: true },
+        ];
+      } else {
+        // A direct legacy link may add a contextual tab to the page, but not to the global Dock.
+        const tabs = key === 'intel' ? intelPrimaryTabs : key === 'simulation' ? simulationTabs : null;
+        moduleItems[key] = tabs ? entries.filter(item => tabs.some(([id]) => id === item.id)) : entries;
+      }
     }
   }
   return {

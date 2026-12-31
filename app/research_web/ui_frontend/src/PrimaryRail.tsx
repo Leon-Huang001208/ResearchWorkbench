@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { rsiStages, stageUrl, type Stage } from './rsi-navigation';
+import { rsiStages } from './rsi-navigation';
 import { hasShellIcon, ShellIcon } from './icons';
 
 export interface RailLinkItem {
@@ -51,10 +51,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     icon: 'chat',
     items: [
       { id: 'ask', label: '新建研究', href: '#/fingpt?view=ask', icon: 'compose' },
-      { id: 'projects', label: '研究项目', href: '#/fingpt?view=projects', icon: 'layers' },
-      ...Object.entries(rsiStages).map(([stage, label]) => ({
-        id: `rsi-${stage}`, label, href: stageUrl(stage as Stage),
-      })),
+      { id: 'rsi-workbench', label: '策略研究', href: '#/fingpt?view=projects&rsi=evidence', icon: 'chart' },
     ],
   },
   {
@@ -81,7 +78,8 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     href: '#/assets/search',
     icon: 'navAssets',
     items: [
-      { id: 'search', label: '全市场看盘', href: '#/assets/search', icon: 'candles' },
+      { id: 'search', label: '全市场看盘', href: '#/assets/search', icon: 'search' },
+      { id: 'assets', label: '自选终端', href: '#/assets', icon: 'candles' },
     ],
   },
   {
@@ -127,7 +125,6 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     icon: 'navReports',
     items: [
       { id: 'reports', label: '报告', href: '#/reports', icon: 'navReports' },
-      { id: 'local', label: '本机报告', href: '#/reports?view=local', icon: 'document' },
     ],
   },
   {
@@ -171,7 +168,6 @@ function resolveActiveModule(page: string, links: RailLinkItem[], currentHash = 
   const h = (currentHash || '').trim();
   if (/^#\/assets(?:\?.*&|\?)view=dossiers(?:&|$)/i.test(h)) return 'frameworks';
   if (/^#\/market\/?\?(?:[^#]*&)?view=(?:cockpit|macro)(?:&|$)/i.test(h)) return 'simulation';
-  if (/^#\/assets\/(?:indexes|funds|bonds)(?:[/?#]|$)/i.test(h)) return 'assets';
   if (page === 'qa' || page === 'specialist') return 'fingpt';
   if (page === 'today') return 'today';
   const activeLink = links.find((l) => l.active);
@@ -230,23 +226,24 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
     return h === '#/assets/search' || h.startsWith('#/assets/search?');
   }
   if (item.href === '#/assets') {
-    return h === '#/assets' || h === '#/assets/' || h.startsWith('#/assets?tab=');
+    return h === '#/assets' || h === '#/assets/' || h.startsWith('#/assets?');
   }
   if (groupPage === 'reports' || groupPage === 'fingpt') {
-    const [path, query] = h.split('?');
+    if (groupPage === 'reports') return item.id === 'reports';
+    const [, query] = h.split('?');
     const params = new URLSearchParams(query);
     const view = activeView ?? params.get('view');
-    if (groupPage === 'fingpt') {
-      const stage = params.get('rsi') || '';
-      return item.id === (view !== 'projects' ? 'ask' : Object.hasOwn(rsiStages, stage) ? `rsi-${stage}` : 'projects');
-    }
-    const reportsPath = /^#\/reports(?:\/(local))?\/?$/.exec(path);
-    const local = activeView ? activeView === 'local' : !params.has('q') && !params.has('status') &&
-      reportsPath && (reportsPath[1] || view) === 'local';
-    return item.id === (local ? 'local' : 'reports');
+    const stage = params.get('rsi') || '';
+    return item.id === (view === 'projects' && Object.hasOwn(rsiStages, stage) ? 'rsi-workbench' : 'ask');
   }
-  if (item.href === '#/skills?kind=skill') {
-    return h === '#/skills' || h.startsWith('#/skills?kind=skill');
+  if (groupPage === 'skills') {
+    const params = new URLSearchParams(h.split('?')[1]);
+    const kind = params.get('kind') || '';
+    const view = params.get('view') || '';
+    if (['connector', 'tool', 'data'].includes(kind) || ['market', 'connections'].includes(view)) {
+      return item.id === 'connector';
+    }
+    return item.id === 'skill';
   }
   return (
     h === item.href ||
@@ -301,12 +298,13 @@ export function PrimaryRail({ page, links, moduleItems, activeView, account, rep
   const groups = MODULE_GROUPS.map((group) => {
     const items = moduleItems?.[group.page] ?? group.items;
     if (group.page !== 'reports') return { ...group, items };
-    const href = links.find((link) => link.href.startsWith('#/reports'))?.href ?? group.href;
-    if (reportsAllowed) return { ...group, href, items };
+    const href = reportsAllowed
+      ? (links.find((link) => link.href.startsWith('#/reports'))?.href ?? group.href)
+      : '#/reports?view=local';
     return {
       ...group,
-      href: '#/reports?view=local',
-      items: items.filter((item) => ['team', 'local', 'templates'].includes(item.id)),
+      href,
+      items: [{ id: 'reports', label: '报告', href, icon: 'navReports' }],
     };
   });
   const [overlay, setOverlay] = useState<DockOverlayState>(null);

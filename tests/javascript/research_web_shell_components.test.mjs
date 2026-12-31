@@ -1797,20 +1797,20 @@ test('R1 createWorkbench mounts FinGPTWorkspace, MarketWorkspace, AssetWorkspace
       ...baseShell,
       page: '',
       assets: {
-        section: 'indexes',
+        section: 'assets',
+        landingMode: 'search',
         accountNamespace: 'acct-B',
-        draftInstanceId: 'draft-idx',
+        draftInstanceId: 'draft-search',
         symbol: '',
         assetIdentity: '',
-        assetName: '指数研究',
+        assetName: '全市场看盘',
         activeTopic: 'overview',
-        title: '指数研究',
+        title: '全市场看盘',
         topicTabs: [],
-        workbenchQuery: '沪深300',
       },
     });
     await flush();
-    assert.equal(container.querySelector('[data-workbench-query]')?.tagName, 'FORM');
+    assert.equal(container.querySelector('[data-workbench-query]'), null);
 
     // 5. Unmigrated modules continue rendering via LegacyMarkup
     wb.paint({
@@ -1883,7 +1883,7 @@ test('site Dock renders permitted business destinations without duplicating topb
   const href = el => el.getAttribute('href');
   const active = links => links.filter(el => el.getAttribute('aria-current') === 'page').map(href);
   const cases = [...siteCases(), ...connectionCases(), ...archivedDockCases()];
-  for (const { account, hash, parent, menu, current, rail: appRail } of cases) {
+  for (const { account, hash, parent, menu, current, dockMenu, dockCurrent, rail: appRail } of cases) {
     const context = `${account?.id || 'guest'} ${hash}`;
     location.hash = hash;
     const rail = appRail ?? primaryRailModel({ route: parseRoute(hash), account });
@@ -1912,18 +1912,20 @@ test('site Dock renders permitted business destinations without duplicating topb
         continue;
       }
       assert.deepEqual(active(links), [parent], context);
-      if (!menu) continue;
+      const expectedMenu = dockMenu === undefined ? menu : dockMenu;
+      const expectedCurrent = dockMenu === undefined ? current : dockCurrent;
+      if (!expectedMenu) continue;
       const trigger = links.find(el => href(el) === parent);
       trigger.getBoundingClientRect = () => ({ top: 32, right: 50 });
       trigger.closest = () => null;
       trigger.dispatchEvent(new env.Event('focusin', { bubbles: true }));
       await flushReact();
       const items = env.doc.querySelectorAll('.rwb-dock-flyout-item');
-      assert.deepEqual(items.map(href).sort(), [...menu].sort(), context);
-      assert.deepEqual(active(items), current ? [current] : [], context);
+      assert.deepEqual(items.map(href).sort(), [...expectedMenu].sort(), context);
+      assert.deepEqual(active(items), expectedCurrent ? [expectedCurrent] : [], context);
       if (account?.id === 'member' && hash === '#/simulation/macro') {
         await t.test('dock flyout keyboard cycles visible links across hidden items', () =>
-          checkFlyoutKeyboard(env, trigger, items, menu));
+          checkFlyoutKeyboard(env, trigger, items, expectedMenu));
       }
     } finally {
       handle.dispose();
@@ -2206,6 +2208,7 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
   }
   for (const [label, href] of [
     ['市场全景', '#/market'], ['今日总览', '#/today'],
+    ['策略研究', '#/fingpt?view=projects&rsi=evidence'],
     ['研究项目', '#/fingpt?view=projects'], ['本机报告', '#/reports?view=local'],
   ]) {
     await t.test(`Command palette finds ${label}`, async () => {
@@ -2236,10 +2239,11 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
     ['#/today', '#/today'], ['#/market', '#/market'],
     ['#/market?view=ranking', '#/market', '#/market?view=ranking'],
     ['#/fingpt?view=ask', '#/fingpt?view=ask', '#/fingpt?view=ask'],
-    ['#/fingpt?project=default&view=projects', '#/fingpt?view=ask', '#/fingpt?view=projects'],
-    ['#/reports', '#/reports', '#/reports'],
-    ['#/reports?source_id=dividend-sample&view=local&version=A', '#/reports', '#/reports?view=local'],
-    ['#/reports/local?source_id=dividend-sample&version=A', '#/reports', '#/reports?view=local'],
+    ['#/fingpt?view=projects&rsi=coverage', '#/fingpt?view=ask', '#/fingpt?view=projects&rsi=evidence'],
+    ['#/fingpt?project=default&view=projects', '#/fingpt?view=ask', '#/fingpt?view=ask'],
+    ['#/reports', '#/reports'],
+    ['#/reports?source_id=dividend-sample&view=local&version=A', '#/reports'],
+    ['#/reports/local?source_id=dividend-sample&version=A', '#/reports'],
   ]) {
     await t.test(`Dock ${hash}`, async () => {
       location.hash = hash;

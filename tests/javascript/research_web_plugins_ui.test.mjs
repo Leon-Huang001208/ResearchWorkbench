@@ -8,8 +8,10 @@ function state(extra = {}) {
   return {items: [{digest, name: '<script>unsafe</script>', version: '1.0.0', enabled: false, review: null, permissions: ['skills:read'], components: [{kind: 'skill', key: 'read', support: 'limited', ready: false, reason: 'native_discovery_pending'}, {kind: 'hook', key: 'http', support: 'unsupported', ready: false, reason: 'unsupported_event'}], file_inventory: []}], runtimeItems: [], selected: digest, grants: new Set(), sessions: [], pending: [], busy: false, message: '', error: '', user: null, sourcePrefix: '/api/research/plugins', ...extra};
 }
 
-test('plugin route preserves the existing capability-center contract', () => {
-  assert.equal(parseRoute('#/skills?kind=plugin').capabilityKind, 'plugin');
+test('deleted skills plugin kind falls back to default skill while preserving capability-center data contract', () => {
+  const pluginFallback = parseRoute('#/skills?kind=plugin');
+  assert.equal(pluginFallback.page, 'skills');
+  assert.equal(pluginFallback.capabilityKind, 'skill');
   const legacyData = parseRoute('#/skills?kind=data');
   assert.equal(legacyData.capabilityKind, 'connector');
   assert.equal(legacyData.capabilityContext, 'data');

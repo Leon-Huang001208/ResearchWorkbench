@@ -58,7 +58,7 @@ test('asset labels distinguish search from the watchlist', () => {
 test('legacy links keep their destinations and filters without adding menu entries', () => {
   for (const [hash, expected] of [
     ['#/settings/account', '#/account'], ['#/settings/docs', '#/settings/general'],
-    ['#/history?mode=fingpt', '#/fingpt?view=ask'], ['#/workbench/funds', '#/assets/funds'],
+    ['#/history?mode=fingpt', '#/fingpt?view=ask'], ['#/workbench/assets', '#/assets'],
     ['#/workbench/industry', '#/intel/search?kind=research'], ['#/workbench/hot', '#/intel/hot'],
     ['#/assets?view=dossiers&dossier=example', '#/frameworks/entities/example'],
     ['#/reports/team', '#/reports?view=team'], ['#/reports/local', '#/reports?view=local'],

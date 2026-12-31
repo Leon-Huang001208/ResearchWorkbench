@@ -55,7 +55,7 @@ test('M2 Evidence V2: CSS stylesheets strictly satisfy UI_STANDARDS token, hairl
   const rsiCss = fs.readFileSync(RESEARCH_RSI_CSS, 'utf8');
   assert.match(rsiCss, /\.rwb-rsi\s+form\s+:is\(input,\s*select,\s*textarea\)/);
   assert.match(rsiCss, /\.rwb-rsi\s+form\s+fieldset/);
-  assert.match(rsiCss, /rwb-single-sidebar-shell:not\(\.navigation-open\):has\(\.rwb-rsi\)/);
+  assert.match(rsiCss, /rwb-single-sidebar-shell:not\(\.navigation-open\):has\(:is\(\.rwb-rsi,\s*\[data-claw-projects\]\)\)/);
   assert.match(rsiCss, /\.rsi-workflow-stepper/);
   assert.match(rsiCss, /\.rwb-rsi\s+\.rsi-project-source\s*\{[^}]*flex:\s*0\s+1\s+auto;[^}]*max-inline-size:\s*28rem;/);
   assert.match(rsiCss, /\.rwb-rsi\s+\.rsi-project-title\s*\{[^}]*flex:\s*0\s+1\s+auto;/);

@@ -564,7 +564,7 @@ test('PluginsSettingsTab source, SettingsWorkbench wiring, CSS, and legacy guard
   assert.doesNotMatch(skillsCss, /\.rwb-skills-workspace \.plugin-detail\s*,/);
   assert.match(skillsCss, /\.rwb-skills-workspace \.plugin-workspace:not\(\[data-rwb-react-plugins='true'\]\) \.plugin-detail/);
   const skillsTsx = readText('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
-  assert.match(skillsTsx, /className="rwb-button"[\s\S]{0,120}href=\{sanitizeHref\('#\/settings\/plugins'\)\}/);
+  assert.doesNotMatch(skillsTsx, /<PluginsSettingsTab\b/);
 });
 
 test('PluginsSettingsTab: mutually-exclusive skeleton, XSS safety, component support table, permissions, lifecycle, and GlassModal uninstall', async (t) => {

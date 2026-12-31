@@ -77,8 +77,9 @@ function useRead<T>(path: string, scope: Scope) {
   return { data, state, setData, reload };
 }
 
-function Operation({ action, scope, path, version, view, draft, onSuccess, onDenied }: {
+function Operation({ action, scope, path, version, view, draft, sensitivityPrefill, onSuccess, onDenied }: {
   action: Action; scope: Scope; path: string; version: number; view?: Snapshot; draft?: string;
+  sensitivityPrefill?: { window: number; threshold: number } | null;
   onSuccess: (result: Snapshot | Controls) => void; onDenied: () => void;
 }) {
   const active = useRef<AbortController | null>(null);
@@ -114,7 +115,7 @@ function Operation({ action, scope, path, version, view, draft, onSuccess, onDen
   }
   return <form method="post" aria-label={actions[action]} onSubmit={submit} data-rsi-action={action}>
     <fieldset disabled={pending}><legend>{actions[action]}</legend>
-      <RsiFields action={action} records={records} sample={view?.mode === 'sample'} draft={draft} items={items} runIds={view?.run_ids} runs={view && ['event', 'reconcile', 'resume'].includes(action) ? simulationRuns(view) : []} />
+      <RsiFields action={action} records={records} sample={view?.mode === 'sample'} draft={draft} items={items} runIds={view?.run_ids} runs={view && ['event', 'reconcile', 'resume'].includes(action) ? simulationRuns(view) : []} sensitivityPrefill={sensitivityPrefill} />
       {error && <div role="alert">{error} {previous.current.id && `请求号 ${previous.current.id}`}</div>}
       <div><Button variant={action === 'stop' ? 'danger' : 'primary'} type="submit" disabled={pending} pending={pending}>{actions[action]}</Button></div>
     </fieldset>
@@ -361,6 +362,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
   const [extractDrawerOpen, setExtractDrawerOpen] = useState(false);
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
   const [actionDrawerOverride, setActionDrawerOverride] = useState<boolean | null>(null);
+  const [sensitivityPrefill, setSensitivityPrefill] = useState<{ window: number; threshold: number } | null>(null);
   const [batchPending, setBatchPending] = useState(false);
   const [draftMeta, setDraftMeta] = useState<DraftMeta | null>(null);
   const dispatchActive = useRef<AbortController | null>(null);
@@ -372,6 +374,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
   }, []);
   useEffect(() => {
     setActionDrawerOverride(null);
+    setSensitivityPrefill(null);
   }, [stage, path]);
   const reviewer = stage === 'inbox';
   const draftIdForSource = data && !('reason' in data) && !reviewer ? data.draft_id : '';
@@ -1052,17 +1055,19 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
         <div className="rsi-inline-action-body">
           {drawerOperations.map(action => (
             <Operation
-              key={`${data.revision}-${action}-inline`}
+              key={`${data.revision}-${action}-inline-${action === 'reproduce' && sensitivityPrefill ? `${sensitivityPrefill.window}-${sensitivityPrefill.threshold}` : 'base'}`}
               action={action}
               path={path}
               scope={scope}
               version={data.revision}
               view={data}
+              sensitivityPrefill={action === 'reproduce' ? sensitivityPrefill : null}
               onDenied={reload}
               onSuccess={result => {
                 if ('global' in result) return;
                 setData(result);
                 setActionDrawerOverride(false);
+                setSensitivityPrefill(null);
                 setMessage(`${actions[action]}请求已记录，请核对结果和缺口。`);
               }}
             />
@@ -1097,9 +1102,15 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
       comparison={latestComparison}
       loading={dispatchPending}
       error={workbenchError}
+      draftId={data.draft_id}
       onRetry={reload}
       onTriggerCompare={available.includes('compare') ? runIds => {
         if (runIds.length >= 2) void dispatchCommand('compare', { run_ids: runIds }).catch(() => {});
+      } : undefined}
+      onApplySensitivityParams={available.includes('reproduce') ? ({ window: win, threshold }) => {
+        setSensitivityPrefill({ window: win, threshold });
+        setActionDrawerOverride(true);
+        setMessage(`已预填敏感性网格参数（窗口 ${win} 月 · 阈值 ${threshold}），请在上方「策略复现」表单中核对并提交。`);
       } : undefined}
     />}
     {(stage === 'review' || stage === 'inbox') && <ReviewStageSummary snapshot={data} isInbox={reviewer} />}

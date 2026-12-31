@@ -465,20 +465,15 @@ test('SkillsWorkspace.tsx, ReportsWorkspace.tsx, and phase3-skills-reports.css s
   assert.equal(reportsBundleSrc.includes('LegacyMarkup'), false, 'reports modules must not use LegacyMarkup');
 
   assert.match(skillsSrc, /data-rwb-react-skills="true"/);
-  assert.match(
+  assert.doesNotMatch(
     skillsSrc,
-    /<PluginsSettingsTab\s+currentAccount=\{null\}\s*\/>/,
-    'SkillsWorkspace plugin view must render native React PluginsSettingsTab',
+    /<PluginsSettingsTab\b/,
+    'SkillsWorkspace must not duplicate Settings PluginsSettingsTab (#/settings/plugins)',
   );
   assert.doesNotMatch(
     skillsSrc,
     /pluginHostRef/,
     'SkillsWorkspace must not retain duplicate legacy empty-leaf pluginHostRef',
-  );
-  assert.match(
-    skillsSrc,
-    /sanitizeHref\('#\/settings\/plugins'\)/,
-    'SkillsWorkspace plugin header link must target #/settings/plugins',
   );
   for (const attr of [
     'data-cap-source',

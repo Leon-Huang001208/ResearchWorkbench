@@ -483,11 +483,11 @@ test('Phase R-1 IA cleanup: removes legacy 4-item Reports hover submenu and sile
   const railSrc = read('app/research_web/ui_frontend/src/PrimaryRail.tsx');
   const topbarSrc = read('app/research_web/ui_frontend/src/Topbar.tsx');
 
-  // Keep the default Reports action and expose local reports without reviving legacy commands.
+  // Wave 10: Reports Dock is a single clean direct entry (#/reports); #/reports?view=local stays on in-page tabs.
   const reportsBlock = railSrc.match(/page:\s*'reports'[\s\S]*?page:\s*'delivery'/)?.[0] || '';
   assert.ok(reportsBlock.includes("title: '报告'"));
   assert.match(reportsBlock, /href:\s*'#\/reports'/);
-  assert.match(reportsBlock, /href:\s*'#\/reports\?view=local'/);
+  assert.doesNotMatch(reportsBlock, /href:\s*'#\/reports\?view=local'/);
   assert.doesNotMatch(reportsBlock, /工作台|固定报告|报告库|模板库/);
 
   // module-navigation.mjs no longer exposes legacy 4-item reports sidebar
@@ -719,11 +719,11 @@ test('Phase R-1 runtime via shell-dist: tab rename, single-row toolbar, error de
     });
     await flush();
 
-    // The flyout starts closed and the button remains a direct link.
+    // Wave 10: single-item Reports Dock is a direct link without a redundant hover flyout.
     const railReportsBtn = host.querySelector('.rwb-dock-modules a[href="#/reports"]');
     assert.ok(railReportsBtn, 'PrimaryRail must render direct #/reports link');
     assert.equal(railReportsBtn.getAttribute('aria-label'), '报告');
-    assert.equal(railReportsBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(railReportsBtn.getAttribute('aria-expanded'), null);
 
     // Top bar is pure 1-page homepage (inline status filters on left, no "资产" or "模板与复盘" tab), with search, filter, view toggle, more tools (...), and create
     const topBar = host.querySelector('[data-report-top-bar]');

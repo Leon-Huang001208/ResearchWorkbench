@@ -423,14 +423,8 @@ function ModuleSecondarySidebar(props: ModuleSidebarProps) {
                       ? 'shield'
                       : hrefLower === '#/market' || hrefLower.includes('/market/dashboard')
                         ? 'gauge'
-                        : hrefLower.includes('/assets/funds')
-                            ? 'database'
-                            : hrefLower.includes('/assets/indexes')
-                              ? 'gauge'
-                              : hrefLower.includes('/assets/bonds')
-                                ? 'document'
-                                : hrefLower.includes('/assets')
-                                  ? 'candles'
+                        : hrefLower.includes('/assets')
+                          ? 'candles'
                                   : hrefLower.includes('/intel/hot')
                                     ? 'flame'
                                     : hrefLower.includes('/intel/signals')
@@ -465,9 +459,7 @@ function ModuleSecondarySidebar(props: ModuleSidebarProps) {
                                                         ? 'gauge'
                                                         : hrefLower.includes('kind=connector')
                                                           ? 'plug'
-                                                          : hrefLower.includes('kind=plugin')
-                                                            ? 'grid'
-                                                            : hrefLower.includes('view=mine')
+                                                          : hrefLower.includes('view=mine')
                                                               ? 'user'
                                                               : hrefLower.includes('/skills')
                                                                 ? 'spark'

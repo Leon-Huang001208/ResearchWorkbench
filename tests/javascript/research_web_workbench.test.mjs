@@ -7,8 +7,8 @@ const root = new URL('../../app/research_web/ui/', import.meta.url);
 test('business routes retain backend sections and fall back within their module', async () => {
   const { parseRoute, isDataWorkspaceRoute } = await import(new URL('core.mjs', root));
   const cases = [
-    ['#/assets', 'assets', 'assets'], ['#/assets/indexes', 'assets', 'indexes'],
-    ['#/assets/funds', 'assets', 'funds'], ['#/assets/bonds', 'assets', 'bonds'],
+    ['#/assets', 'assets', 'assets'], ['#/assets/indexes', 'assets', 'assets'],
+    ['#/assets/funds', 'assets', 'assets'], ['#/assets/bonds', 'assets', 'assets'],
     ['#/assets/unknown', 'assets', 'assets'], ['#/assets/funds/extra', 'assets', 'assets'],
     ['#/intel/search?kind=news', 'intel', 'market'], ['#/intel/search?kind=research', 'intel', 'industry'],
     ['#/intel/search?kind=announcements', 'intel', 'documents'], ['#/intel/search?kind=unknown', 'intel', 'market'],
@@ -31,14 +31,14 @@ test('business routes retain backend sections and fall back within their module'
   assert.equal(parseRoute('#/frameworks/gold?tab=drivers').frameworkTab, 'drivers');
   assert.equal(parseRoute('#/workbench').section, 'assets');
   assert.equal(parseRoute('#/workbench?section=funds').page, 'workbench');
-  assert.equal(parseRoute('#/workbench?section=funds').section, 'funds');
-  assert.equal(parseRoute('#/workbench/funds').section, 'funds');
+  assert.equal(parseRoute('#/workbench?section=funds').section, 'assets');
+  assert.equal(parseRoute('#/workbench/funds').section, 'assets');
 });
 
 test('legacy research desk URLs redirect with unrelated parameters and hot identity intact', async () => {
   const { legacyRouteTarget, parseRoute } = await import(new URL('core.mjs', root));
   const targets = {
-    assets: '#/assets', funds: '#/assets/funds', market: '#/intel/search?kind=news',
+    assets: '#/assets', market: '#/intel/search?kind=news',
     industry: '#/intel/search?kind=research', documents: '#/intel/search?kind=announcements',
     'etf-paper': '#/simulation/etf-legacy', hot: '#/intel/hot',
   };
@@ -116,8 +116,10 @@ test('index tabs expose scoped query fields and frozen rows; bonds stay pending'
   const { secondaryEntries } = await import(new URL('module-navigation.mjs', root));
   const { renderWorkbench } = await import(new URL('workbench.mjs', root));
   const route = parseRoute('#/assets/indexes?asset=000300.SH');
+  assert.equal(route.section, 'assets');
+  assert.equal(route.asset, '000300.SH');
   const html = renderWorkbench({
-    section: route.section,
+    section: 'indexes',
     assetState: { route },
     catalog: {
       capabilities: [{ id: 'index_data' }, { id: 'market_bars' }],
