@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import Any
 
 from core.contracts.events import CanonicalEvent
 
-if TYPE_CHECKING:
-    from data_layer.repositories.models import CanonicalEvent as DBCanonicalEvent
 
-
-def db_event_to_pydantic(db_event: DBCanonicalEvent) -> CanonicalEvent:
+def db_event_to_pydantic(db_event: Any) -> CanonicalEvent:
     """将 DB CanonicalEvent (payload JSON 列) 转为 Pydantic CanonicalEvent。
 
     DB 的 payload JSON 列中存储了 source_type、source_name、title 等字段，

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { Field, GlassCard, Select } from './components';
@@ -55,6 +55,49 @@ import type {
   WorkspaceNotice,
 } from './workspace-types';
 import { Topbar, type SearchResultsModel, type TopbarProps } from './Topbar';
+
+// Render-boundary memo wrappers: shell_assets.py enforces a strict 3-file allowlist
+// (shell.js, shell.css, THIRD_PARTY_LICENSES.md + build.json), so dynamic Vite JS chunks
+// cannot be emitted. These memo boundaries isolate heavy workspaces from frequent topbar
+// and shell chrome updates (e.g. paintTopbar search/status ticks).
+const MemoTopbar = memo(Topbar);
+const MemoPrimaryRail = memo(PrimaryRail);
+const MemoSecondarySidebar = memo(SecondarySidebar);
+const MemoContextPanel = memo(ContextPanel);
+const MemoOverlaysHost = memo(OverlaysHost);
+const MemoHarnessBridgeWidget = memo(HarnessBridgeWidget);
+const MemoSettingsWorkbench = memo(SettingsWorkbench);
+const MemoMarketWorkspace = memo(MarketWorkspace);
+const MemoAssetWorkspace = memo(AssetWorkspace);
+const MemoIntelWorkspace = memo(IntelWorkspace);
+const MemoLogicWorkspace = memo(LogicWorkspace);
+const MemoStrategyMacroWorkspace = memo(StrategyMacroWorkspace);
+const MemoStrategyFrameworksWorkspace = memo(StrategyFrameworksWorkspace);
+const MemoStrategyJournalWorkspace = memo(StrategyJournalWorkspace);
+const MemoStrategyEtfSimWorkspace = memo(StrategyEtfSimWorkspace);
+const MemoSimulationWorkspace = memo(SimulationWorkspace);
+const MemoSkillsWorkspace = memo(SkillsWorkspace);
+const MemoDeliveryCenter = memo(DeliveryCenter);
+const MemoReportsWorkspace = memo(ReportsWorkspace);
+const MemoTopicsWorkspace = memo(TopicsWorkspace);
+const MemoOperationsWorkspace = memo(OperationsWorkspace);
+const MemoProgressWorkspace = memo(ProgressWorkspace);
+const MemoAccountHistoryWorkspace = memo(AccountHistoryWorkspace);
+const MemoTodayWorkspace = memo(TodayWorkspace);
+
+const EMPTY_NOTICES: WorkspaceNotice[] = [];
+
+function mergeWorkspaceNotices(
+  base: WorkspaceNotice[],
+  extra?: WorkspaceNotice[],
+): WorkspaceNotice[] {
+  const hasBase = base.length > 0;
+  const hasExtra = Boolean(extra && extra.length > 0);
+  if (!hasBase && !hasExtra) return EMPTY_NOTICES;
+  if (!hasBase && extra) return extra;
+  if (!hasExtra) return base;
+  return [...base, ...extra!];
+}
 
 type AppearanceField = { name: string; label: string; choices: [string, string][] };
 
@@ -408,89 +451,89 @@ function Workbench({
     terminalTabs: ['references'], selectedTab: 'references', panelHtml: '', showLauncher: !fingpt?.sessionId,
   } : null);
   const hideLeft = researchHistory && !historyMobile && historyCollapsed;
-  const nonSettingsMain = reactFinGPT && fingpt ? (
+  const nonSettingsMain = useMemo(() => (reactFinGPT && fingpt ? (
     <div className="page-content" key="rwb-fingpt-page">
-      <FinGPTWorkspace {...fingpt} historyDrawer={historyDrawer} workNotesOpen={contextProps?.selectedTab === 'workNotes'} referenceHost={referenceHost} requestedResearchTab={requestedResearchTab} researchSpaceOpen={topbarProps.contextOpen} notices={[...notices, ...(fingpt.notices || [])]} />
+      <FinGPTWorkspace {...fingpt} historyDrawer={historyDrawer} workNotesOpen={contextProps?.selectedTab === 'workNotes'} referenceHost={referenceHost} requestedResearchTab={requestedResearchTab} researchSpaceOpen={topbarProps.contextOpen} notices={mergeWorkspaceNotices(notices, fingpt.notices)} />
     </div>
   ) : market ? (
     <div className="page-content" key="rwb-market-page">
-      <MarketWorkspace {...market} notices={[...notices, ...(market.notices || [])]} />
+      <MemoMarketWorkspace {...market} notices={mergeWorkspaceNotices(notices, market.notices)} />
     </div>
   ) : assets ? (
     <div className="page-content" key="rwb-asset-page">
-      <AssetWorkspace {...assets} notices={[...notices, ...(assets.notices || [])]} />
+      <MemoAssetWorkspace {...assets} notices={mergeWorkspaceNotices(notices, assets.notices)} />
     </div>
   ) : intel ? (
     <div className="page-content" key="rwb-intel-page">
-      <IntelWorkspace {...intel} notices={[...notices, ...(intel.notices || [])]} />
+      <MemoIntelWorkspace {...intel} notices={mergeWorkspaceNotices(notices, intel.notices)} />
     </div>
   ) : logic ? (
     <div className="page-content" key="rwb-logic-page" data-rwb-react-logic="1">
-      <LogicWorkspace {...logic} />
+      <MemoLogicWorkspace {...logic} />
     </div>
   ) : strategyMacro ? (
     <div className="page-content" key="rwb-strategy-macro-page" data-rwb-react-strategy="1">
-      <StrategyMacroWorkspace {...strategyMacro} />
+      <MemoStrategyMacroWorkspace {...strategyMacro} />
     </div>
   ) : strategyFrameworks ? (
     <div className="page-content" key="rwb-strategy-frameworks-page" data-rwb-react-strategy="1">
-      <StrategyFrameworksWorkspace {...strategyFrameworks} />
+      <MemoStrategyFrameworksWorkspace {...strategyFrameworks} />
     </div>
   ) : strategyJournal ? (
     <div className="page-content" key="rwb-strategy-journal-page" data-rwb-react-strategy="1">
-      <StrategyJournalWorkspace {...strategyJournal} />
+      <MemoStrategyJournalWorkspace {...strategyJournal} />
     </div>
   ) : strategyEtf ? (
     <div className="page-content" key="rwb-strategy-etf-page" data-rwb-react-strategy="1">
-      <StrategyEtfSimWorkspace {...strategyEtf} />
+      <MemoStrategyEtfSimWorkspace {...strategyEtf} />
     </div>
   ) : simulation ? (
     <div className="page-content" key="rwb-simulation-page">
-      <SimulationWorkspace
+      <MemoSimulationWorkspace
         {...simulation}
-        notices={[...notices, ...(simulation.notices || [])]}
+        notices={mergeWorkspaceNotices(notices, simulation.notices)}
       />
     </div>
   ) : skills ? (
     <div className="page-content" key="rwb-skills-page">
-      <SkillsWorkspace {...skills} notices={[...notices, ...(skills.notices || [])]} />
+      <MemoSkillsWorkspace {...skills} notices={mergeWorkspaceNotices(notices, skills.notices)} />
     </div>
   ) : delivery ? (
     <div className="page-content" key="rwb-delivery-page" data-rwb-react-delivery="1">
-      <DeliveryCenter {...delivery} />
+      <MemoDeliveryCenter {...delivery} />
     </div>
   ) : reports ? (
     <div className="page-content" key="rwb-reports-page">
-      <ReportsWorkspace {...reports} notices={[...notices, ...(reports.notices || [])]} />
+      <MemoReportsWorkspace {...reports} notices={mergeWorkspaceNotices(notices, reports.notices)} />
     </div>
   ) : topics ? (
     <div className="page-content" key="rwb-topics-page" data-rwb-react-topics="1">
-      <TopicsWorkspace {...topics} />
+      <MemoTopicsWorkspace {...topics} />
     </div>
   ) : operations ? (
     <div className="page-content" key="rwb-operations-page">
-      <OperationsWorkspace
+      <MemoOperationsWorkspace
         {...operations}
-        notices={[...notices, ...(operations.notices || [])]}
+        notices={mergeWorkspaceNotices(notices, operations.notices)}
       />
     </div>
   ) : progress ? (
     <div className="page-content" key="rwb-progress-page">
-      <ProgressWorkspace {...progress} notices={[...notices, ...(progress.notices || [])]} />
+      <MemoProgressWorkspace {...progress} notices={mergeWorkspaceNotices(notices, progress.notices)} />
     </div>
   ) : accountHistory ? (
     <div className="page-content" key="rwb-account-history-page">
-      <AccountHistoryWorkspace
+      <MemoAccountHistoryWorkspace
         {...accountHistory}
-        notices={[...notices, ...(accountHistory.notices || [])]}
+        notices={mergeWorkspaceNotices(notices, accountHistory.notices)}
       />
     </div>
   ) : isTodayView ? (
     <div className="page-content" key="rwb-today-page">
-      <TodayWorkspace
+      <MemoTodayWorkspace
         {...(today || {})}
         accountId={today?.accountId || rail.account?.username || undefined}
-        notices={[...notices, ...(today?.notices || [])]}
+        notices={mergeWorkspaceNotices(notices, today?.notices)}
       />
     </div>
   ) : (
@@ -499,7 +542,13 @@ function Workbench({
       ref={content}
       key={preserveFinGPT ? 'rwb-native-fingpt' : 'rwb-legacy-page'}
     />
-  );
+  )), [
+    reactFinGPT, fingpt, historyDrawer, contextProps?.selectedTab, referenceHost,
+    requestedResearchTab, topbarProps.contextOpen, notices, market, assets, intel,
+    logic, strategyMacro, strategyFrameworks, strategyJournal, strategyEtf,
+    simulation, skills, delivery, reports, topics, operations, progress,
+    accountHistory, isTodayView, today, rail.account?.username, preserveFinGPT,
+  ]);
 
   const lastBackgroundRef = useRef<{
     className: string;
@@ -556,7 +605,7 @@ function Workbench({
         className={`${effectiveClassName} rwb-single-sidebar-shell ${effectiveHideLeft ? 'sidebar-collapsed fg-history-hidden' : ''}`.trim()}
         data-shell-marker="rwb-shell-ready"
       >
-        <Topbar
+        <MemoTopbar
           {...effectiveTopbar}
           hasContextControl={!effectiveSharedDesk && effectiveTopbar.hasContextControl}
           hasSidebarControl={true}
@@ -570,9 +619,9 @@ function Workbench({
           settingsActive={rail.page === 'settings' || rail.page === 'account'}
         />
         <div className="navigation-column">
-          <PrimaryRail {...rail} />
+          <MemoPrimaryRail {...rail} />
           {showConversationSidebar && effectiveSidebar ? (
-            <SecondarySidebar {...effectiveSidebar} />
+            <MemoSecondarySidebar {...effectiveSidebar} />
           ) : null}
         </div>
         <main id="main" tabIndex={-1}>
@@ -580,12 +629,12 @@ function Workbench({
           {settings ? (
             <div className="page-content rwb-settings-modal-host" key="rwb-settings-page">
               {noticesHtml ? <LegacyMarkup markup={noticesHtml} /> : null}
-              <SettingsWorkbench {...settings} />
+              <MemoSettingsWorkbench {...settings} />
             </div>
           ) : null}
         </main>
         {effectiveSharedDesk && <ResearchSplitter open={!!effectiveTopbar.contextOpen} />}
-        {effectiveContextProps ? <ContextPanel {...effectiveContextProps} spaceOpen={!!effectiveTopbar.contextOpen}
+        {effectiveContextProps ? <MemoContextPanel {...effectiveContextProps} spaceOpen={!!effectiveTopbar.contextOpen}
           study={effectiveResearchHistory && effectiveFingpt ? effectiveFingpt : undefined}
           referenceHost={effectiveSharedDesk ? setReferenceHost : undefined}
           onOpenResearchTab={effectiveSharedDesk ? (tab, opts) => setRequestedResearchTab((prev) => ({ tab, seq: (prev?.seq || 0) + 1, turnId: opts?.turnId, branchId: opts?.branchId })) : undefined} /> : null}
@@ -599,14 +648,14 @@ function Workbench({
         />
       ) : null}
       {overlaysProps ? (
-        <OverlaysHost {...overlaysProps} />
+        <MemoOverlaysHost {...overlaysProps} />
       ) : overlays ? (
         <LegacyMarkup markup={overlays} />
       ) : (
-        <OverlaysHost />
+        <MemoOverlaysHost />
       )}
       {!settings && appearance && createPortal(<AppearanceSettings {...appearance} />, settingsHost)}
-      <HarnessBridgeWidget />
+      <MemoHarnessBridgeWidget />
     </>
   );
 }

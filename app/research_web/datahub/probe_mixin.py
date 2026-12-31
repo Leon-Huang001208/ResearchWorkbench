@@ -7,8 +7,9 @@ import hashlib
 import json
 import re
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from core.observability import get_logger
@@ -25,6 +26,13 @@ from .contracts import BusinessQuery
 from .reliability import failure_code
 from .snapshots import SYSTEM_SCOPES
 
+if TYPE_CHECKING:
+    from .host_protocol import DataHubHostProtocol
+
+    _MixinBase = DataHubHostProtocol
+else:
+    _MixinBase = object
+
 log = get_logger(__name__)
 
 
@@ -32,10 +40,10 @@ def _hub_pkg() -> Any:
     return sys.modules[__package__]
 
 
-class DataHubProbeMixin:
+class DataHubProbeMixin(_MixinBase):
     """Mixin encapsulating DataHub source probes, connection digests, and execution health."""
 
-    def _latest_probes(self):
+    def _latest_probes(self) -> dict[str, dict[str, Any]]:
         with self._probe_lock:
             self._prune_probes_locked()
             completed = [p.copy() for p in self.probes.values() if p.get("status") == "completed"]
@@ -52,9 +60,9 @@ class DataHubProbeMixin:
         return latest
 
     @staticmethod
-    def _connection_refs(source, status):
+    def _connection_refs(source: str, status: dict[str, Any]) -> dict[str, bool]:
         if canonical_source_id(source) not in {"zhiqiu", "gsdatabase", "ifind"}:
-            return {"default": status.get("configured", True)}
+            return {"default": bool(status.get("configured", True))}
         return {
             DataHubProbeMixin._account_ref(source, account["id"]): bool(
                 account.get("secret_configured")
@@ -63,10 +71,16 @@ class DataHubProbeMixin:
         }
 
     @staticmethod
-    def _account_ref(source, account_id):
+    def _account_ref(source: str, account_id: str) -> str:
         return hashlib.sha256(f"{source}:{account_id}".encode()).hexdigest()[:24]
 
-    def _record_execution_health(self, sid, query, configuration_digest, result):
+    def _record_execution_health(
+        self,
+        sid: str,
+        query: BusinessQuery,
+        configuration_digest: str,
+        result: providers.Result,
+    ) -> None:
         """Only the actual provider boundary may create this bounded evidence."""
         if (
             query.capability == "external_data"
@@ -139,7 +153,7 @@ class DataHubProbeMixin:
             status=status,
         )
 
-    def _latest_execution_health(self):
+    def _latest_execution_health(self) -> dict[str, list[dict[str, Any]]]:
         """Current authorization and exact configuration govern evidence reuse."""
         latest: dict[str, list[dict]] = {}
         with self._execution_lock:
@@ -171,8 +185,14 @@ class DataHubProbeMixin:
             raise providers.ProviderError("deadline")
 
     async def _fetch_with_execution_health(
-        self, sid, query, configuration_digest, *, business_query=None, deadline=None
-    ):
+        self,
+        sid: str,
+        query: Any,
+        configuration_digest: str,
+        *,
+        business_query: BusinessQuery | None = None,
+        deadline: float | None = None,
+    ) -> providers.Result:
         evidence_query = business_query or query
         try:
             result = await providers.fetch(
@@ -191,7 +211,7 @@ class DataHubProbeMixin:
             self._record_execution_health(sid, evidence_query, configuration_digest, result)
         return result
 
-    def connection_center(self):
+    def connection_center(self) -> dict[str, Any]:
         builder = getattr(_hub_pkg(), "build_connection_center", _default_build_connection_center)
         return builder(self.catalog(), self.connections)
 
@@ -297,23 +317,23 @@ class DataHubProbeMixin:
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
-    def catalog_capability(self, capability_id):
+    def catalog_capability(self, capability_id: str) -> dict[str, Any] | None:
         detail_fn = getattr(_hub_pkg(), "catalog_detail", _default_catalog_detail)
         return detail_fn("capability", capability_id, catalog=self.catalog())
 
-    def catalog_source(self, source_id):
+    def catalog_source(self, source_id: str) -> dict[str, Any] | None:
         detail_fn = getattr(_hub_pkg(), "catalog_detail", _default_catalog_detail)
         return detail_fn("source", source_id, catalog=self.catalog())
 
-    def _probe_source_descriptor(self, source_id):
+    def _probe_source_descriptor(self, source_id: str) -> dict[str, Any] | None:
         # Probing needs only registration and admission, never session evidence.
         detail_fn = getattr(_hub_pkg(), "catalog_detail", _default_catalog_detail)
         return detail_fn("source", source_id, catalog=self.admission_catalog())
 
-    def start_probe(self, source_id, idempotency_key):
+    def start_probe(self, source_id: str, idempotency_key: str) -> dict[str, Any]:
         return self._start_probe(source_id, idempotency_key, wait=False)
 
-    def _start_probe(self, source_id, idempotency_key, *, wait):
+    def _start_probe(self, source_id: str, idempotency_key: str, *, wait: bool) -> dict[str, Any]:
         if not re.fullmatch(r"[a-z0-9_]{1,64}", source_id):
             raise StoreError("数据来源标识非法")
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{8,128}", idempotency_key):
@@ -347,38 +367,44 @@ class DataHubProbeMixin:
                 self._probe_waiters[probe_id] = self._probe_waiters.get(probe_id, 0) + 1
             return self.probes[probe_id].copy()
 
-    async def _probe(self, probe_id):
+    async def _probe(self, probe_id: str) -> None:
         with self._probe_lock:
             record = self.probes[probe_id].copy()
         source_id = record["source_id"]
         started = _hub_pkg().time.monotonic()
         try:
             source = await asyncio.to_thread(self._probe_source_descriptor, source_id)
-            state = source["readiness"]["integration_state"]
-            if source_id in {"wind", "ifind"}:
-                configuration = await asyncio.to_thread(
-                    self.connections.source_configuration, source_id
-                )
-                if configuration is None:
+            if source is None:
+                outcome: dict[str, Any] = {
+                    "health": "unavailable",
+                    "failure_code": "probe_source_unknown",
+                }
+            else:
+                state = source["readiness"]["integration_state"]
+                if source_id in {"wind", "ifind"}:
+                    configuration = await asyncio.to_thread(
+                        self.connections.source_configuration, source_id
+                    )
+                    if configuration is None:
+                        outcome = {"health": "unavailable", "failure_code": state}
+                    else:
+                        outcome = await asyncio.wait_for(
+                            self.probe_runner(
+                                source_id,
+                                configuration.model_dump(),
+                                self.connections.read_source_secret,
+                            ),
+                            timeout=_hub_pkg().PROBE_TIMEOUT,
+                        )
+                elif state != "ready":
                     outcome = {"health": "unavailable", "failure_code": state}
                 else:
                     outcome = await asyncio.wait_for(
-                        self.probe_runner(
-                            source_id,
-                            configuration.model_dump(),
-                            self.connections.read_source_secret,
+                        providers.probe(
+                            source_id, transport=self.transport, connections=self.connections
                         ),
                         timeout=_hub_pkg().PROBE_TIMEOUT,
                     )
-            elif state != "ready":
-                outcome = {"health": "unavailable", "failure_code": state}
-            else:
-                outcome = await asyncio.wait_for(
-                    providers.probe(
-                        source_id, transport=self.transport, connections=self.connections
-                    ),
-                    timeout=_hub_pkg().PROBE_TIMEOUT,
-                )
             checked = datetime.now(UTC).isoformat()
             record.update(
                 status="completed",
@@ -434,7 +460,7 @@ class DataHubProbeMixin:
             if record.get("status") == "completed":
                 self._notify_probe_listeners(source_id, record)
 
-    def add_probe_listener(self, listener) -> None:
+    def add_probe_listener(self, listener: Callable[[str, dict[str, Any]], Any]) -> None:
         with self._probe_lock:
             if callable(listener) and listener not in self._probe_listeners:
                 self._probe_listeners.append(listener)
@@ -490,7 +516,7 @@ class DataHubProbeMixin:
             if probe_id in remove_ids or probe_id not in self.probes:
                 self.probe_keys.pop(key, None)
 
-    def probe(self, probe_id):
+    def probe(self, probe_id: str) -> dict[str, Any]:
         with self._probe_lock:
             self._prune_probes_locked()
             try:
@@ -543,13 +569,13 @@ class DataHubProbeMixin:
         with self._probe_lock:
             self._prune_probes_locked()
 
-    def detail(self, sid, did):
+    def detail(self, sid: str, did: str) -> dict[str, Any]:
         return {
             **self.snapshots.detail(sid, did),
             "cache_hit": self.cache_hits.get((sid, did), False),
         }
 
-    def summaries(self, sid):
+    def summaries(self, sid: str) -> list[dict[str, Any]]:
         keys = {
             "id",
             "dataset_id",

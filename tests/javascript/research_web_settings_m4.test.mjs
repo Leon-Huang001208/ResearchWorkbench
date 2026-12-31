@@ -227,7 +227,15 @@ test('shell-bridge.mjs & shell.mjs apply M3 polish escaping, rail.links, nativeF
 });
 
 test('M4 frontend sources keep required markers, touch targets, and controlled workspace-select', () => {
-  const settingsTsx = readText('app/research_web/ui_frontend/src/SettingsWorkbench.tsx');
+  const settingsDir = path.join(rootDir, 'app/research_web/ui_frontend/src/settings');
+  const settingsSubFiles = fs.existsSync(settingsDir)
+    ? fs
+        .readdirSync(settingsDir)
+        .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))
+        .sort()
+        .map((f) => readText(`app/research_web/ui_frontend/src/settings/${f}`))
+    : [];
+  const settingsTsx = [readText('app/research_web/ui_frontend/src/SettingsWorkbench.tsx'), ...settingsSubFiles].join('\n');
   assert.ok(settingsTsx.includes('data-model-profiles-root'));
   assert.ok(settingsTsx.includes('data-research-warehouse-root'));
   assert.ok(settingsTsx.includes('data-research-knowledge-root'));
@@ -784,7 +792,15 @@ test('R2 SettingsWorkbench covers channels test/delete confirmation, appearance 
     return;
   }
 
-  const settingsSrc = readText('app/research_web/ui_frontend/src/SettingsWorkbench.tsx');
+  const settingsDir = path.join(rootDir, 'app/research_web/ui_frontend/src/settings');
+  const settingsSubFiles = fs.existsSync(settingsDir)
+    ? fs
+        .readdirSync(settingsDir)
+        .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))
+        .sort()
+        .map((f) => readText(`app/research_web/ui_frontend/src/settings/${f}`))
+    : [];
+  const settingsSrc = [readText('app/research_web/ui_frontend/src/SettingsWorkbench.tsx'), ...settingsSubFiles].join('\n');
   assert.ok(!settingsSrc.includes('偏好仅保存在此浏览器'));
   assert.ok(settingsSrc.includes('data-channel-test='));
   assert.ok(settingsSrc.includes('data-channel-delete='));

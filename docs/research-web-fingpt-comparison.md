@@ -363,3 +363,5 @@ MCP/DataHub 精确 lane 的路径选择器。本次不执行 FinGPT 三组比较
 > **2026-12-21（研报文档工作室与 CI 分片同步）：新增 `test_report_external_agents_and_preview.py` 登记至既有 4 路分片（324 → 325），不改变 FinGPT 对比基线、模型预算或安全边界。**
 
 > **2026-12-25 V3-M1 去内置化**：内置 AlphaDesk QA 与内置 DSH (`3081`) 已全仓下线，FinGPT 全面收敛至纯外置 Harness 体系。
+
+> **2026-12-31 Swarm Wave 1 CI 范围同步**：在 `scripts/ci_scope.py` 中为 `app/research_web/datahub/{probe_mixin,local_readthrough_mixin,market_session_mixin,weekly_report_mixin,provider_http,host_protocol}.py` 登记精确回归映射，并在 `fingpt_harness/` 范围补入 `test_v2_lake_dq_and_readthrough.py`，不改变工作流拓扑、四路分片或 FinGPT 对比基线。

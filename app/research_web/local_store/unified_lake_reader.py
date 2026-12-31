@@ -9,6 +9,7 @@ from __future__ import annotations
 import bisect
 import json
 import math
+import os
 import re
 import sqlite3
 import threading
@@ -41,6 +42,23 @@ log = get_logger(__name__)
 
 _LAKE_SOURCE_TO_DATAHUB = _lake_common.LAKE_SOURCE_TO_DATAHUB
 apply_sqlite_perf_pragmas = _lake_common.apply_sqlite_perf_pragmas
+
+_DISK_USAGE_CACHE_TTL_SECONDS: float = 60.0
+_DISK_USAGE_FALLBACK_LOCK = threading.Lock()
+_BATCH_SQL_CHUNK_SIZE: int = 400
+
+_ASSET_COVERAGE_GROUPS: tuple[tuple[str, str, str], ...] = (
+    ("a_shares", "stock", "A股"),
+    ("csi_indices", "csi_index", "中证指数"),
+    ("cni_indices", "cni_index", "国证指数"),
+    ("sw_indices", "sw_index", "申万行业"),
+    ("cn_indices", "cn_index", "沪深北指数"),
+    ("etfs", "etf", "ETF"),
+    ("funds", "fund", "公募基金"),
+    ("bonds", "bond", "债券/可转债"),
+    ("overseas", "overseas", "港美及海外"),
+    ("derivatives", "derivatives", "期货与商品"),
+)
 
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 _CN_STOCK_VERIFIED_SOURCES = frozenset({"akshare", "baostock", "wind", "ext_finance_mcp"})
@@ -80,7 +98,8 @@ def _lake_asset_list_date(conn: sqlite3.Connection, symbol: str) -> str | None:
             "SELECT list_date FROM dim_assets WHERE symbol = ? LIMIT 1",
             (symbol,),
         ).fetchone()
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        log.debug("unified_lake_list_date_lookup_failed", symbol=symbol, error=str(exc))
         return None
     if not row or not row["list_date"]:
         return None
@@ -361,8 +380,8 @@ class UnifiedLakeReaderMixin:
                 self._lake_conns.discard(cached_conn)
             try:
                 cached_conn.close()
-            except sqlite3.Error:
-                pass
+            except sqlite3.Error as exc:
+                log.debug("unified_lake_conn_close_failed", error=str(exc))
 
     def _get_lake_ro(self) -> sqlite3.Connection | None:
         """Borrow a thread-local cached RO connection to the unified lake (auto-heals on inode change)."""
@@ -418,13 +437,13 @@ class UnifiedLakeReaderMixin:
         for conn in conns:
             try:
                 conn.close()
-            except sqlite3.Error:
-                pass
+            except sqlite3.Error as exc:
+                log.debug("unified_lake_conn_close_failed", error=str(exc))
 
     def __del__(self) -> None:
         try:
             self.close()
-        except Exception as exc:  # noqa: BLE001 - interpreter shutdown safety
+        except (sqlite3.Error, RuntimeError, AttributeError) as exc:
             log.debug("local_data_reader_del_cleanup_ignored", error=str(exc))
 
     @staticmethod
@@ -435,7 +454,8 @@ class UnifiedLakeReaderMixin:
                 (market,),
             ).fetchone()
             return row is not None
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            log.debug("unified_lake_calendar_check_failed", market=market, error=str(exc))
             return False
 
     @staticmethod
@@ -701,8 +721,12 @@ class UnifiedLakeReaderMixin:
                 gap_params,
             ).fetchall():
                 open_gap_dates.add(str(gr["missing_date"]))
-        except sqlite3.Error:
-            pass
+        except sqlite3.Error as exc:
+            log.debug(
+                "unified_lake_open_gaps_lookup_failed",
+                symbol=matched_lake_symbol,
+                error=str(exc),
+            )
 
         missing_set = set(open_gap_dates)
         if exp_dates:
@@ -1338,7 +1362,12 @@ class UnifiedLakeReaderMixin:
                         """,
                         c_params,
                     ).fetchall()
-                except sqlite3.Error:
+                except sqlite3.Error as exc:
+                    log.debug(
+                        "unified_lake_commodity_query_failed",
+                        symbol=canonical_sym,
+                        error=str(exc),
+                    )
                     return None
                 if not c_rows:
                     return None
@@ -1432,7 +1461,8 @@ class UnifiedLakeReaderMixin:
                     """,
                     sql_params,
                 ).fetchall()
-            except sqlite3.Error:
+            except sqlite3.Error as exc:
+                log.debug("unified_lake_derivatives_query_failed", symbol=sym, error=str(exc))
                 return None
             if not rows_db:
                 return None
@@ -1534,7 +1564,8 @@ class UnifiedLakeReaderMixin:
                     """,
                     sql_params,
                 ).fetchall()
-            except sqlite3.Error:
+            except sqlite3.Error as exc:
+                log.debug("unified_lake_bond_query_failed", symbol=raw_asset, error=str(exc))
                 return None
             if not rows_db:
                 return None
@@ -1638,7 +1669,8 @@ class UnifiedLakeReaderMixin:
                     """,
                     sql_params,
                 ).fetchall()
-            except sqlite3.Error:
+            except sqlite3.Error as exc:
+                log.debug("unified_lake_fund_query_failed", code=raw_code, error=str(exc))
                 return None
             if not rows_db:
                 return None
@@ -1703,6 +1735,212 @@ class UnifiedLakeReaderMixin:
             return LocalReadThroughPlan(status="complete", local_result=res, source=mapped_source)
 
         return None
+
+    @staticmethod
+    def _normalize_batch_symbol_candidates(raw_symbol: str) -> tuple[str, tuple[str, ...]]:
+        """Normalize a caller symbol and return `(canonical_symbol, lake_candidates)`."""
+        sym = str(raw_symbol or "").strip().upper()
+        if not sym:
+            return ("", ())
+        if "." not in sym and len(sym) == 6 and sym.isdigit():
+            if sym.startswith(("60", "68", "90", "51", "56", "58")):
+                sym = f"{sym}.SH"
+            elif sym.startswith(("00", "30", "20", "15", "16", "39")):
+                sym = f"{sym}.SZ"
+            elif sym.startswith(("92", "8", "4")):
+                sym = f"{sym}.BJ"
+        if re.fullmatch(r"(?:000[0-9]{3}|93[0-9]{4})\.SH", sym):
+            return (sym, (sym, f"{sym[:6]}.CSI"))
+        if re.fullmatch(r"(?:000[0-9]{3}|93[0-9]{4})\.CSI", sym):
+            return (sym, (sym, f"{sym[:6]}.SH"))
+        return (sym, (sym,))
+
+    def read_bars_batch(
+        self,
+        symbols: Sequence[str],
+        start_date: str | date | None = None,
+        end_date: str | date | None = None,
+        adjust: str = "qfq",
+        *,
+        as_of: str | datetime | None = None,
+        asset_types: Sequence[str] | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Batch read daily bars for multiple symbols using a single `WHERE symbol IN (...)` query.
+
+        Applies dynamic QFQ/HFQ adjustment from a single batched `adjustment_factors` query,
+        eliminating N+1 SQLite round-trips for multi-asset compare and portfolio workflows.
+        """
+        adj_mode = str(adjust or "none").strip().lower()
+        if adj_mode not in {"none", "qfq", "hfq"}:
+            raise ValueError(f"unsupported_adjustment:{adjust}")
+        if not symbols:
+            return {}
+
+        conn = self._get_lake_ro()
+        if conn is None:
+            return {}
+
+        requested_order: list[tuple[str, tuple[str, ...]]] = []
+        seen_req: set[str] = set()
+        all_candidates: list[str] = []
+        seen_cands: set[str] = set()
+        for raw_sym in symbols:
+            canonical, cands = self._normalize_batch_symbol_candidates(raw_sym)
+            if not canonical or canonical in seen_req:
+                continue
+            seen_req.add(canonical)
+            requested_order.append((canonical, cands))
+            for cand in cands:
+                if cand not in seen_cands:
+                    seen_cands.add(cand)
+                    all_candidates.append(cand)
+        if not all_candidates:
+            return {}
+
+        start_d = normalize_date_str(start_date) if start_date is not None else None
+        end_d = normalize_date_str(end_date) if end_date is not None else None
+        as_of_day: str | None = None
+        if as_of is not None:
+            if isinstance(as_of, datetime):
+                as_of_dt = parse_utc_datetime(as_of)
+                as_of_day = (
+                    as_of_dt.astimezone(_SHANGHAI_TZ).date().isoformat() if as_of_dt else None
+                )
+            elif isinstance(as_of, date):
+                as_of_day = as_of.isoformat()
+            else:
+                as_of_raw = str(as_of).strip()
+                if len(as_of_raw) == 10 and as_of_raw[4:5] == "-" and as_of_raw[7:8] == "-":
+                    as_of_day = normalize_date_str(as_of_raw)
+                else:
+                    as_of_dt = parse_utc_datetime(as_of_raw)
+                    as_of_day = (
+                        as_of_dt.astimezone(_SHANGHAI_TZ).date().isoformat()
+                        if as_of_dt is not None
+                        else normalize_date_str(as_of_raw)
+                    )
+
+        norm_types = (
+            tuple(str(t).strip().lower() for t in asset_types if str(t).strip())
+            if asset_types
+            else ()
+        )
+
+        bars_by_lake_sym: dict[str, list[dict[str, Any]]] = {}
+        try:
+            for idx in range(0, len(all_candidates), _BATCH_SQL_CHUNK_SIZE):
+                chunk = all_candidates[idx : idx + _BATCH_SQL_CHUNK_SIZE]
+                placeholders = ",".join("?" for _ in chunk)
+                clauses = [f"symbol IN ({placeholders})"]
+                sql_params: list[Any] = list(chunk)
+                if norm_types:
+                    type_ph = ",".join("?" for _ in norm_types)
+                    clauses.append(f"+asset_type IN ({type_ph})")
+                    sql_params.extend(norm_types)
+                if start_d is not None:
+                    clauses.append("trade_date >= ?")
+                    sql_params.append(start_d)
+                if end_d is not None:
+                    clauses.append("trade_date <= ?")
+                    sql_params.append(end_d)
+                if as_of_day is not None:
+                    clauses.append("available_at <= ?")
+                    sql_params.append(as_of_day)
+
+                rows_db = conn.execute(
+                    f"""
+                    SELECT symbol, trade_date, asset_type, open, high, low, close, preclose,
+                           volume, amount, turnover_rate_pct, pct_chg, pe_ttm, pb_mrq, ps_ttm,
+                           is_st, available_at, pit_basis, source
+                    FROM bars_daily_raw
+                    WHERE {' AND '.join(clauses)}
+                    ORDER BY symbol ASC, trade_date ASC
+                    """,
+                    sql_params,
+                ).fetchall()
+                for row in rows_db:
+                    row_dict = dict(row)
+                    lake_sym = str(row_dict["symbol"])
+                    bars_by_lake_sym.setdefault(lake_sym, []).append(row_dict)
+
+            if not bars_by_lake_sym:
+                return {}
+
+            factors_by_sym: dict[str, list[tuple[str, float, float]]] = {}
+            if adj_mode in {"qfq", "hfq"}:
+                matched_syms = list(bars_by_lake_sym.keys())
+                for idx in range(0, len(matched_syms), _BATCH_SQL_CHUNK_SIZE):
+                    f_chunk = matched_syms[idx : idx + _BATCH_SQL_CHUNK_SIZE]
+                    f_ph = ",".join("?" for _ in f_chunk)
+                    f_clauses = [f"symbol IN ({f_ph})"]
+                    f_params: list[Any] = list(f_chunk)
+                    if as_of_day is not None:
+                        f_clauses.append("available_at <= ?")
+                        f_params.append(as_of_day)
+                    fac_rows = conn.execute(
+                        f"""
+                        SELECT symbol, trade_date, adj_factor, cum_factor
+                        FROM adjustment_factors
+                        WHERE {' AND '.join(f_clauses)}
+                        ORDER BY symbol ASC, trade_date ASC
+                        """,
+                        f_params,
+                    ).fetchall()
+                    for fr in fac_rows:
+                        factors_by_sym.setdefault(str(fr["symbol"]), []).append(
+                            (
+                                str(fr["trade_date"]),
+                                float(fr["adj_factor"]),
+                                float(fr["cum_factor"]),
+                            )
+                        )
+        except sqlite3.Error as exc:
+            self._invalidate_lake_ro()
+            log.warning(
+                "unified_lake_batch_bars_failed",
+                symbol_count=len(requested_order),
+                error=str(exc),
+            )
+            return {}
+
+        out: dict[str, list[dict[str, Any]]] = {}
+        for req_sym, cands in requested_order:
+            matched_lake_sym = next((c for c in cands if c in bars_by_lake_sym), None)
+            if matched_lake_sym is None:
+                continue
+            raw_bars = bars_by_lake_sym[matched_lake_sym]
+            if adj_mode in {"qfq", "hfq"}:
+                adjusted = _lake_dynamic_adjust_rows(
+                    raw_bars,
+                    factors_by_sym.get(matched_lake_sym, []),
+                    adjust=adj_mode,
+                    as_of=as_of_day,
+                )
+            else:
+                adjusted = [{**b, "adjustment": "none"} for b in raw_bars]
+            if not adjusted:
+                continue
+            out[req_sym] = [
+                {
+                    "asset": req_sym,
+                    "date": str(b["trade_date"]),
+                    "open": b.get("open"),
+                    "high": b.get("high"),
+                    "low": b.get("low"),
+                    "close": b.get("close"),
+                    "volume": b.get("volume"),
+                    "turnover": b.get("amount"),
+                    "turnover_rate_pct": b.get("turnover_rate_pct"),
+                    "pct_chg": b.get("pct_chg"),
+                    "pe_ttm": b.get("pe_ttm"),
+                    "pb_mrq": b.get("pb_mrq"),
+                    "ps_ttm": b.get("ps_ttm"),
+                    "adjustment": b.get("adjustment", adj_mode),
+                    "source": _map_lake_source(str(b.get("source") or "")),
+                }
+                for b in adjusted
+            ]
+        return out
 
     # ------------------------------------------------------------------
     # Option-A Unified Lake Status & Gaps (for DataHub Center UI / API)
@@ -1774,8 +2012,8 @@ class UnifiedLakeReaderMixin:
                     for plist in sorted(launch_dir.glob("com.rwb.pit-lake.*.plist")):
                         if plist.is_file():
                             launchd_jobs.append(plist.stem)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    log.debug("unified_lake_launchd_scan_failed", error=str(exc))
             log_dir = home / ".research-workbench" / "logs" / "pit-lake"
             if log_dir.is_dir():
                 try:
@@ -1783,8 +2021,8 @@ class UnifiedLakeReaderMixin:
                         if lf.is_file():
                             mtime = datetime.fromtimestamp(lf.stat().st_mtime, tz=UTC)
                             latest_ts_candidates.append(mtime.isoformat(timespec="seconds"))
-                except OSError:
-                    pass
+                except OSError as exc:
+                    log.debug("unified_lake_scheduler_log_scan_failed", error=str(exc))
 
         last_tick_at = max(latest_ts_candidates) if latest_ts_candidates else None
         active = bool(launchd_jobs or in_flight_tasks > 0 or last_tick_at)
@@ -1815,9 +2053,251 @@ class UnifiedLakeReaderMixin:
                         total += int(entry.stat().st_size)
                     except OSError:
                         continue
-        except OSError:
+        except OSError as exc:
+            log.debug("unified_lake_dir_size_scan_failed", path=str(path), error=str(exc))
             return total
         return total
+
+    def _disk_usage_cache_key(self, db_path: Path) -> tuple[str, int, int, int, int]:
+        """Build a write-sensitive cache key from `lake_root` plus SQLite main & WAL stat."""
+        root_key = str(self.lake_root) if self.lake_root is not None else ""
+        db_mtime_ns = 0
+        db_size = 0
+        wal_mtime_ns = 0
+        wal_size = 0
+        try:
+            st = os.stat(db_path)
+            db_mtime_ns = int(st.st_mtime_ns)
+            db_size = int(st.st_size)
+        except OSError as exc:
+            log.debug("unified_lake_db_stat_failed", path=str(db_path), error=str(exc))
+        wal_path = Path(f"{db_path}-wal")
+        try:
+            if wal_path.is_file():
+                wst = os.stat(wal_path)
+                wal_mtime_ns = int(wst.st_mtime_ns)
+                wal_size = int(wst.st_size)
+        except OSError as exc:
+            log.debug("unified_lake_wal_stat_failed", path=str(wal_path), error=str(exc))
+        return (root_key, db_mtime_ns, db_size, wal_mtime_ns, wal_size)
+
+    def _compute_disk_usage_cached(self, db_path: Path) -> dict[str, int]:
+        """Compute disk usage with a 60s TTL cache auto-invalidated on DB/WAL writes."""
+        if self.lake_root is None:
+            return {}
+        now_ts = _utc_now(self.clock).timestamp()
+        cache_key = self._disk_usage_cache_key(db_path)
+        lock = getattr(self, "_lake_conns_lock", _DISK_USAGE_FALLBACK_LOCK)
+        with lock:
+            entry = getattr(self, "_disk_usage_cache_entry", None)
+            if (
+                entry is not None
+                and entry[0] == cache_key
+                and 0.0 <= (now_ts - entry[1]) < _DISK_USAGE_CACHE_TTL_SECONDS
+            ):
+                return dict(entry[2])
+
+        lake_dir = self.lake_root / "lake"
+        try:
+            catalog_bytes = int(db_path.stat().st_size) if db_path.is_file() else 0
+        except OSError as exc:
+            log.debug("unified_lake_catalog_stat_failed", path=str(db_path), error=str(exc))
+            catalog_bytes = 0
+        partitions_bytes = (
+            self._safe_dir_bytes(lake_dir / "bronze")
+            + self._safe_dir_bytes(lake_dir / "silver")
+            + self._safe_dir_bytes(lake_dir / "gold")
+        )
+        originals_bytes = self._safe_dir_bytes(lake_dir / "snapshots")
+        usage = {
+            "originals_bytes": originals_bytes,
+            "partitions_bytes": partitions_bytes,
+            "catalog_bytes": catalog_bytes,
+            "staging_bytes": 0,
+            "total_bytes": catalog_bytes + partitions_bytes + originals_bytes,
+        }
+        with lock:
+            self._disk_usage_cache_entry = (cache_key, now_ts, dict(usage))
+        return usage
+
+    @staticmethod
+    def _classify_dim_asset_group(asset_type: str, exchange: str) -> str:
+        atype = str(asset_type or "").strip().lower()
+        exch = str(exchange or "").strip().upper()
+        if atype == "sw1" or exch == "SI":
+            return "sw_indices"
+        if atype == "etf":
+            return "etfs"
+        if atype == "fund" or exch == "OF":
+            return "funds"
+        if atype == "bond":
+            return "bonds"
+        if atype in {"hk_stock", "us_stock", "global_index"} or exch in {"HK", "US", "HI", "GI"}:
+            return "overseas"
+        if atype in {"futures", "derivatives", "commodity"} or exch in {
+            "FUT",
+            "SGE",
+            "SHF",
+            "SHFE",
+            "DCE",
+            "CZC",
+            "CZCE",
+            "CFE",
+            "CFFEX",
+            "INE",
+            "GFEX",
+            "CMX",
+            "NYM",
+            "IPE",
+            "LME",
+        }:
+            return "derivatives"
+        if atype in {"index", "benchmark"}:
+            if exch in {"CSI", "HUAZHENG"}:
+                return "csi_indices"
+            if exch in {"CNI", "SSI"}:
+                return "cni_indices"
+            return "cn_indices"
+        if atype == "stock":
+            return "a_shares"
+        return "derivatives"
+
+    @staticmethod
+    def _bars_date_bounds_for_types(
+        conn: sqlite3.Connection, bar_types: Sequence[str]
+    ) -> tuple[str | None, str | None]:
+        """O(log N) covering-index MIN/MAX seeks on `bars_daily_raw(asset_type, trade_date)`."""
+        min_dates: list[str] = []
+        max_dates: list[str] = []
+        for btype in bar_types:
+            try:
+                mn_row = conn.execute(
+                    "SELECT MIN(trade_date) AS d FROM bars_daily_raw WHERE asset_type = ?",
+                    (btype,),
+                ).fetchone()
+                mx_row = conn.execute(
+                    "SELECT MAX(trade_date) AS d FROM bars_daily_raw WHERE asset_type = ?",
+                    (btype,),
+                ).fetchone()
+            except sqlite3.Error as exc:
+                log.debug("unified_lake_bar_bounds_seek_failed", asset_type=btype, error=str(exc))
+                continue
+            if mn_row and mn_row["d"]:
+                min_dates.append(str(mn_row["d"]))
+            if mx_row and mx_row["d"]:
+                max_dates.append(str(mx_row["d"]))
+        return (min(min_dates) if min_dates else None, max(max_dates) if max_dates else None)
+
+    def _compute_asset_coverage_summary(
+        self,
+        conn: sqlite3.Connection,
+        catalog_bounds: dict[str, tuple[str | None, str | None]],
+    ) -> list[dict[str, Any]]:
+        """Group `dim_assets` counts & fast indexed date bounds into ordered coverage buckets."""
+        try:
+            dim_rows = conn.execute("""
+                SELECT asset_type, exchange,
+                       COUNT(*) AS cnt,
+                       MIN(NULLIF(list_date, '')) AS min_list_date,
+                       MIN(NULLIF(as_of_date, '')) AS min_as_of_date,
+                       MAX(NULLIF(as_of_date, '')) AS max_as_of_date
+                FROM dim_assets
+                GROUP BY asset_type, exchange
+                """).fetchall()
+        except sqlite3.Error as exc:
+            log.debug("unified_lake_asset_coverage_query_failed", error=str(exc))
+            return []
+
+        if not dim_rows:
+            return []
+
+        buckets: dict[str, dict[str, Any]] = {}
+        for r in dim_rows:
+            cnt = int(r["cnt"] or 0)
+            if cnt <= 0:
+                continue
+            grp = self._classify_dim_asset_group(
+                str(r["asset_type"] or ""), str(r["exchange"] or "")
+            )
+            entry = buckets.setdefault(
+                grp,
+                {
+                    "count": 0,
+                    "min_list_dates": [],
+                    "min_as_of_dates": [],
+                    "max_as_of_dates": [],
+                },
+            )
+            entry["count"] += cnt
+            if r["min_list_date"]:
+                entry["min_list_dates"].append(str(r["min_list_date"])[:10])
+            if r["min_as_of_date"]:
+                entry["min_as_of_dates"].append(str(r["min_as_of_date"])[:10])
+            if r["max_as_of_date"]:
+                entry["max_as_of_dates"].append(str(r["max_as_of_date"])[:10])
+
+        bar_type_map: dict[str, tuple[str, ...]] = {
+            "a_shares": ("stock",),
+            "csi_indices": ("benchmark", "index"),
+            "cni_indices": ("benchmark", "index"),
+            "cn_indices": ("benchmark", "index"),
+            "sw_indices": ("sw1",),
+            "etfs": ("etf",),
+            "overseas": ("hk_stock", "us_stock", "global_index"),
+            "derivatives": ("commodity", "futures"),
+        }
+        catalog_table_map: dict[str, str] = {
+            "funds": "fund_records_pit",
+            "bonds": "bond_daily_raw",
+            "derivatives": "derivatives_daily_raw",
+        }
+        bar_bounds_cache: dict[tuple[str, ...], tuple[str | None, str | None]] = {}
+
+        summary: list[dict[str, Any]] = []
+        for key, asset_type_code, label in _ASSET_COVERAGE_GROUPS:
+            bucket = buckets.get(key)
+            if not bucket or bucket["count"] <= 0:
+                continue
+            min_candidates: list[str] = []
+            max_candidates: list[str] = []
+
+            bar_types = bar_type_map.get(key)
+            if bar_types:
+                if bar_types not in bar_bounds_cache:
+                    bar_bounds_cache[bar_types] = self._bars_date_bounds_for_types(conn, bar_types)
+                b_min, b_max = bar_bounds_cache[bar_types]
+                if b_min:
+                    min_candidates.append(b_min)
+                if b_max:
+                    max_candidates.append(b_max)
+
+            cat_tbl = catalog_table_map.get(key)
+            if cat_tbl and cat_tbl in catalog_bounds:
+                c_min, c_max = catalog_bounds[cat_tbl]
+                if c_min:
+                    min_candidates.append(c_min)
+                if c_max:
+                    max_candidates.append(c_max)
+
+            if not min_candidates:
+                if bucket["min_list_dates"]:
+                    min_candidates.append(min(bucket["min_list_dates"]))
+                elif bucket["min_as_of_dates"]:
+                    min_candidates.append(min(bucket["min_as_of_dates"]))
+            if not max_candidates and bucket["max_as_of_dates"]:
+                max_candidates.append(max(bucket["max_as_of_dates"]))
+
+            summary.append(
+                {
+                    "key": key,
+                    "asset_type": asset_type_code,
+                    "label": label,
+                    "count": bucket["count"],
+                    "min_date": min(min_candidates) if min_candidates else None,
+                    "max_date": max(max_candidates) if max_candidates else None,
+                }
+            )
+        return summary
 
     def unified_lake_status_summary(
         self, *, include_disk_usage: bool = True
@@ -1835,7 +2315,12 @@ class UnifiedLakeReaderMixin:
             )
             workdisk_dict = wd.to_dict()
             workdisk_dict["manifest_store_id"] = "option_a_unified_lake_v2"
-        except (LocalStoreError, OSError):
+        except (LocalStoreError, OSError) as exc:
+            log.warning(
+                "unified_lake_workdisk_verify_failed",
+                path=str(self.lake_root),
+                error=str(exc),
+            )
             workdisk_dict = {
                 "root": str(self.lake_root),
                 "exists": self.lake_root.exists(),
@@ -1846,6 +2331,7 @@ class UnifiedLakeReaderMixin:
         datasets: list[dict[str, Any]] = []
         watermarks: list[dict[str, Any]] = []
         recent_runs: list[dict[str, Any]] = []
+        catalog_bounds: dict[str, tuple[str | None, str | None]] = {}
         open_gaps_count = 0
         originals_summary: dict[str, Any] = {
             "count": 0,
@@ -1873,6 +2359,10 @@ class UnifiedLakeReaderMixin:
                 layer = str(r["layer"] or "bronze")
                 pit_req = int(r["pit_required"] or 0)
                 updated_at = str(r["updated_at"] or "")
+                catalog_bounds[tname] = (
+                    str(r["min_date"])[:10] if r["min_date"] else None,
+                    str(r["max_date"])[:10] if r["max_date"] else None,
+                )
                 datasets.append(
                     {
                         "dataset_id": tname,
@@ -1988,23 +2478,11 @@ class UnifiedLakeReaderMixin:
             log.debug("unified_lake_status_query_failed", error=str(exc))
             return None
 
-        disk_usage: dict[str, int] = {}
-        if include_disk_usage:
-            lake_dir = self.lake_root / "lake"
-            catalog_bytes = int(db_path.stat().st_size) if db_path.is_file() else 0
-            partitions_bytes = (
-                self._safe_dir_bytes(lake_dir / "bronze")
-                + self._safe_dir_bytes(lake_dir / "silver")
-                + self._safe_dir_bytes(lake_dir / "gold")
-            )
-            originals_bytes = self._safe_dir_bytes(lake_dir / "snapshots")
-            disk_usage = {
-                "originals_bytes": originals_bytes,
-                "partitions_bytes": partitions_bytes,
-                "catalog_bytes": catalog_bytes,
-                "staging_bytes": 0,
-                "total_bytes": catalog_bytes + partitions_bytes + originals_bytes,
-            }
+        asset_coverage_summary = self._compute_asset_coverage_summary(conn, catalog_bounds)
+
+        disk_usage: dict[str, int] = (
+            self._compute_disk_usage_cached(db_path) if include_disk_usage else {}
+        )
 
         scheduler_info = self._detect_external_pit_scheduler(
             self.lake_root,
@@ -2022,6 +2500,7 @@ class UnifiedLakeReaderMixin:
             "open_gaps_count": open_gaps_count,
             "originals": originals_summary,
             "disk_usage": disk_usage,
+            "asset_coverage_summary": asset_coverage_summary,
             "scheduler": scheduler_info,
         }
 

@@ -2,24 +2,24 @@
 .conversation-action-menu {
   position: fixed;
   z-index: 90;
-  top: var(--menu-top, 8px);
-  left: var(--menu-left, 8px);
+  top: var(--menu-top, var(--space-2));
+  left: var(--menu-left, var(--space-2));
   display: block;
   box-sizing: border-box;
-  width: 208px;
-  max-width: calc(100vw - 16px);
-  max-height: calc(100dvh - 16px);
+  width: 13rem;
+  max-width: calc(100vw - var(--space-4));
+  max-height: calc(100dvh - var(--space-4));
   margin: 0;
-  padding: 5px;
+  padding: var(--space-1);
   overflow: visible;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 14%), 0 2px 6px rgb(0 0 0 / 6%);
+  box-shadow: var(--shadow-lg);
 }
 .conversation-action-menu .session-menu-items {
-  max-height: calc(100dvh - 28px);
+  max-height: calc(100dvh - var(--space-7));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -28,15 +28,15 @@
   display: flex;
   box-sizing: border-box;
   align-items: center;
-  gap: 9px;
+  gap: var(--space-2);
   width: 100%;
   min-width: 0;
-  min-height: 32px;
-  height: 32px;
+  min-height: var(--space-8);
+  height: var(--space-8);
   margin: 0;
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -55,9 +55,9 @@
   white-space: nowrap;
 }
 .conversation-action-menu .ui-icon {
-  flex: 0 0 16px;
-  width: 16px;
-  height: 16px;
+  flex: 0 0 var(--space-4);
+  width: var(--space-4);
+  height: var(--space-4);
 }
 .conversation-action-menu button:hover:not(:disabled),
 .conversation-action-menu a[role="menuitem"]:hover,
@@ -72,19 +72,19 @@
 .conversation-action-menu button:disabled { color: var(--muted); opacity: .6; cursor: not-allowed; }
 .conversation-action-menu button.danger-item { color: var(--danger); }
 .conversation-action-menu button.danger-item:disabled { color: var(--muted); }
-.conversation-menu-separator { height: 1px; margin: 4px 3px; background: var(--line); }
-.conversation-menu-empty { margin: 0; padding: 12px 8px; color: var(--muted); font-size: var(--text-md); }
-.conversation-action-menu .menu-reason { margin: 5px 8px; font-size: var(--text-xs); }
+.conversation-menu-separator { height: 1px; margin: var(--space-1) 3px; background: var(--line); }
+.conversation-menu-empty { margin: 0; padding: var(--space-3) var(--space-2); color: var(--muted); font-size: var(--text-md); }
+.conversation-action-menu .menu-reason { margin: var(--space-1) var(--space-2); font-size: var(--text-xs); }
 .conversation-action-menu.session-project-menu {
   z-index: 91;
-  width: var(--project-menu-width, 232px);
-  max-height: calc(100dvh - var(--menu-top, 8px) - 8px);
+  width: var(--project-menu-width, 14.5rem);
+  max-height: calc(100dvh - var(--menu-top, var(--space-2)) - var(--space-2));
   display: flex;
   flex-direction: column;
 }
 .session-project-menu-list {
   min-height: 0;
-  max-height: min(280px, calc(100dvh - 72px));
+  max-height: min(17.5rem, calc(100dvh - 4.5rem));
   overflow-y: auto;
   overscroll-behavior: contain;
 }

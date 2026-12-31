@@ -74,9 +74,13 @@ export {
   buildTriageNotifications,
   classifyQualityIssues,
   computeRoutingDiff,
+  countActionableQualityIssues,
+  formatShanghaiTimestamp,
+  isActionableQualityIssue,
   sanitizeSecretDisplay,
 } from './datahub-center/model';
 export type {
+  AssetCoverageSummaryItem,
   AuditLogEntry,
   CatalogResponseData,
   CorrectionRegistryEvent,
@@ -87,6 +91,7 @@ export type {
   LocalStoreStatusData,
   NotificationSeverity,
   QualityIssueItem,
+  QualityIssueKind,
   ResearchObjectCategoryId,
   RoutingDiffEntry,
   RoutingPolicyRule,

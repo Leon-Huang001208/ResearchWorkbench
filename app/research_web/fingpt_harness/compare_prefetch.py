@@ -2953,9 +2953,148 @@ async def run_compare_prefetch(
             )
         return sym, parsed
 
+    # Batch read-through from Option-A local lake when prefetching multiple CN A-share/index symbols
+    # (eliminates N+1 SQLite queries while preserving exact output schema and per-symbol fallback).
+    prefetched_lake_bars: dict[str, tuple[dict[str, dict[str, Any]], dict[str, Any], str]] = {}
+    prefetched_lake_benchmark: tuple[dict[str, dict[str, Any]], dict[str, Any], str] | None = None
+
+    def _lake_batch_rows_cover_window(rows: list[dict[str, Any]]) -> bool:
+        present = [d for row in rows if (d := _extract_date_str(row)) and d <= cutoff_str]
+        if len(present) < 2:
+            return False
+        try:
+            first_dt = date.fromisoformat(min(present))
+            last_dt = date.fromisoformat(max(present))
+        except ValueError:
+            return False
+        if (kline_end_dt - last_dt).days > 10:
+            return False
+        return not (span_days > 20 and (first_dt - start_dt).days > 14 and len(present) < 10)
+
+    async def _try_batch_prefetch_cn_lake() -> None:
+        nonlocal prefetched_lake_benchmark
+        from ..tenant_policy import local_data_bridge_required
+
+        if local_data_bridge_required():
+            return
+        local_reader = getattr(datahub, "local_reader", None) or getattr(
+            research_service, "local_reader", None
+        )
+        batch_fn = getattr(local_reader, "read_bars_batch", None)
+        if (
+            local_reader is None
+            or not callable(batch_fn)
+            or not getattr(local_reader, "enabled", True)
+        ):
+            return
+
+        cn_stock_targets = [
+            t for t in targets if t["market"] == "CN" and t["asset_type"] == "stock"
+        ]
+        cn_index_targets = [
+            t for t in targets if t["market"] == "CN" and t["asset_type"] == "index"
+        ]
+        bm_is_cn_index = bool(
+            requested_benchmark
+            and requested_benchmark.endswith((".SH", ".SZ", ".BJ", ".CSI", ".CNI", ".SI"))
+        )
+        total_eligible = (
+            len(cn_stock_targets) + len(cn_index_targets) + (1 if bm_is_cn_index else 0)
+        )
+        if total_eligible < 2:
+            return
+
+        lake_as_of = cutoff_str if is_historical_pit else None
+        try:
+            if cn_stock_targets:
+                stock_syms = [t["symbol"] for t in cn_stock_targets]
+                stock_batch = await asyncio.to_thread(
+                    batch_fn,
+                    stock_syms,
+                    start_str,
+                    kline_end_str,
+                    adjust="qfq",
+                    as_of=lake_as_of,
+                    asset_types=("stock",),
+                )
+                if isinstance(stock_batch, dict):
+                    for target in cn_stock_targets:
+                        sym = target["symbol"]
+                        rows = stock_batch.get(sym)
+                        if isinstance(rows, list) and _lake_batch_rows_cover_window(rows):
+                            bmap: dict[str, dict[str, Any]] = {}
+                            bmeta: dict[str, Any] = {}
+                            _collect_bars_from_rows(rows, bmap, bmeta)
+                            if bmap:
+                                prov = str(rows[-1].get("source") or "unified_lake")
+                                _record_source(
+                                    f"{target['name']}({sym}) 日线行情 ({start_str}~{kline_end_str})",
+                                    prov,
+                                    "",
+                                    f"{len(bmap)} 个交易日",
+                                )
+                                prefetched_lake_bars[sym] = (bmap, bmeta, prov)
+
+            index_syms: list[str] = [t["symbol"] for t in cn_index_targets]
+            if bm_is_cn_index and requested_benchmark and requested_benchmark not in index_syms:
+                index_syms.append(requested_benchmark)
+            if index_syms:
+                idx_batch = await asyncio.to_thread(
+                    batch_fn,
+                    index_syms,
+                    start_str,
+                    kline_end_str,
+                    adjust="none",
+                    as_of=lake_as_of,
+                    asset_types=("benchmark", "sw1", "global_index", "index"),
+                )
+                if isinstance(idx_batch, dict):
+                    for target in cn_index_targets:
+                        sym = target["symbol"]
+                        rows = idx_batch.get(sym)
+                        if isinstance(rows, list) and _lake_batch_rows_cover_window(rows):
+                            bmap = {}
+                            bmeta = {}
+                            _collect_bars_from_rows(rows, bmap, bmeta)
+                            if bmap:
+                                prov = str(rows[-1].get("source") or "unified_lake")
+                                _record_source(
+                                    f"{target['name']}({sym}) 指数日线 ({start_str}~{kline_end_str})",
+                                    prov,
+                                    "",
+                                    f"{len(bmap)} 个交易日",
+                                )
+                                prefetched_lake_bars[sym] = (bmap, bmeta, prov)
+                    if bm_is_cn_index and requested_benchmark:
+                        bm_rows = idx_batch.get(requested_benchmark)
+                        if isinstance(bm_rows, list) and _lake_batch_rows_cover_window(bm_rows):
+                            bm_map: dict[str, dict[str, Any]] = {}
+                            bm_meta: dict[str, Any] = {}
+                            _collect_bars_from_rows(bm_rows, bm_map, bm_meta)
+                            if bm_map:
+                                bm_name = _BENCHMARK_DISPLAY_NAMES.get(
+                                    requested_benchmark, requested_benchmark
+                                )
+                                prov = str(bm_rows[-1].get("source") or "unified_lake")
+                                _record_source(
+                                    f"{bm_name}({requested_benchmark}) 指数日线 ({start_str}~{kline_end_str})",
+                                    prov,
+                                    "",
+                                    f"{len(bm_map)} 个交易日",
+                                )
+                                prefetched_lake_benchmark = (bm_map, bm_meta, prov)
+        except (OSError, ValueError, TypeError, RuntimeError) as exc:
+            log.warning("compare_prefetch_lake_batch_failed", error=str(exc))
+
+    await _try_batch_prefetch_cn_lake()
+
     async def _fetch_kline_guarded(
         target: dict[str, Any],
     ) -> tuple[str, dict[str, dict[str, Any]], dict[str, Any], str]:
+        sym = target["symbol"]
+        if sym in prefetched_lake_bars:
+            bmap, bmeta, prov = prefetched_lake_bars[sym]
+            return sym, bmap, bmeta, prov
         if target["market"] == "CN" and target["asset_type"] in {"stock", "index", "etf"}:
             async with cn_market_sem:
                 return await _fetch_kline(target)
@@ -2964,6 +3103,8 @@ async def run_compare_prefetch(
     async def _fetch_benchmark_guarded() -> tuple[dict[str, dict[str, Any]], dict[str, Any], str]:
         if not requested_benchmark:
             return {}, {}, ""
+        if prefetched_lake_benchmark is not None:
+            return prefetched_lake_benchmark
         bm_name = _BENCHMARK_DISPLAY_NAMES.get(requested_benchmark, requested_benchmark)
         if requested_benchmark.endswith((".SH", ".SZ", ".BJ")):
             async with cn_market_sem:
