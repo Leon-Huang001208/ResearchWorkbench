@@ -705,6 +705,38 @@ class ModelTierRouter:
         }
 
 
+_default_finops_lock = threading.Lock()
+_default_semantic_cache: SemanticResponseCache | None = None
+_default_model_tier_router: ModelTierRouter | None = None
+
+
+def get_semantic_cache() -> SemanticResponseCache:
+    """Return the process-wide default `SemanticResponseCache`."""
+    global _default_semantic_cache
+    with _default_finops_lock:
+        if _default_semantic_cache is None:
+            _default_semantic_cache = SemanticResponseCache()
+        return _default_semantic_cache
+
+
+def get_model_tier_router() -> ModelTierRouter:
+    """Return the process-wide default `ModelTierRouter`."""
+    global _default_model_tier_router
+    with _default_finops_lock:
+        if _default_model_tier_router is None:
+            _default_model_tier_router = ModelTierRouter()
+        return _default_model_tier_router
+
+
+def reset_finops_runtime() -> tuple[SemanticResponseCache, ModelTierRouter]:
+    """Replace and return fresh default FinOps cache and router instances (for tests)."""
+    global _default_semantic_cache, _default_model_tier_router
+    with _default_finops_lock:
+        _default_semantic_cache = SemanticResponseCache()
+        _default_model_tier_router = ModelTierRouter()
+        return _default_semantic_cache, _default_model_tier_router
+
+
 __all__ = [
     "DEFAULT_TIER_PROFILES",
     "CacheEntry",
@@ -719,5 +751,8 @@ __all__ = [
     "compute_context_digest",
     "compute_prompt_hash",
     "estimate_tokens_from_chars",
+    "get_model_tier_router",
+    "get_semantic_cache",
     "normalize_prompt_text",
+    "reset_finops_runtime",
 ]

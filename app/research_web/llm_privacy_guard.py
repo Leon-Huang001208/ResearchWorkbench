@@ -9,7 +9,9 @@ Guarantees zero raw secret leakage into `RedactionReport` or structured logs.
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from core.observability import get_logger
@@ -237,8 +239,106 @@ def redact_payload_mapping(
     return redacted_obj, report
 
 
+class LlmPrivacyGuard:
+    """Thread-safe outbound LLM privacy guard with live zero-secret audit counters."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._total_calls = 0
+        self._redacted_calls = 0
+        self._total_redactions = 0
+        self._counts_by_category: dict[str, int] = {}
+        self._last_redacted_at_utc: str | None = None
+
+    def _record_report(self, report: RedactionReport) -> None:
+        with self._lock:
+            self._total_calls += 1
+            if report.redacted:
+                self._redacted_calls += 1
+                self._total_redactions += report.total_redactions
+                for cat, cnt in report.counts_by_category.items():
+                    self._counts_by_category[cat] = self._counts_by_category.get(cat, 0) + cnt
+                self._last_redacted_at_utc = datetime.now(UTC).isoformat()
+
+    def redact_text(
+        self,
+        text: str,
+        *,
+        redact_amounts: bool = False,
+        redact_account_ids: bool = True,
+    ) -> tuple[str, RedactionReport]:
+        """Redact a single outbound text string and increment audit counters."""
+        redacted, report = redact_outbound_llm_payload(
+            text,
+            redact_amounts=redact_amounts,
+            redact_account_ids=redact_account_ids,
+        )
+        self._record_report(report)
+        return redacted, report
+
+    def redact_mapping(
+        self,
+        payload: Any,
+        *,
+        redact_amounts: bool = False,
+        redact_account_ids: bool = True,
+    ) -> tuple[Any, RedactionReport]:
+        """Recursively redact a JSON-like mapping/list payload and increment audit counters."""
+        redacted, report = redact_payload_mapping(
+            payload,
+            redact_amounts=redact_amounts,
+            redact_account_ids=redact_account_ids,
+        )
+        self._record_report(report)
+        return redacted, report
+
+    def audit_stats(self) -> dict[str, Any]:
+        """Return cumulative zero-secret redaction audit telemetry."""
+        with self._lock:
+            return {
+                "total_calls": self._total_calls,
+                "redacted_calls": self._redacted_calls,
+                "total_redactions": self._total_redactions,
+                "counts_by_category": dict(sorted(self._counts_by_category.items())),
+                "last_redacted_at_utc": self._last_redacted_at_utc,
+            }
+
+    def reset_stats(self) -> None:
+        """Reset audit counters (for tests)."""
+        with self._lock:
+            self._total_calls = 0
+            self._redacted_calls = 0
+            self._total_redactions = 0
+            self._counts_by_category.clear()
+            self._last_redacted_at_utc = None
+
+
+_default_guard_lock = threading.Lock()
+_default_guard: LlmPrivacyGuard | None = None
+
+
+def get_llm_privacy_guard() -> LlmPrivacyGuard:
+    """Return the process-wide default `LlmPrivacyGuard` instance."""
+    global _default_guard
+    with _default_guard_lock:
+        if _default_guard is None:
+            _default_guard = LlmPrivacyGuard()
+        return _default_guard
+
+
+def reset_llm_privacy_guard() -> LlmPrivacyGuard:
+    """Replace and return a fresh default `LlmPrivacyGuard` (for tests)."""
+    global _default_guard
+    with _default_guard_lock:
+        _default_guard = LlmPrivacyGuard()
+        return _default_guard
+
+
 __all__ = [
+    "LlmPrivacyGuard",
     "RedactionReport",
+    "get_llm_privacy_guard",
     "redact_outbound_llm_payload",
     "redact_payload_mapping",
+    "reset_llm_privacy_guard",
 ]

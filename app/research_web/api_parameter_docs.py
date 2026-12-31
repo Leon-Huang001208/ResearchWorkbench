@@ -567,6 +567,48 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
         "/api/research/platform-v3/cutover/fallback/",
         "目标模块标识（如 knowledge、capabilities、scheduler）",
     ),
+    (
+        "query",
+        "workspace_id",
+        "/api/research/platform/finops/summary",
+        "可选工作区 ID 筛选；指定时返回该工作区的 LLM 成本账本与预算护栏状态",
+    ),
+    (
+        "query",
+        "since_utc",
+        "/api/research/platform/analytics/funnel",
+        "可选统计起始时间（ISO 8601 UTC 时间戳，含该时刻）",
+    ),
+    (
+        "query",
+        "until_utc",
+        "/api/research/platform/analytics/funnel",
+        "可选统计截止时间（ISO 8601 UTC 时间戳，含该时刻）",
+    ),
+    (
+        "query",
+        "limit",
+        "/api/research/platform/analytics/funnel",
+        "零结果检索与失败工具排行榜返回条数上限（1–100，默认 10）",
+    ),
+    (
+        "query",
+        "event_type",
+        "/api/research/platform/events/stats",
+        "可选领域事件类型筛选（如 lake.sync.completed、report.published、watchlist.updated、account.offboarded）",
+    ),
+    (
+        "query",
+        "limit",
+        "/api/research/platform/events/stats",
+        "返回的近期领域事件条数上限（0–256，默认 20）",
+    ),
+    (
+        "query",
+        "lane",
+        "/api/research/platform/backpressure/status",
+        "可选背压限流通道名称筛选（如 export、backtest、probe）；省略时返回全部通道状态",
+    ),
 )
 
 

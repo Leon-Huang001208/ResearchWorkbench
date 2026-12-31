@@ -21,7 +21,7 @@ import sqlite3
 import stat
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import closing, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
@@ -568,6 +568,14 @@ class ShareLinkStore:
                             "resource_id": resource_id,
                             "read_only": True,
                             "watermark_label": watermark_label,
+                            "viewer_watermark": {
+                                "label": watermark_label or f"只读分享 · {created_by}",
+                                "created_by": created_by,
+                                "link_id": db_link_id,
+                                "read_only": True,
+                                "verified_at": _iso_from_ts(ts),
+                                "expires_at": _iso_from_ts(float(expires_at)),
+                            },
                             "snapshot": json.loads(snapshot_json),
                             "snapshot_hash": snapshot_hash,
                             "created_by": created_by,
@@ -630,6 +638,175 @@ class ShareLinkStore:
             "revoked_at": _iso_from_ts(float(row[3]) if already_revoked else ts),
             "revoked_by": clean_actor,
             "already_revoked": already_revoked,
+        }
+
+    def _row_to_meta(self, row: tuple[Any, ...], *, now_ts: float) -> dict[str, Any]:
+        (
+            link_id,
+            resource_kind,
+            resource_id,
+            snapshot_hash,
+            created_by,
+            created_at,
+            expires_at,
+            ttl_seconds,
+            watermark_label,
+            read_only,
+            revoked_at,
+            revoked_by,
+            revoke_reason,
+        ) = row
+        is_revoked = revoked_at is not None
+        is_expired = now_ts >= float(expires_at)
+        status = "revoked" if is_revoked else ("expired" if is_expired else "active")
+        return {
+            "link_id": str(link_id),
+            "resource_kind": str(resource_kind),
+            "resource_id": str(resource_id),
+            "snapshot_hash": str(snapshot_hash),
+            "created_by": str(created_by),
+            "created_at": _iso_from_ts(float(created_at)),
+            "expires_at": _iso_from_ts(float(expires_at)),
+            "ttl_seconds": int(ttl_seconds),
+            "watermark_label": watermark_label,
+            "read_only": bool(read_only),
+            "revoked": is_revoked,
+            "revoked_at": _iso_from_ts(float(revoked_at)) if revoked_at is not None else None,
+            "revoked_by": revoked_by,
+            "revoke_reason": revoke_reason,
+            "expired": is_expired,
+            "status": status,
+        }
+
+    def get_link_meta(self, link_id: str, *, now: float | None = None) -> dict[str, Any]:
+        """Return non-secret metadata for a single share link, raising 404 if absent."""
+        clean_id = _clean_short_str(link_id, field="link_id", max_len=64)
+        now_ts = float(now if now is not None else self._clock())
+        with self._db(write=False) as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    link_id, resource_kind, resource_id, snapshot_hash,
+                    created_by, created_at, expires_at, ttl_seconds,
+                    watermark_label, read_only, revoked_at, revoked_by, revoke_reason
+                FROM share_links
+                WHERE link_id = ?
+                """,
+                (clean_id,),
+            ).fetchone()
+        if row is None:
+            raise ShareLinkError("分享链接不存在", "share_link_not_found", 404)
+        return self._row_to_meta(row, now_ts=now_ts)
+
+    def list_links(
+        self,
+        *,
+        created_by: str | None = None,
+        resource_kind: str | None = None,
+        resource_id: str | None = None,
+        include_revoked: bool = True,
+        include_expired: bool = True,
+        limit: int = 100,
+        now: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """List share link metadata newest-first without exposing raw tokens or secrets."""
+        bounded = max(1, min(int(limit), 500))
+        now_ts = float(now if now is not None else self._clock())
+        clauses: list[str] = []
+        params: list[Any] = []
+        if created_by is not None:
+            clauses.append("created_by = ?")
+            params.append(_clean_short_str(created_by, field="created_by", max_len=128))
+        if resource_kind is not None:
+            clauses.append("resource_kind = ?")
+            params.append(_clean_short_str(resource_kind, field="resource_kind", max_len=64))
+        if resource_id is not None:
+            clauses.append("resource_id = ?")
+            params.append(_clean_short_str(resource_id, field="resource_id", max_len=128))
+        if not include_revoked:
+            clauses.append("revoked_at IS NULL")
+        if not include_expired:
+            clauses.append("expires_at > ?")
+            params.append(now_ts)
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(bounded)
+        with self._db(write=False) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT
+                    link_id, resource_kind, resource_id, snapshot_hash,
+                    created_by, created_at, expires_at, ttl_seconds,
+                    watermark_label, read_only, revoked_at, revoked_by, revoke_reason
+                FROM share_links
+                {where_sql}
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                tuple(params),
+            ).fetchall()
+        return [self._row_to_meta(row, now_ts=now_ts) for row in rows]
+
+    def revoke_links_for_creators(
+        self,
+        creators: Iterable[str],
+        *,
+        revoked_by: str,
+        reason: str = "account_offboarded",
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """Atomically revoke every active share link owned by any creator id in ``creators``."""
+        clean_creators: list[str] = []
+        for raw in creators:
+            if isinstance(raw, str) and raw.strip():
+                cleaned = _clean_short_str(raw, field="created_by", max_len=128)
+                if cleaned not in clean_creators:
+                    clean_creators.append(cleaned)
+        if not clean_creators:
+            return {"revoked_count": 0, "revoked_link_ids": []}
+        clean_actor = _clean_short_str(revoked_by, field="revoked_by", max_len=128)
+        clean_reason = (
+            _clean_short_str(reason, field="reason", max_len=240, required=False)
+            or "account_offboarded"
+        )
+        ts = float(now if now is not None else self._clock())
+        placeholders = ",".join("?" for _ in clean_creators)
+        revoked_ids: list[str] = []
+        with self._db(write=True) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT link_id
+                FROM share_links
+                WHERE created_by IN ({placeholders}) AND revoked_at IS NULL
+                """,
+                tuple(clean_creators),
+            ).fetchall()
+            for (link_id,) in rows:
+                conn.execute(
+                    """
+                    UPDATE share_links
+                    SET revoked_at = ?, revoked_by = ?, revoke_reason = ?
+                    WHERE link_id = ? AND revoked_at IS NULL
+                    """,
+                    (ts, clean_actor, clean_reason, link_id),
+                )
+                self._record_hit(
+                    conn,
+                    link_id=str(link_id),
+                    outcome="revoked_by_offboard",
+                    ts=ts,
+                    actor_id=clean_actor,
+                    detail=clean_reason,
+                )
+                revoked_ids.append(str(link_id))
+        if revoked_ids:
+            log.info(
+                "share_links_bulk_revoked",
+                count=len(revoked_ids),
+                revoked_by=clean_actor,
+            )
+        return {
+            "revoked_count": len(revoked_ids),
+            "revoked_link_ids": revoked_ids,
         }
 
     def list_audit_hits(

@@ -1089,3 +1089,5 @@ Host 使用 `datahub.corroboration.compare_daily(primary, reference, target_peri
 - **本地湖 `dim_assets` 内存索引接入全量拼音首字母检索（`local_store/lake_reader/status_and_preview.py`，2026-12-31）**：`load_dim_assets_search_index` 加载时一次性预计算全量 GB2312 二级字/GBK 拼音首字母与多音字变体前缀索引，`search_lake_assets_cached` 支持 `tftx`/`lzlj`/`szny`/`zzhlqsy` 等 `<1ms` 拼音首字母命中；回归见 `tests/research_web/test_asset_directory.py` 与 `tests/research_web/test_v2_lake_dq_and_readthrough.py`。
 
 > **2026-12-31 Swarm Wave 5 数据湖存储拆解、DuckDB 加速、可靠性观测与在线热备**：(1) 将 `local_store/storage.py` 拆入 `storage_parts/`（主入口降至 345L），`lake_store.py` 拆入 `lake_store_parts/`（保持零 pydantic）；(2) 扩展 6 表零 `SCAN` 复合索引与 DuckDB 2.0.1 Parquet F9/筛选查询等价加速，新增 `GET /api/research/data/reliability`、`?format=columnar` 预览与 `scripts/lake_hot_backup.py` 在线热备 CLI。
+
+> **2026-12-31 Swarm Wave 6 Provider 拆解、Singleflight 防雪崩缓存、湖质量/慢查询与预压缩交付**：(1) 将 `providers_akshare.py`（471L）与 `providers_zhiqiu.py`（248L）分别拆入 `akshare_parts/` 与 `zhiqiu_parts/`（0 反向导入）；(2) 新增 `datahub/cache_guard.py` 单飞防缓存雪崩守卫、`local_store/quality_and_slowlog.py`（纯 stdlib/零 pydantic 质量审计与慢查询日志）及 `static_delivery.py` 预压缩静态交付，保持既有 DataHub 拓扑与凭据隔离边界不变。

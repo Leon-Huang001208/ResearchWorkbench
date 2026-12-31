@@ -242,6 +242,12 @@ Functions:
   - Build a normalized `SemanticCacheKey` from task metadata, prompt, and context.
 - `estimate_tokens_from_chars`
   - Conservative token estimator handling mixed CJK/English research prompts.
+- `get_semantic_cache`
+  - Return the process-wide default `SemanticResponseCache`.
+- `get_model_tier_router`
+  - Return the process-wide default `ModelTierRouter`.
+- `reset_finops_runtime`
+  - Replace and return fresh default FinOps cache and router instances (for tests).
 
 
 ## `app/research_web/ai_native_copilot.py`
@@ -2130,9 +2136,75 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
-- `calendar`
+- `calendar_insights_parts`
 - `calendar_sources`
 - `copy`
+- `core.observability`
+- `datetime`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `CalendarInsightsService`
+  - Bounded multi-source calendar aggregator with memory cache, disk fallback & user store.
+  - methods: __init__, get_feed, push_schedule
+
+
+## `app/research_web/calendar_insights_parts/__init__.py`
+
+Module docstring:
+> Modular parts for unified Financial & Event Calendar insights.
+
+Imports:
+- `__future__`
+- `context_loaders`
+- `enrichment`
+- `feed_builder`
+- `normalization`
+
+
+## `app/research_web/calendar_insights_parts/context_loaders.py`
+
+Module docstring:
+> Read-only disk/SQLite context loaders for calendar insights (holdings, Logic OS, delivery).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datahub`
+- `datetime`
+- `discovery.sources`
+- `json`
+- `normalization`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Functions:
+- `_latest_disk_calendar_rows`
+- `_watchlist_cn_targets`
+- `_canonical_symbol`
+- `_sqlite_table_exists`
+- `_load_active_holding_sets`
+  - Read active (OPEN) strategy holdings read-only from WorkDisk PIT lake.
+- `_is_code_in_sets`
+- `_store_root_from_research`
+- `_load_logic_event_window_items`
+  - Read-only projection of Logic OS `logic_event_windows` into unified calendar items.
+- `_resolve_delivery_channel_store`
+- `list_delivery_channels_safe`
+  - Return read-only delivery channel metadata (`id`, `name`, `kind`, `enabled`) without secrets.
+
+
+## `app/research_web/calendar_insights_parts/enrichment.py`
+
+Module docstring:
+> Macro historical trend lookup, related local news matching, and push brief formatting.
+
+Imports:
+- `__future__`
+- `context_loaders`
 - `core.observability`
 - `datahub`
 - `datetime`
@@ -2143,12 +2215,48 @@ Imports:
 - `sqlite3`
 - `time`
 - `typing`
-- `uuid`
 
-Classes:
-- `CalendarInsightsService`
-  - Bounded multi-source calendar aggregator with memory cache, disk fallback & user store.
-  - methods: __init__, get_feed, push_schedule
+Functions:
+- `_match_macro_series`
+- `get_macro_historical_trend`
+  - Read-only lookup of the last N observations from WorkDisk PIT lake `macro_series_pit`.
+- `_extract_related_news_tokens`
+- `get_calendar_related_news`
+  - Read local `news-center-cache.json` (zero network I/O) and return up to `limit` matching flashes.
+- `build_calendar_push_brief`
+  - Format next N days high-priority calendar items into a clean Markdown brief.
+
+
+## `app/research_web/calendar_insights_parts/feed_builder.py`
+
+Module docstring:
+> Pure CPU-bound feed aggregation & deduplication transform (safe for thread-pool offloading).
+
+Imports:
+- `__future__`
+- `datetime`
+- `discovery.sources`
+- `normalization`
+- `typing`
+
+Functions:
+- `build_calendar_feed_response`
+  - Deduplicate, sort, bucket by day, and compute calendar feed response payload.
+
+
+## `app/research_web/calendar_insights_parts/normalization.py`
+
+Module docstring:
+> Calendar item localization, date bounds, and source row normalization.
+
+Imports:
+- `__future__`
+- `calendar`
+- `calendar_sources`
+- `datetime`
+- `discovery.sources`
+- `re`
+- `typing`
 
 Functions:
 - `_localize_macro_title`
@@ -2165,28 +2273,6 @@ Functions:
 - `_normalize_official_rows`
 - `_normalize_watchlist_announcements`
 - `_normalize_timeline_records`
-- `_latest_disk_calendar_rows`
-- `_watchlist_cn_targets`
-- `_canonical_symbol`
-- `_sqlite_table_exists`
-- `_load_active_holding_sets`
-  - Read active (OPEN) strategy holdings read-only from WorkDisk PIT lake.
-- `_is_code_in_sets`
-- `_store_root_from_research`
-- `_load_logic_event_window_items`
-  - Read-only projection of Logic OS `logic_event_windows` into unified calendar items.
-- `_resolve_delivery_channel_store`
-- `list_delivery_channels_safe`
-  - Return read-only delivery channel metadata (`id`, `name`, `kind`, `enabled`) without secrets.
-- `_match_macro_series`
-- `get_macro_historical_trend`
-  - Read-only lookup of the last N observations from WorkDisk PIT lake `macro_series_pit`.
-- `_extract_related_news_tokens`
-- `get_calendar_related_news`
-  - Read local `news-center-cache.json` (zero network I/O) and return up to `limit` matching flashes.
-- `build_calendar_push_brief`
-  - Format next N days high-priority calendar items into a clean Markdown brief.
-- `build_calendar_feed_response`
 
 
 ## `app/research_web/calendar_parts/__init__.py`
@@ -3400,6 +3486,220 @@ Functions:
   - Reject requests outside the exact three-series single-Shanghai/Shenzhen scope.
 
 
+## `app/research_web/datahub/akshare_parts/__init__.py`
+
+Module docstring:
+> Modular implementation parts for the bounded AKShare DataHub provider.
+
+Imports:
+- `__future__`
+
+
+## `app/research_web/datahub/akshare_parts/constants.py`
+
+Module docstring:
+> Constants, retry policies, and normalizer descriptors for the AKShare provider.
+
+Imports:
+- `__future__`
+- `dataclasses`
+- `provider_http`
+- `re`
+- `typing`
+
+Classes:
+- `_FeedNormalizer`
+  - methods: __call__
+- `_MacroNormalizer`
+  - methods: __call__
+- `_FinancialNormalizer`
+  - methods: __call__
+
+
+## `app/research_web/datahub/akshare_parts/feeds.py`
+
+Module docstring:
+> Direct HTTP feeds (fund flow guest, China macro, Sina income, Sina index) via provider_http.
+
+Imports:
+- `__future__`
+- `calendar`
+- `constants`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `httpx`
+- `json`
+- `math`
+- `normalizers`
+- `provider_http`
+- `providers`
+- `providers_reference_evidence`
+- `re`
+- `time`
+- `typing`
+- `validation`
+- `zoneinfo`
+
+Functions:
+- `_fund_flow_guest`
+  - Same Eastmoney upstream, single bounded response; never historical coverage.
+- `china_macro_projection`
+  - Reparse one bounded source original and derive its exact native rows.
+- `china_macro_source_url`
+- `_china_macro`
+  - Closed SDK-equivalent requests retain the envelope the SDK discards.
+- `_sina_income_missing`
+- `sina_income_projection`
+  - Retain source report items, date precision and bounded period coverage.
+- `sina_income_metadata`
+  - Static source dictionary and first-observation contract, excluding clock time.
+- `sina_income_fields`
+- `china_macro_metadata`
+  - Static native dictionary: reference periods never establish publication time.
+- `china_macro_fields`
+- `sina_income_source_url`
+- `_sina_income_statement`
+  - One reviewed eight-period capture inside the existing public worker.
+- `_sina_index_daily`
+  - Keep the recent public feed separate from full-history SDK responses.
+
+
+## `app/research_web/datahub/akshare_parts/materialize.py`
+
+Module docstring:
+> Result materialization, field dictionary annotation, and provenance packaging for AKShare.
+
+Imports:
+- `__future__`
+- `constants`
+- `contracts`
+- `datetime`
+- `feeds`
+- `json`
+- `normalizers`
+- `providers`
+- `typing`
+- `validation`
+
+Functions:
+- `materialize_result`
+
+
+## `app/research_web/datahub/akshare_parts/normalizers.py`
+
+Module docstring:
+> Row normalization routines for AKShare assets, bars, snapshots, activity, and financials.
+
+Imports:
+- `__future__`
+- `contracts`
+- `datetime`
+- `providers`
+- `re`
+- `typing`
+- `validation`
+
+Functions:
+- `_normalize_assets`
+- `_normalize_csindex_bars`
+  - Normalize CSI official index daily bars (supports price & H/N total-return indices).
+- `_normalize_cni_bars`
+  - Normalize CNI (国证) official index daily bars from `ak.index_hist_cni`.
+- `_normalize_bars`
+- `_normalize_sina_stock_bars`
+- `_normalize_em_stock_bars`
+- `_snapshot_assets`
+- `_normalize_snapshot`
+- `_normalize_generic`
+- `_normalize_activity`
+- `_normalize_financials`
+
+
+## `app/research_web/datahub/akshare_parts/sdk_dispatch.py`
+
+Module docstring:
+> AKShare SDK capability dispatch (preserves generalized .SH/.SZ -> .CSI/.CNI fallback).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `constants`
+- `contracts`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `feeds`
+- `normalizers`
+- `provider_http`
+- `providers`
+- `re`
+- `time`
+- `typing`
+- `validation`
+
+Functions:
+- `_invoke_index_bars`
+- `invoke_sdk`
+
+
+## `app/research_web/datahub/akshare_parts/validation.py`
+
+Module docstring:
+> Query validation, symbol/date/number parsing, and transport helpers for AKShare.
+
+Imports:
+- `__future__`
+- `constants`
+- `contextlib`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `httpx`
+- `json`
+- `math`
+- `os`
+- `provider_http`
+- `providers`
+- `re`
+- `typing`
+- `zoneinfo`
+
+Functions:
+- `_csi_index_code`
+- `_cni_index_code`
+- `_ssi_index_code`
+- `_sw_index_code`
+- `_symbol`
+- `_market_code`
+- `_market_symbol`
+- `_exchange_symbol`
+- `_frequency`
+- `_clean`
+- `_records`
+- `_pick`
+- `_date`
+- `_iso_date`
+- `_number`
+- `_explicit_money`
+- `_activity_bounds`
+- `_macro_bounds`
+- `_validate_income_statement`
+- `validate_supported_query`
+  - Pure semantics check shared by selection/cache admission and execution.
+- `_slice_activity_frame`
+  - Filter provider dates before the shared row cap; unknown dates fail closed.
+- `_sina_day`
+- `_financial_json_object`
+- `_financial_json_float`
+- `_native_json`
+- `_direct_connection`
+  - Run a fixed SDK call without the host's possibly-stale system proxy.
+- `_fund_flow_failure_code`
+  - Classify SDK HTTP failures without persisting messages, URLs or proxy settings.
+- `_probe_failure_code`
+
+
 ## `app/research_web/datahub/alphadesk_fallback.py`
 
 Module docstring:
@@ -3605,6 +3905,35 @@ Functions:
 - `_wind_financial_query`
   - Translate equivalent indicator naming without reducing requested periods.
 - `resolve`
+
+
+## `app/research_web/datahub/cache_guard.py`
+
+Module docstring:
+> Thread-safe Singleflight + Negative Cache + Jittered TTL guard for DataHub fetches.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `random`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `_CacheEntry`
+- `_InflightSlot`
+  - methods: __init__
+- `CacheGuardStats`
+  - Point-in-time telemetry snapshot for a `SingleflightCache` instance.
+  - methods: total_lookups, hit_rate, to_dict
+- `SingleflightCache`
+  - Thread-safe & async-safe singleflight cache with negative caching and jittered TTL.
+  - methods: __init__, _compute_ttl, _lookup_unlocked, _store_unlocked, get, set, invalidate, clear, purge_expired, get_or_load, aget_or_load, stats
 
 
 ## `app/research_web/datahub/catalog.py`
@@ -5737,38 +6066,26 @@ Functions:
 ## `app/research_web/datahub/providers_akshare.py`
 
 Module docstring:
-> Bounded AKShare provider used by DataHub business contracts only.
+> Bounded AKShare provider facade used by DataHub business contracts only.
 
 Imports:
 - `__future__`
+- `akshare_parts`
+- `akshare_parts.constants`
+- `akshare_parts.feeds`
+- `akshare_parts.normalizers`
+- `akshare_parts.validation`
 - `asyncio`
-- `calendar`
 - `concurrent.futures`
-- `contextlib`
 - `contracts`
 - `core.observability`
-- `dataclasses`
 - `datetime`
 - `httpx`
-- `json`
-- `math`
-- `os`
 - `provider_http`
 - `providers`
-- `providers_reference_evidence`
-- `re`
 - `threading`
 - `time`
 - `typing`
-- `zoneinfo`
-
-Classes:
-- `_FeedNormalizer`
-  - methods: __call__
-- `_MacroNormalizer`
-  - methods: __call__
-- `_FinancialNormalizer`
-  - methods: __call__
 
 Functions:
 - `active_futures`
@@ -5777,78 +6094,20 @@ Functions:
 - `_submit_work`
 - `_submit`
 - `_invoke`
-- `_csi_index_code`
-- `_cni_index_code`
-- `_ssi_index_code`
-- `_sw_index_code`
-- `_symbol`
-- `_market_code`
-- `_market_symbol`
-- `_exchange_symbol`
-- `_frequency`
-- `_activity_bounds`
-- `validate_supported_query`
-  - Pure semantics check shared by selection/cache admission and execution.
-- `_slice_activity_frame`
-  - Filter provider dates before the shared row cap; unknown dates fail closed.
-- `_clean`
-- `_records`
-- `_pick`
-- `_date`
-- `_iso_date`
-- `_number`
-- `_normalize_assets`
-- `_normalize_csindex_bars`
-  - Normalize CSI official index daily bars (supports price & H/N total-return indices).
-- `_normalize_cni_bars`
-  - Normalize CNI (国证) official index daily bars from `ak.index_hist_cni`.
-- `_normalize_bars`
-- `_normalize_sina_stock_bars`
-- `_normalize_em_stock_bars`
-- `_snapshot_assets`
-- `_normalize_snapshot`
-- `_normalize_generic`
-- `_normalize_activity`
-- `_fund_flow_guest`
-  - Same Eastmoney upstream, single bounded response; never historical coverage.
-- `_macro_bounds`
-- `china_macro_projection`
-  - Reparse one bounded source original and derive its exact native rows.
-- `china_macro_source_url`
-- `_china_macro`
-  - Closed SDK-equivalent requests retain the envelope the SDK discards.
-- `_explicit_money`
-- `_validate_income_statement`
 - `_sina_day`
-- `_financial_json_object`
-- `_financial_json_float`
-- `sina_income_projection`
-  - Retain source report items, date precision and bounded period coverage.
 - `_native_json`
-- `_sina_income_missing`
-- `sina_income_metadata`
-  - Static source dictionary and first-observation contract, excluding clock time.
-- `sina_income_fields`
-- `china_macro_metadata`
-  - Static native dictionary: reference periods never establish publication time.
-- `china_macro_fields`
-- `sina_income_source_url`
+- `_fund_flow_guest`
+- `china_macro_projection`
+- `_china_macro`
+- `sina_income_projection`
 - `_sina_income_statement`
-  - One reviewed eight-period capture inside the existing public worker.
-- `_normalize_financials`
-- `_direct_connection`
-  - Run a fixed SDK call without the host's possibly-stale system proxy.
-- `_fund_flow_failure_code`
-  - Classify SDK HTTP failures without persisting messages, URLs or proxy settings.
 - `_sina_index_daily`
-  - Keep the recent public feed separate from full-history SDK responses.
 - `_invoke_sdk`
+- `_materialize`
+- `invoke_public`
 - `_fetch_probe_payload`
 - `_probe_remote`
   - Probe AKShare's fixed Sina calendar upstream with a cancellable stream.
-- `_probe_failure_code`
-- `_materialize`
-- `invoke_public`
 - `fetch`
 - `probe`
 
@@ -7163,63 +7422,26 @@ Functions:
 ## `app/research_web/datahub/providers_zhiqiu.py`
 
 Module docstring:
-> Standalone Zhiqiu DataHub provider powered by the unified health-weighted LRU account pool.
+> Standalone Zhiqiu DataHub provider facade powered by the health-weighted LRU account pool.
 
 Imports:
 - `__future__`
 - `asyncio`
-- `connections`
 - `contracts`
 - `core.observability`
 - `datetime`
-- `hashlib`
-- `html`
-- `json`
 - `pathlib`
 - `providers`
-- `re`
-- `tempfile`
 - `threading`
 - `typing`
-- `zhiqiu_client.exceptions`
 - `zhiqiu_client.pool`
-- `zoneinfo`
+- `zhiqiu_parts.dispatch_reports`
+- `zhiqiu_parts.dispatch_social`
+- `zhiqiu_parts.helpers`
+- `zhiqiu_parts.normalizers`
 
 Functions:
 - `_pool_for_connections`
-- `_dict_or`
-- `_list_or_empty`
-- `_strip_html`
-- `_html_to_paragraphs`
-- `_format_timestamp`
-- `_optional_int`
-- `_optional_float`
-- `_parse_limit`
-- `_extract_authors`
-- `_normalize_report_rows`
-- `_strip_think_tags`
-- `_extract_stkcode`
-- `_extract_stock_field`
-- `_extract_entity_stock`
-- `_extract_entity_tags`
-- `_normalize_article_rows`
-- `_normalize_report_detail`
-- `_normalize_stock_expectation`
-- `_normalize_stock_graph`
-- `_normalize_product_stocks`
-- `_normalize_hot_products`
-- `_normalize_charts`
-- `_normalize_morning_reports`
-- `_normalize_concept_daily`
-- `_normalize_analyst_bundle`
-- `_normalize_rights`
-- `_normalize_news_detail`
-- `_normalize_meeting_detail`
-- `_read_accounts`
-- `_download_pdf_bytes`
-- `_resolve_dataset`
-- `_finalize_json_result`
-- `_run_pool`
 - `fetch`
 - `probe`
   - Verify at least one configured Zhiqiu account can authenticate cleanly (respects quiet hours).
@@ -8760,6 +8982,159 @@ Functions:
   - 清理无关内容
 
 
+## `app/research_web/datahub/zhiqiu_parts/__init__.py`
+
+Module docstring:
+> Modular implementation parts for the Zhiqiu DataHub provider.
+
+Imports:
+- `__future__`
+
+
+## `app/research_web/datahub/zhiqiu_parts/dispatch_reports.py`
+
+Module docstring:
+> Dataset handlers for `zhiqiu_reports` (PDFs, charts, expectations, graphs, announcements).
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `hashlib`
+- `helpers`
+- `normalizers`
+- `providers`
+- `re`
+- `typing`
+
+Functions:
+- `_require_reports_source`
+- `_handle_pdf`
+- `_handle_report_detail`
+- `_handle_docqa`
+- `_handle_expect`
+- `_handle_graph`
+- `_handle_product_stocks`
+- `_handle_hot_products`
+- `_handle_chart`
+- `_handle_chart_image`
+- `_handle_chart_excel`
+- `_handle_comment`
+- `_handle_morning`
+- `_handle_concept_daily`
+- `_handle_announcement`
+- `_handle_analyst`
+- `_handle_rights`
+- `_handle_dictionaries`
+
+
+## `app/research_web/datahub/zhiqiu_parts/dispatch_social.py`
+
+Module docstring:
+> Dataset handlers for `zhiqiu_wechat`, `zhiqiu_transcript`, and homepage search.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `hashlib`
+- `helpers`
+- `json`
+- `normalizers`
+- `providers`
+- `typing`
+
+Functions:
+- `_handle_news_detail`
+- `_handle_meeting_detail`
+- `_handle_cast`
+- `_handle_investor_pdf`
+- `_handle_interaction`
+- `_handle_focus`
+- `_handle_hot_search`
+- `_handle_investor`
+- `_handle_conf`
+- `_handle_conf_calendar`
+- `fetch_homepage_search`
+
+
+## `app/research_web/datahub/zhiqiu_parts/helpers.py`
+
+Module docstring:
+> Shared constants, parsing helpers, PDF download, and result packaging for Zhiqiu.
+
+Imports:
+- `__future__`
+- `connections`
+- `contracts`
+- `dataclasses`
+- `datetime`
+- `html`
+- `json`
+- `pathlib`
+- `providers`
+- `re`
+- `tempfile`
+- `typing`
+- `zhiqiu_client.exceptions`
+- `zhiqiu_client.pool`
+- `zoneinfo`
+
+Classes:
+- `FetchContext`
+  - Normalized request inputs shared across Zhiqiu dataset handlers.
+
+Functions:
+- `_dict_or`
+- `_list_or_empty`
+- `_strip_html`
+- `_html_to_paragraphs`
+- `_format_timestamp`
+- `_optional_int`
+- `_optional_float`
+- `_parse_limit`
+- `_extract_authors`
+- `_strip_think_tags`
+- `_extract_stkcode`
+- `_extract_stock_field`
+- `_extract_entity_stock`
+- `_extract_entity_tags`
+- `_read_accounts`
+- `_download_pdf_bytes`
+- `_resolve_dataset`
+- `_finalize_json_result`
+- `_run_pool`
+- `_require_report_id`
+
+
+## `app/research_web/datahub/zhiqiu_parts/normalizers.py`
+
+Module docstring:
+> Payload normalizers for Zhiqiu reports, articles, graphs, expectations, and meetings.
+
+Imports:
+- `__future__`
+- `helpers`
+- `providers`
+- `typing`
+
+Functions:
+- `_normalize_report_rows`
+- `_normalize_article_rows`
+- `_normalize_report_detail`
+- `_normalize_stock_expectation`
+- `_normalize_stock_graph`
+- `_normalize_product_stocks`
+- `_normalize_hot_products`
+- `_normalize_charts`
+- `_normalize_morning_reports`
+- `_normalize_concept_daily`
+- `_normalize_analyst_bundle`
+- `_normalize_rights`
+- `_normalize_news_detail`
+- `_normalize_meeting_detail`
+
+
 ## `app/research_web/decision_attribution.py`
 
 Module docstring:
@@ -8880,6 +9255,52 @@ Functions:
 - `meaningful`
 - `validate_content`
 - `validate_file`
+
+
+## `app/research_web/deprecation_sunset.py`
+
+Module docstring:
+> RFC 8594 / RFC 9745 API Deprecation & Sunset registry and ASGI middleware.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `email.utils`
+- `re`
+- `threading`
+- `typing`
+
+Classes:
+- `DeprecatedEndpointSpec`
+  - Declarative specification of a deprecated HTTP API endpoint.
+  - methods: __post_init__, build_headers
+- `_EndpointTelemetry`
+- `_CompiledEntry`
+- `DeprecationSunsetRegistry`
+  - Thread-safe registry for deprecated endpoints, RFC headers, and sunset readiness.
+  - methods: __init__, register, unregister, list_specs, match, record_hit, reset_metrics, endpoint_metrics, readiness_summary
+- `DeprecationSunsetMiddleware`
+  - Pure ASGI 3.0 middleware injecting RFC 8594 headers and recording hit telemetry.
+  - methods: __init__, __call__
+
+Functions:
+- `_ensure_utc`
+- `_utc_now`
+- `_compile_path_pattern`
+  - Compile an exact, `{param}` template, or `*` wildcard path into a regex.
+- `format_sunset_http_date`
+  - Format a datetime as an RFC 9110 / RFC 8594 IMF-fixdate GMT string.
+- `format_deprecation_header`
+  - Format RFC 9745 `Deprecation` header (`@<unix-epoch>` or `true`).
+- `format_successor_link`
+  - Format RFC 8288 / RFC 8594 `Link` value for a successor version.
+- `_merge_asgi_headers`
+  - Merge RFC 8594 headers into ASGI raw header list without clobbering `Link`.
+- `build_default_registry`
+  - Return the default RWB catalog of legacy/superseded API endpoints for sunset tracking.
 
 
 ## `app/research_web/discovery/__init__.py`
@@ -11936,51 +12357,54 @@ Module docstring:
 
 Imports:
 - `__future__`
-- `asyncio`
-- `collections.abc`
 - `core.observability`
-- `dataclasses`
-- `datahub.contract_policy`
-- `datahub.task_contracts`
-- `events`
-- `fastapi`
-- `fastapi.responses`
-- `hashlib`
-- `hmac`
-- `io`
 - `json`
 - `library_picker`
+- `mcp_bridge_parts.constants`
+- `mcp_bridge_parts.local_datahub`
+- `mcp_bridge_parts.local_library`
+- `mcp_bridge_parts.local_router`
+- `mcp_bridge_parts.source_extraction`
+- `mcp_bridge_parts.token_registry`
 - `os`
 - `pathlib`
-- `pydantic`
-- `re`
-- `secrets`
-- `store`
 - `tempfile`
-- `tenant_policy`
 - `threading`
-- `time`
-- `typing`
 - `urllib.parse`
-- `uuid`
-- `xml.etree.ElementTree`
-- `zipfile`
+
+Classes:
+- `HarnessMCPBridge`
+  - Generates scoped /mcp/harness configs and intercepts/records DataHub vs Web sources.
+  - methods: __init__, resolve_endpoint_url, resolve_scoped_token, prepare_turn_config
+
+Functions:
+- `set_observed_local_origin`
+  - Record the active loopback origin (e.g. http://127.0.0.1:18088) observed by single-user main.py.
+- `get_observed_local_origin`
+
+
+## `app/research_web/fingpt_harness/mcp_bridge_parts/__init__.py`
+
+Module docstring:
+> Submodules powering `app.research_web.fingpt_harness.mcp_bridge`.
+
+
+## `app/research_web/fingpt_harness/mcp_bridge_parts/constants.py`
+
+Module docstring:
+> Shared constants, error types, tool classifiers, and lazy facade loaders for MCP harness bridge.
+
+Imports:
+- `__future__`
+- `datahub.task_contracts`
+- `re`
+- `store`
+- `typing`
 
 Classes:
 - `MCPToolError`
   - Structured MCP tool error carrying actionable field/schema/fallback details.
   - methods: __init__
-- `TurnTokenRecord`
-  - Short-lived, per-turn in-memory authorization record for local /mcp/harness.
-- `LocalMCPTokenRegistry`
-  - Thread-safe in-memory store for short-lived per-turn bearer tokens (hashed at rest).
-  - methods: __init__, _hash, _prune_expired_locked, issue, verify, revoke, revoke_turn, active_count
-- `TurnMCPConfig`
-  - Scoped per-turn /mcp/harness connection config for an external harness process.
-  - methods: cleanup
-- `HarnessMCPBridge`
-  - Generates scoped /mcp/harness configs and intercepts/records DataHub vs Web sources.
-  - methods: __init__, resolve_endpoint_url, resolve_scoped_token, prepare_turn_config
 
 Functions:
 - `validate_skill_asset_path`
@@ -11989,9 +12413,6 @@ Functions:
   - Lazy-load mcp_facade.harness so importing main.py on Windows never triggers mcp.server.stdio (fcntl).
 - `_load_pit_facade`
 - `_load_conditional_default_fields`
-- `set_observed_local_origin`
-  - Record the active loopback origin (e.g. http://127.0.0.1:18088) observed by single-user main.py.
-- `get_observed_local_origin`
 - `is_meta_discovery_tool`
 - `is_document_library_tool`
 - `is_datahub_tool`
@@ -11999,23 +12420,27 @@ Functions:
 - `canonical_tool_name`
 - `unwrap_execute_tool_name`
   - Unwrap rwb_datahub_execute_tool(tool_name=..., arguments=...) to the real business tool.
-- `default_token_registry`
-- `_try_parse_json`
-- `_unwrap_mcp_payload`
-  - Unwrap MCP CallToolResult envelopes (`structuredContent`/`structured_content`/`content[].text`).
-- `_build_datahub_excerpt`
-- `_is_error_tool_result`
-  - Return True when a tool call failed, returned an error envelope, or is unconfigured.
-- `_extract_document_sources`
-  - Record Knowledge Base / Report Library hits into the ledger as source_kind='document'.
-- `extract_sources_from_tool_result`
-  - Extract and record DataHub vs Web vs Document sources from a tool result.
-- `_rpc_result`
-- `_rpc_error`
-- `_negotiate_protocol`
-- `_extract_bearer`
-- `_local_mcp_access_allowed`
 - `_summarize_tool_title`
+
+
+## `app/research_web/fingpt_harness/mcp_bridge_parts/local_datahub.py`
+
+Module docstring:
+> Local DataHub business tool validation, RSI telemetry, and execution for /mcp/harness.
+
+Imports:
+- `__future__`
+- `constants`
+- `core.observability`
+- `datahub.contract_policy`
+- `datahub.task_contracts`
+- `store`
+- `time`
+- `token_registry`
+- `typing`
+- `uuid`
+
+Functions:
 - `_validate_business_tool_args`
   - Delegate business tool validation to contract_policy and wrap violations into MCPToolError.
 - `_detect_market_hint`
@@ -12023,6 +12448,27 @@ Functions:
 - `_record_rsi_telemetry`
   - Record tool invocation friction telemetry to DataHubRSIService (best-effort, never raises).
 - `_execute_local_datahub_tool`
+
+
+## `app/research_web/fingpt_harness/mcp_bridge_parts/local_library.py`
+
+Module docstring:
+> Local Skills, Knowledge Base, and Report Library tool handlers for /mcp/harness.
+
+Imports:
+- `__future__`
+- `constants`
+- `events`
+- `hashlib`
+- `io`
+- `library_picker`
+- `pathlib`
+- `store`
+- `typing`
+- `xml.etree.ElementTree`
+- `zipfile`
+
+Functions:
 - `_decode_skill_file_bytes`
 - `_collect_skill_companion_files`
   - Collect all non-SKILL.md companion files from a skill's published version (or draft fallback).
@@ -12037,9 +12483,100 @@ Functions:
 - `_read_local_knowledge_doc`
 - `_search_local_report_library`
 - `_read_local_report_artifact`
+
+
+## `app/research_web/fingpt_harness/mcp_bridge_parts/local_router.py`
+
+Module docstring:
+> Controlled single-user `/mcp/harness` Streamable HTTP JSON-RPC router and dispatcher.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `constants`
+- `core.observability`
+- `datahub.contract_policy`
+- `datahub.task_contracts`
+- `fastapi`
+- `fastapi.responses`
+- `json`
+- `local_datahub`
+- `local_library`
+- `os`
+- `pydantic`
+- `source_extraction`
+- `store`
+- `tenant_policy`
+- `time`
+- `token_registry`
+- `typing`
+
+Functions:
+- `_rpc_result`
+- `_rpc_error`
+- `_negotiate_protocol`
+- `_extract_bearer`
+- `_local_mcp_access_allowed`
 - `_dispatch_local_tool_call`
 - `create_local_mcp_harness_router`
   - Create the controlled single-user `/mcp/harness` Streamable HTTP router for main.py.
+
+
+## `app/research_web/fingpt_harness/mcp_bridge_parts/source_extraction.py`
+
+Module docstring:
+> Extract and record DataHub, Web, and Document sources from MCP tool results.
+
+Imports:
+- `__future__`
+- `constants`
+- `events`
+- `json`
+- `typing`
+
+Functions:
+- `_try_parse_json`
+- `_unwrap_mcp_payload`
+  - Unwrap MCP CallToolResult envelopes (`structuredContent`/`structured_content`/`content[].text`).
+- `_build_datahub_excerpt`
+- `_is_error_tool_result`
+  - Return True when a tool call failed, returned an error envelope, or is unconfigured.
+- `_extract_document_sources`
+  - Record Knowledge Base / Report Library hits into the ledger as source_kind='document'.
+- `extract_sources_from_tool_result`
+  - Extract and record DataHub vs Web vs Document sources from a tool result.
+
+
+## `app/research_web/fingpt_harness/mcp_bridge_parts/token_registry.py`
+
+Module docstring:
+> Per-turn bearer token registry and TurnMCPConfig lifecycle for local /mcp/harness.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `constants`
+- `core.observability`
+- `dataclasses`
+- `hashlib`
+- `hmac`
+- `pathlib`
+- `secrets`
+- `threading`
+- `time`
+
+Classes:
+- `TurnTokenRecord`
+  - Short-lived, per-turn in-memory authorization record for local /mcp/harness.
+- `LocalMCPTokenRegistry`
+  - Thread-safe in-memory store for short-lived per-turn bearer tokens (hashed at rest).
+  - methods: __init__, _hash, _prune_expired_locked, issue, verify, revoke, revoke_turn, active_count
+- `TurnMCPConfig`
+  - Scoped per-turn /mcp/harness connection config for an external harness process.
+  - methods: cleanup
+
+Functions:
+- `default_token_registry`
 
 
 ## `app/research_web/fingpt_harness/mentions.py`
@@ -12052,8 +12589,81 @@ Imports:
 - `asset_directory`
 - `asyncio`
 - `core.observability`
-- `re`
+- `mentions_parts.fallback_catalog`
+- `mentions_parts.session_files`
+- `mentions_parts.ticker_search`
+- `typing`
+
+Functions:
+- `search_mentions`
+  - Unified `@` mentions search across tickers, session files, private knowledge, and internal reports.
+
+
+## `app/research_web/fingpt_harness/mentions_parts/__init__.py`
+
+Module docstring:
+> Submodules powering `app.research_web.fingpt_harness.mentions`.
+
+
+## `app/research_web/fingpt_harness/mentions_parts/fallback_catalog.py`
+
+Module docstring:
+> Combined built-in multi-asset benchmark fallback catalog for `@` mentions.
+
+Imports:
+- `__future__`
+- `fallback_equities_funds`
+- `fallback_indices_commodities`
+- `typing`
+
+
+## `app/research_web/fingpt_harness/mentions_parts/fallback_equities_funds.py`
+
+Module docstring:
+> Curated fallback catalog: CN/HK/US equities, flagship ETFs, public funds, and core CSI indices.
+
+Imports:
+- `__future__`
+- `typing`
+
+
+## `app/research_web/fingpt_harness/mentions_parts/fallback_indices_commodities.py`
+
+Module docstring:
+> Curated fallback catalog: global indices, SW1 industries, bonds, commodities, and futures.
+
+Imports:
+- `__future__`
+- `typing`
+
+
+## `app/research_web/fingpt_harness/mentions_parts/session_files.py`
+
+Module docstring:
+> Session workspace file search for `@` mentions.
+
+Imports:
+- `__future__`
 - `store`
+- `ticker_search`
+- `typing`
+
+Functions:
+- `search_session_files_for_mentions`
+  - List matching files in the specified external-harness session workspace (empty on missing/invalid sid).
+
+
+## `app/research_web/fingpt_harness/mentions_parts/ticker_search.py`
+
+Module docstring:
+> Ticker scoring, directory/lake/watchlist lookup, and 6-digit multi-asset synthesis for `@` mentions.
+
+Imports:
+- `__future__`
+- `asset_directory`
+- `core.observability`
+- `fallback_catalog`
+- `re`
 - `typing`
 
 Functions:
@@ -12070,10 +12680,6 @@ Functions:
   - Read user's watchlist items so custom ETFs/funds/bonds/commodities also appear in mentions.
 - `search_tickers_for_mentions`
   - Search across live MarketDirectory (stocks/indices), watchlists, and multi-asset catalog.
-- `search_session_files_for_mentions`
-  - List matching files in the specified external-harness session workspace (empty on missing/invalid sid).
-- `search_mentions`
-  - Unified `@` mentions search across tickers, session files, private knowledge, and internal reports.
 
 
 ## `app/research_web/fingpt_harness/multi_asset_directory.py`
@@ -13594,11 +14200,9 @@ Imports:
 - `copy`
 - `core.observability`
 - `datetime`
-- `discovery.news`
 - `discovery.sources`
+- `hot_insights_parts`
 - `json`
-- `math`
-- `re`
 - `time`
 - `typing`
 
@@ -13609,6 +14213,77 @@ Classes:
 - `HotThemeEnrichmentCache`
   - On-demand 60-minute per-theme deep enrichment (Zhiqiu reports/wechat/consensus + Guosheng).
   - methods: __init__, enrich
+
+
+## `app/research_web/hot_insights_parts/__init__.py`
+
+Module docstring:
+> Modular parts for Hot Insights clustering, scoring, and tracked theme management.
+
+Imports:
+- `__future__`
+- `clustering`
+- `scoring`
+- `taxonomy`
+- `tracked`
+
+
+## `app/research_web/hot_insights_parts/clustering.py`
+
+Module docstring:
+> Hot Insights theme clustering, 2-way flash matching, and briefing projection.
+
+Imports:
+- `__future__`
+- `datetime`
+- `discovery.sources`
+- `re`
+- `scoring`
+- `taxonomy`
+- `typing`
+
+Functions:
+- `Boolean_or_false`
+- `match_themes_for_news`
+  - Deterministically link a discovery news item to cached active Hot clusters.
+- `_match_flashes_for_cluster`
+- `build_hot_insights`
+  - Project Golddata overview payload into structured Hot Insights channels, briefings, and clusters.
+
+
+## `app/research_web/hot_insights_parts/scoring.py`
+
+Module docstring:
+> Buy-side trading stage classification, crowding direction, and thesis cleaning.
+
+Imports:
+- `__future__`
+- `discovery.sources`
+- `taxonomy`
+- `typing`
+
+Functions:
+- `_build_trend_points`
+  - Compute exact 4-anchor relative index levels (T-20 -> T-5 -> T-1 -> T0) from real returns.
+- `_crowding_direction_label`
+- `_clean_theme_thesis`
+  - Return (display_thesis, evidence_note) preferring buy-side logic hypothesis over boilerplate.
+- `_classify_trading_stage`
+  - Classify theme into 4 buy-side trading stages + catalyst-start priority score.
+
+
+## `app/research_web/hot_insights_parts/taxonomy.py`
+
+Module docstring:
+> Hot Insights symbol normalization, CITIC industry mapping, and beneficiary/headline extraction.
+
+Imports:
+- `__future__`
+- `discovery.news`
+- `discovery.sources`
+- `math`
+- `re`
+- `typing`
 
 Functions:
 - `_normalize_symbol`
@@ -13629,19 +14304,23 @@ Functions:
   - Extract a concise catalyst subtitle (<= 16 chars) without duplicating long sentences.
 - `_extract_source_and_zh_headline`
   - Return (display_title_zh, original_en_title, source_badge, remaining_reason) cleanly.
-- `_build_trend_points`
-  - Compute exact 4-anchor relative index levels (T-20 -> T-5 -> T-1 -> T0) from real returns.
-- `_crowding_direction_label`
-- `_clean_theme_thesis`
-  - Return (display_thesis, evidence_note) preferring buy-side logic hypothesis over boilerplate.
-- `_classify_trading_stage`
-  - Classify theme into 4 buy-side trading stages + catalyst-start priority score.
-- `match_themes_for_news`
-  - Deterministically link a discovery news item to cached active Hot clusters.
-- `_match_flashes_for_cluster`
-- `build_hot_insights`
-  - Project Golddata overview payload into structured Hot Insights channels, briefings, and clusters.
-- `Boolean_or_false`
+
+
+## `app/research_web/hot_insights_parts/tracked.py`
+
+Module docstring:
+> Discovery flash extraction, DataHub row helpers, quiet-hours detection, and tracked themes CRUD.
+
+Imports:
+- `__future__`
+- `copy`
+- `core.observability`
+- `datetime`
+- `discovery.sources`
+- `taxonomy`
+- `typing`
+
+Functions:
 - `_extract_cached_discovery_flashes`
   - Read recent (<24h) flashes from discovery in-memory cache with zero network I/O.
 - `_extract_rows_from_datahub_result`
@@ -14569,13 +15248,18 @@ Imports:
 - `__future__`
 - `core.observability`
 - `dataclasses`
+- `datetime`
 - `re`
+- `threading`
 - `typing`
 
 Classes:
 - `RedactionReport`
   - Summary of redactions performed (never contains raw redacted secrets).
   - methods: to_dict
+- `LlmPrivacyGuard`
+  - Thread-safe outbound LLM privacy guard with live zero-secret audit counters.
+  - methods: __init__, _record_report, redact_text, redact_mapping, audit_stats, reset_stats
 
 Functions:
 - `_apply_sub`
@@ -14583,6 +15267,10 @@ Functions:
   - Redact secrets, PII, account IDs, and optional cash/share amounts from outbound text.
 - `redact_payload_mapping`
   - Recursively redact all strings within a JSON-like payload structure.
+- `get_llm_privacy_guard`
+  - Return the process-wide default `LlmPrivacyGuard` instance.
+- `reset_llm_privacy_guard`
+  - Replace and return a fresh default `LlmPrivacyGuard` (for tests).
 
 
 ## `app/research_web/llm_wiki/__init__.py`
@@ -15608,6 +16296,76 @@ Functions:
   - Compute transparent storage estimates matching docs/research-web-storage-estimation.md.
 
 
+## `app/research_web/local_store/quality_and_slowlog.py`
+
+Module docstring:
+> Zero-pydantic lake data quality scorecard, >50ms slow-query logger, and safe SQLite maintenance.
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `dataclasses`
+- `datetime`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `threading`
+- `time`
+- `types`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `SlowQueryRecord`
+  - Structured record of one timed local-store query.
+  - methods: to_dict
+- `SlowQueryCollector`
+  - Thread-safe ring buffer collecting timed query metrics and slow-query warnings.
+  - methods: __init__, record, total_count, slow_count, recent, p95_ms, snapshot
+- `SlowQueryTimer`
+  - Context manager measuring query latency and emitting structured >50ms warnings.
+  - methods: __init__, set_row_count, __enter__, __exit__
+- `TableQualityMetric`
+  - Quality telemetry for one inspected lake table.
+  - methods: to_dict
+- `LakeQualityScorecard`
+  - Composite data quality scorecard across coverage, freshness, and completeness.
+  - methods: to_dict
+- `WalCheckpointResult`
+  - Outcome of a safe SQLite WAL checkpoint.
+  - methods: to_dict
+
+Functions:
+- `_quote_ident`
+- `_is_workdisk_path`
+- `_sqlite_ro_uri`
+- `_parse_iso_date`
+- `_sanitize_sql_preview`
+- `_score_to_grade`
+- `_freshness_score_for_lag`
+- `_read_sqlite_stat1_estimates`
+- `_table_columns_sqlite`
+- `_indexed_leading_columns_sqlite`
+- `_compute_composite_scores`
+- `_empty_scorecard`
+- `_sample_completeness`
+- `compute_sqlite_quality_scorecard`
+  - Compute a read-only data quality scorecard over a SQLite lake database.
+- `compute_duckdb_quality_scorecard`
+  - Compute a read-only data quality scorecard over a DuckDB lake database.
+- `compute_lake_quality_scorecard`
+  - Inspect a SQLite file, DuckDB file, or lake directory containing `research.sqlite3`.
+- `run_sqlite_optimize`
+  - Safely execute `PRAGMA optimize` on a SQLite database with WorkDisk write guard.
+- `run_wal_checkpoint`
+  - Safely run `PRAGMA wal_checkpoint(<MODE>)` (default non-blocking PASSIVE).
+- `format_scorecard_summary`
+  - Render a compact one-line human-readable summary of a lake scorecard.
+
+
 ## `app/research_web/local_store/reader.py`
 
 Module docstring:
@@ -16524,37 +17282,138 @@ Module docstring:
 > Web-only startup: python -m uvicorn app.research_web.main:app --port 8088.
 
 Imports:
-- `ai_news_routes`
+- `__future__`
 - `ai_news_service`
-- `aihot_routes`
-- `analytics_routes`
-- `analytics_scores`
 - `api_parameter_docs`
-- `asset_research`
-- `asset_routes`
-- `asset_workspace`
 - `asyncio`
-- `automation.routes`
 - `capabilities.models`
-- `capabilities.routes`
-- `claw_routes`
 - `client`
-- `collections`
 - `contextlib`
 - `core.observability`
 - `credential_backend`
-- `datahub.execution_routes`
-- `datahub.external_sources`
-- `datahub.governance_routes`
-- `datahub.onboarding_routes`
-- `datahub.routes`
 - `datahub.rsi_routes`
 - `datetime`
-- `delivery_center`
-- `discovery.routes`
+- `fastapi`
+- `fastapi.responses`
+- `fastapi.staticfiles`
+- `hashlib`
+- `hot_service`
+- `json`
+- `main_parts`
+- `mimetypes`
+- `multiuser.collaboration_policy`
+- `os`
+- `pathlib`
+- `qa_attachments`
+- `re`
+- `research_bot_diagnostics`
+- `research_bots`
+- `runtime_telemetry`
+- `schemas_responses`
+- `service`
+- `shutil`
+- ... 7 more
+
+Functions:
+- `create_app`
+
+
+## `app/research_web/main_parts/__init__.py`
+
+Module docstring:
+> Modular helpers extracted from ``app.research_web.main``.
+
+Imports:
+- `__future__`
+- `exceptions`
+- `middleware`
+- `models`
+- `resident`
+- `routers`
+- `telemetry_collector`
+
+
+## `app/research_web/main_parts/exceptions.py`
+
+Module docstring:
+> Centralized FastAPI exception handlers for Research Web.
+
+Imports:
+- `__future__`
+- `asset_workspace`
+- `capabilities.models`
+- `client`
+- `core.observability`
+- `fastapi`
+- `fastapi.exceptions`
+- `fastapi.responses`
+- `frameworks.base`
+- `hot_service`
+- `local_integrations`
+- `mcp_registry`
+- `p3_platform`
+- `report_studio`
+- `report_workflows.models`
+- `runtime_telemetry`
+- `store`
+- `tabbit`
+- `task_backpressure`
+- `typing`
+
+Functions:
+- `register_exception_handlers`
+  - Attach all domain, validation, backpressure, and fallback exception handlers.
+
+
+## `app/research_web/main_parts/middleware.py`
+
+Module docstring:
+> HTTP middleware stack, service-only route policy, and SSE ring buffer.
+
+Imports:
+- `__future__`
+- `client`
+- `collections`
+- `collections.abc`
+- `core.observability`
+- `datahub.external_sources`
 - `documentation`
-- `dossier_signal_routes`
-- ... 75 more
+- `fastapi`
+- `fastapi.responses`
+- `fingpt_harness.mcp_bridge`
+- `os`
+- `re`
+- `research_workbench_entrypoint.resident.admission`
+- `runtime_telemetry`
+- `starlette.middleware.gzip`
+- `starlette.middleware.trustedhost`
+- `tenant_policy`
+- `time`
+
+Classes:
+- `_SessionEventRingBuffer`
+  - Bounded per-session SSE frame ring buffer supporting ``Last-Event-ID`` replay.
+  - methods: __init__, record, replay_since, latest_for_cursor
+
+Functions:
+- `_service_only_route_allowed`
+- `install_middlewares`
+  - Register all HTTP middlewares in exact Starlette LIFO order.
+
+
+## `app/research_web/main_parts/models.py`
+
+Module docstring:
+> Pydantic request models and upload constants for ``app.research_web.main``.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `pydantic`
+- `specialists.contracts`
+- `typing`
+- `urllib.parse`
 
 Classes:
 - `NewSession`
@@ -16575,15 +17434,111 @@ Classes:
   - methods: profile_name
 - `AppearanceUpdate`
   - methods: reject_explicit_null_preferences
-- `_SessionEventRingBuffer`
-  - Bounded per-session SSE frame ring buffer supporting ``Last-Event-ID`` replay.
-  - methods: __init__, record, replay_since, latest_for_cursor
+
+
+## `app/research_web/main_parts/resident.py`
+
+Module docstring:
+> Resident status, release identity, and preview report activity witnesses.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `json`
+- `local_store`
+- `os`
+- `pathlib`
+- `re`
+- `stat`
+- `strategy_validation.routes`
+- `subprocess`
+- `typing`
 
 Functions:
-- `_service_only_route_allowed`
 - `_preview_report_activity`
   - Supplemental report-only snapshot. Never a restart or release permit.
-- `create_app`
+- `_read_private_json_dict`
+- `register_resident_routes`
+  - Register ``/api/research/release`` and ``/api/research/resident``.
+
+
+## `app/research_web/main_parts/routers.py`
+
+Module docstring:
+> Router assembly helper for ``app.research_web.main``.
+
+Imports:
+- `__future__`
+- `ai_news_routes`
+- `aihot_routes`
+- `analytics_routes`
+- `analytics_scores`
+- `asset_research`
+- `asset_routes`
+- `automation.routes`
+- `capabilities.routes`
+- `claw_routes`
+- `datahub.execution_routes`
+- `datahub.governance_routes`
+- `datahub.onboarding_routes`
+- `datahub.routes`
+- `datahub.rsi_routes`
+- `delivery_center`
+- `discovery.routes`
+- `documentation`
+- `dossier_signal_routes`
+- `dossiers.routes`
+- `event_datahub_bridge`
+- `event_studies.routes`
+- `event_timeline.routes`
+- `fastapi`
+- `fingpt_harness.export_routes`
+- `fingpt_harness.linkage_routes`
+- `fingpt_harness.mcp_bridge`
+- `fingpt_harness.routes`
+- `frameworks.routes`
+- `harness_registry.routes`
+- ... 27 more
+
+Functions:
+- `register_routers`
+  - Mount all Research Web domain and platform APIRouters in canonical precedence order.
+
+
+## `app/research_web/main_parts/telemetry_collector.py`
+
+Module docstring:
+> Event-loop lag and process RSS/FD telemetry collector feeding ``RuntimeTelemetry``.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections`
+- `core.observability`
+- `math`
+- `os`
+- `resource`
+- `runtime_telemetry`
+- `sys`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `RuntimeTelemetryCollector`
+  - Lightweight event-loop lag + process RSS/FD collector feeding ``RuntimeTelemetry``.
+  - methods: __init__, _record_sample, sample_resources_sync, sample_once, start, stop, snapshot, combined_snapshot
+
+Functions:
+- `_count_open_fds`
+  - Count open file descriptors for the current process without external dependencies.
+- `_read_fd_limits`
+  - Read soft/hard RLIMIT_NOFILE bounds on POSIX platforms.
+- `read_process_resource_snapshot`
+  - Capture current process RSS memory, open FD count, FD limit, and thread count.
 
 
 ## `app/research_web/maintenance.py`
@@ -19264,21 +20219,38 @@ Imports:
 - `__future__`
 - `accounts`
 - `asyncio`
+- `collaboration_policy`
 - `context`
 - `csv`
 - `datetime`
 - `fastapi`
 - `fastapi.responses`
 - `io`
+- `json`
 - `math`
+- `os`
+- `pydantic`
 - `quota`
 - `runtime`
 - `schemas`
 - `secrets`
 - `security`
+- `share_links`
+- `sso_oauth`
 - `typing`
+- `webhook_notify`
+
+Classes:
+- `SsoCallbackBody`
+- `OffboardUserBody`
 
 Functions:
+- `_get_sso_registry`
+- `_get_sso_state_store`
+- `_get_sso_binding_store`
+- `_get_share_link_store_for_offboard`
+- `_record_ownership_transfer_manifest`
+  - Persist an append-only ownership transfer receipt for offboarded private resources.
 - `register_entry_routes`
   - Register `/robots.txt`, FinGPT OIDC endpoints, and MCP facade/harness routes.
 - `register_auth_admin_routes`
@@ -19354,6 +20326,58 @@ Functions:
   - Register valuation pilot, local data bridge, installer, and local-reports routes.
 
 
+## `app/research_web/multiuser/gateway_parts/idor_guard.py`
+
+Module docstring:
+> Centralized IDOR (`User -> Workspace -> Resource`) & optimistic-lock guard for the gateway.
+
+Imports:
+- `__future__`
+- `accounts`
+- `collaboration_policy`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `fastapi`
+- `fastapi.responses`
+- `re`
+- `threading`
+- `typing`
+
+Classes:
+- `IdorAccessError`
+  - Structured fail-closed authorization error for IDOR and RBAC violations.
+  - methods: __init__, to_payload
+- `ResourceDescriptor`
+  - Normalized identity and ownership metadata for a workspace-scoped resource.
+  - methods: qualified_name
+- `WorkspaceMembership`
+  - Resolved membership binding a user to a workspace with a canonical RBAC role.
+- `IdorDecision`
+  - Auditable decision produced by ``IdorGuard.authorize``.
+- `IdorGuard`
+  - Centralized `User -> Workspace -> Resource` ownership and RBAC verifier.
+  - methods: resolve_effective_role, authorize
+- `ResourceVersionRegistry`
+  - Thread-safe monotonic optimistic-lock version tracker keyed by `(kind, resource_id)`.
+  - methods: __init__, get_version, set_version, check_and_bump, delete
+
+Functions:
+- `_action_allowed`
+- `authorize_resource_access`
+  - Convenience wrapper executing ``IdorGuard.authorize`` on inline parameters.
+- `format_version_etag`
+  - Format an integer optimistic-lock version as a strong HTTP ETag string.
+- `parse_if_match_version`
+  - Parse an HTTP ``If-Match`` header into an integer version expectation.
+- `extract_expected_version`
+  - Extract optimistic-lock expectation from HTTP ``If-Match`` and/or body ``version``.
+- `verify_optimistic_lock`
+  - Assert that supplied ``If-Match`` / ``expected_version`` matches ``current_version``.
+- `optimistic_conflict_response`
+  - Build a structured HTTP 409 Conflict response with server version metadata and ETag.
+
+
 ## `app/research_web/multiuser/gateway_parts/middleware.py`
 
 Module docstring:
@@ -19370,14 +20394,18 @@ Imports:
 - `fastapi.exceptions`
 - `fastapi.responses`
 - `fingpt`
+- `idor_guard`
 - `mcp_facade.config`
 - `plugins`
 - `security`
+- `share_links`
 - `shared_reports`
 - `shared_templates`
 - `shared_watchlists`
+- `sso_oauth`
 - `static_shell`
 - `urllib.parse`
+- `webhook_notify`
 
 Functions:
 - `register_exception_handlers`
@@ -19476,7 +20504,7 @@ Functions:
 ## `app/research_web/multiuser/gateway_parts/team_routes.py`
 
 Module docstring:
-> Team-shared templates, watchlists, and shared reports routes.
+> Team-shared templates, watchlists, reports, share links, and webhook notification routes.
 
 Imports:
 - `__future__`
@@ -19485,12 +20513,29 @@ Imports:
 - `data_bridge`
 - `fastapi`
 - `fastapi.responses`
+- `idor_guard`
 - `pathlib`
+- `pydantic`
 - `re`
 - `schemas`
+- `share_links`
+- `typing`
 - `urllib.parse`
+- `webhook_notify`
+
+Classes:
+- `ShareLinkCreateBody`
+- `ShareLinkRevokeBody`
+- `TeamWebhookDispatchBody`
 
 Functions:
+- `get_share_link_store`
+  - Lazily resolve or construct the gateway's HMAC-signed share link store.
+- `get_version_registry`
+  - Return the gateway's thread-safe optimistic-lock version registry.
+- `get_team_webhook_notifier`
+  - Return the gateway's SSRF-protected outbound team webhook notifier.
+- `_user_workspace_memberships`
 - `register_team_routes`
   - Register `/api/server/shared-templates`, `/team-watchlists`, and `/team-reports`.
 
@@ -19825,7 +20870,7 @@ Classes:
   - methods: to_dict
 - `ShareLinkStore`
   - SQLite-backed HMAC-SHA256 expiring read-only share snapshot link store.
-  - methods: __init__, _db, _sign_payload, _record_hit, create_link, verify_link, revoke_link, list_audit_hits
+  - methods: __init__, _db, _sign_payload, _record_hit, create_link, verify_link, revoke_link, _row_to_meta, get_link_meta, list_links, revoke_links_for_creators, list_audit_hits
 
 Functions:
 - `_b64url_encode`
@@ -19846,18 +20891,25 @@ Imports:
 - `__future__`
 - `base64`
 - `collections.abc`
+- `contextlib`
 - `core.observability`
 - `dataclasses`
 - `datetime`
 - `hashlib`
 - `hmac`
+- `json`
 - `os`
+- `pathlib`
 - `re`
 - `secrets`
+- `sqlite3`
 - `threading`
 - `time`
 - `typing`
+- `urllib.error`
 - `urllib.parse`
+- `urllib.request`
+- `uuid`
 
 Classes:
 - `SsoOAuthError`
@@ -19886,6 +20938,11 @@ Classes:
   - Normalized enterprise identity attributes returned after an IdP token/userinfo exchange.
 - `SsoIdentityMapping`
   - Result of mapping an external enterprise identity to a local workbench account.
+- `SsoBindingStore`
+  - SQLite-backed store mapping verified external SSO identities to local accounts.
+  - methods: __init__, _db, get_bindings_map, upsert_binding, list_bindings, delete_bindings_for_account
+- `SsoCallbackOutcome`
+  - Result of validating an SSO callback, exchanging PKCE code, and mapping the account.
 
 Functions:
 - `resolve_sso_credentials`
@@ -19901,6 +20958,15 @@ Functions:
 - `_derive_safe_username`
 - `map_external_identity_to_account`
   - Map a verified external SSO identity to an existing or newly provisioned local account.
+- `parse_provider_userinfo`
+  - Normalize Feishu / DingTalk / WeCom / OIDC userinfo payloads into ``ExternalIdentity``.
+- `_post_json_or_form`
+- `exchange_code_for_identity`
+  - Exchange an authorization code + PKCE verifier for a verified ``ExternalIdentity``.
+- `complete_sso_callback`
+  - Validate single-use PKCE state, exchange code for identity, and map to a local account.
+- `issue_account_session`
+  - Mint a standard revocable opaque session in ``AccountStore`` after verified SSO login.
 
 
 ## `app/research_web/multiuser/system_device.py`
@@ -20214,6 +21280,51 @@ Functions:
 - `_execute`
 - `freeze`
 - `replay`
+
+
+## `app/research_web/multiuser/webhook_notify.py`
+
+Module docstring:
+> SSRF-protected outbound webhook notifier and team card formatters.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `datetime`
+- `ipaddress`
+- `json`
+- `socket`
+- `threading`
+- `typing`
+- `urllib.error`
+- `urllib.parse`
+- `urllib.request`
+
+Classes:
+- `WebhookSecurityError`
+  - Structured error raised when an outbound webhook fails SSRF or schema validation.
+  - methods: __init__, to_payload
+- `_NoRedirectHandler`
+  - Refuse all HTTP 3xx redirects to block redirect-based SSRF pivots.
+  - methods: redirect_request
+- `TeamWebhookNotifier`
+  - Thread-safe SSRF-guarded outbound webhook dispatcher for team collaboration events.
+  - methods: __init__, validate_url, _http_post_json, dispatch
+
+Functions:
+- `mask_webhook_url`
+  - Return a log-safe URL preview with webhook token segments redacted.
+- `_clean_text`
+- `_parse_ip_candidate`
+- `is_blocked_ip`
+  - Return True if ``ip`` belongs to any private, loopback, link-local, metadata, or reserved range.
+- `_default_dns_resolver`
+- `validate_webhook_url`
+  - Validate an outbound webhook URL against SSRF, scheme, and metadata-IP rules.
+- `_validate_optional_action_url`
+- `format_team_card`
+  - Format a clean notification card payload for Feishu, DingTalk, WeCom, or generic webhook.
 
 
 ## `app/research_web/navigation.py`
@@ -22605,30 +23716,180 @@ Module docstring:
 
 Imports:
 - `__future__`
-- `base64`
-- `binascii`
-- `collections.abc`
 - `contextlib`
 - `copy`
 - `core.observability`
-- `dataclasses`
-- `docx`
+- `draft_handoff_parts.attachments_and_docx`
+- `draft_handoff_parts.auth_and_evidence`
+- `draft_handoff_parts.ledger`
+- `draft_handoff_parts.schemas`
 - `fastapi`
 - `fastapi.responses`
+- `models`
+- `pathlib`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Functions:
+- `preview_handoff_draft`
+  - Generate an ephemeral preview without persisting any workflow, run, or report-list entry.
+- `intake_handoff_draft`
+  - Persist a formal report draft with durable idempotency and strict authorization.
+- `lookup_handoff_drafts`
+  - Recover saved drafts by request_id or source_run_id for the authenticated account.
+- `get_run_handoff`
+  - Return bidirectional source provenance for a report run after verifying caller ACL.
+- `preview_handoff_route`
+- `intake_handoff_route`
+- `lookup_handoff_route`
+- `get_run_handoff_route`
+
+
+## `app/research_web/report_workflows/draft_handoff_parts/__init__.py`
+
+Module docstring:
+> Submodules powering `app.research_web.report_workflows.draft_handoff`.
+
+
+## `app/research_web/report_workflows/draft_handoff_parts/attachments_and_docx.py`
+
+Module docstring:
+> Attachment resolution, section normalization, and DOCX/citation rendering for draft handoff.
+
+Imports:
+- `__future__`
+- `base64`
+- `binascii`
+- `core.observability`
+- `docx`
 - `hashlib`
 - `io`
 - `json`
 - `models`
 - `office_edits`
+- `pathlib`
+- `re`
+- `schemas`
+- `typing`
+- `uuid`
+
+Functions:
+- `_classify_attachment_kind`
+- `_resolve_handoff_attachments`
+  - Resolve explicit & FinGPT workspace (.chart.json / .xlsx) attachments safely.
+- `_normalize_sections`
+- `_build_handoff_docx_and_citations`
+
+
+## `app/research_web/report_workflows/draft_handoff_parts/auth_and_evidence.py`
+
+Module docstring:
+> Principal resolution, evidence partitioning, frozen-pool checks, and batched source ACL verification.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `fastapi`
+- `models`
 - `os`
+- `pathlib`
+- `re`
+- `schemas`
+- `time`
+- `typing`
+
+Classes:
+- `_RequestSource`
+  - methods: __call__
+
+Functions:
+- `resolve_request_principal`
+  - Resolve authenticated caller identity from server-owned context only.
+- `require_explicit_user_action`
+- `_source_checker_from_request`
+- `_pool_snapshot_checker_from_request`
+- `enforce_report_project_write_boundary`
+  - Mirror multiuser gateway primary-admin write boundary so ordinary members cannot bypass.
+- `_looks_like_datahub_capture`
+- `_looks_like_knowledge_claim`
+- `_validate_citations_evidence_boundary`
+- `_validate_and_partition_evidence`
+  - Enforce that DataHub capture_ref is NEVER accepted or labeled as a Knowledge original.
+- `_verify_frozen_pool_snapshot`
+- `_collect_handoff_gaps`
+- `_build_local_source_index`
+  - Batch-load local source tables once per kind to eliminate N+1 store scans in lookup loops.
+- `_check_local_source_record`
+  - Optionally validate local store source existence and ownership when present.
+- `verify_source_authorization`
+  - Fail-closed source authorization; never echoes restricted titles or contents.
+- `_verify_stored_pool_snapshot`
+- `verify_workflow_write_access`
+  - Ensure caller has edit/create permission on an existing target report project without existence oracle.
+- `_initialize_workflow_policy`
+- `_can_read_report`
+  - Evaluate current report rights without modifying catalog data or reading artifacts.
+- `_remove_workflow_policy_best_effort`
+- `_experiment_guard`
+  - Take the experiment lock last, after any handoff and catalog locks.
+- `_refresh_request_authority`
+  - Re-resolve HTTP authority after waiting for the operation's locks.
+- `_authorized_handoff`
+  - Recheck live authority after lock acquisition and hold it through commit or replay.
+
+
+## `app/research_web/report_workflows/draft_handoff_parts/ledger.py`
+
+Module docstring:
+> Durable idempotency ledger, payload fingerprinting, period labeling, and response formatting.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `hashlib`
+- `json`
+- `models`
+- `os`
+- `pathlib`
+- `schemas`
+- `tempfile`
+- `typing`
+
+Functions:
+- `_ledger_path`
+- `_load_ledger`
+- `_read_ledger`
+- `_save_ledger`
+- `_account_request_key`
+- `_payload_fingerprint`
+- `_unique_period_label`
+- `_format_handoff_response`
+
+
+## `app/research_web/report_workflows/draft_handoff_parts/schemas.py`
+
+Module docstring:
+> Pydantic schemas, principal context, and core constants for report draft handoff.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `fastapi`
+- `models`
 - `pathlib`
 - `pydantic`
 - `re`
-- `tempfile`
-- `threading`
-- `time`
 - `typing`
-- `uuid`
 
 Classes:
 - `PrincipalContext`
@@ -22649,69 +23910,11 @@ Classes:
 - `DraftHandoffPayload`
   - Canonical payload for both ephemeral preview and formal idempotent draft intake.
   - methods: _validate_content_or_sections
-- `_RequestSource`
-  - methods: __call__
 
 Functions:
 - `_manager`
-- `resolve_request_principal`
-  - Resolve authenticated caller identity from server-owned context only.
-- `require_explicit_user_action`
-- `_source_checker_from_request`
-- `_pool_snapshot_checker_from_request`
-- `enforce_report_project_write_boundary`
-  - Mirror multiuser gateway primary-admin write boundary so ordinary members cannot bypass.
-- `_looks_like_datahub_capture`
-- `_looks_like_knowledge_claim`
-- `_validate_citations_evidence_boundary`
-- `_validate_and_partition_evidence`
-  - Enforce that DataHub capture_ref is NEVER accepted or labeled as a Knowledge original.
-- `_verify_frozen_pool_snapshot`
-- `_collect_handoff_gaps`
-- `_ledger_path`
-- `_load_ledger`
-- `_read_ledger`
-- `_save_ledger`
-- `_account_request_key`
-- `_payload_fingerprint`
-- `_classify_attachment_kind`
-- `_resolve_handoff_attachments`
-  - Resolve explicit & FinGPT workspace (.chart.json / .xlsx) attachments safely.
 - `_resolve_source_route`
 - `_verify_principal_match`
-- `_check_local_source_record`
-  - Optionally validate local store source existence and ownership when present.
-- `verify_source_authorization`
-  - Fail-closed source authorization; never echoes restricted titles or contents.
-- `_verify_stored_pool_snapshot`
-- `verify_workflow_write_access`
-  - Ensure caller has edit/create permission on an existing target report project without existence oracle.
-- `_initialize_workflow_policy`
-- `_normalize_sections`
-- `_build_handoff_docx_and_citations`
-- `_can_read_report`
-  - Evaluate current report rights without modifying catalog data or reading artifacts.
-- `_format_handoff_response`
-- `preview_handoff_draft`
-  - Generate an ephemeral preview without persisting any workflow, run, or report-list entry.
-- `_unique_period_label`
-- `_remove_workflow_policy_best_effort`
-- `_experiment_guard`
-  - Take the experiment lock last, after any handoff and catalog locks.
-- `_refresh_request_authority`
-  - Re-resolve HTTP authority after waiting for the operation's locks.
-- `_authorized_handoff`
-  - Recheck live authority after lock acquisition and hold it through commit or replay.
-- `intake_handoff_draft`
-  - Persist a formal report draft with durable idempotency and strict authorization.
-- `lookup_handoff_drafts`
-  - Recover saved drafts by request_id or source_run_id for the authenticated account.
-- `get_run_handoff`
-  - Return bidirectional source provenance for a report run after verifying caller ACL.
-- `preview_handoff_route`
-- `intake_handoff_route`
-- `lookup_handoff_route`
-- `get_run_handoff_route`
 
 
 ## `app/research_web/report_workflows/editor.py`
@@ -22841,31 +24044,121 @@ Module docstring:
 
 Imports:
 - `__future__`
-- `base64`
-- `calendar`
 - `contextlib`
-- `copy`
 - `core.observability`
 - `datetime`
-- `hashlib`
-- `httpx`
+- `external_harness_parts.artifacts_review`
+- `external_harness_parts.blueprint`
+- `external_harness_parts.briefing`
+- `external_harness_parts.constants`
+- `external_harness_parts.lifecycle`
+- `models`
+- `pathlib`
+- `typing`
+- `yaml`
+
+Classes:
+- `ExternalHarnessCoordinator`
+  - Coordinate fixed report dispatches, MCP pull/claim, artifact ingestion, and review.
+  - methods: __init__, _effective_manifest, _read_yaml_safe, _package_dir, extract_blueprint, _schedule_due_info, list_workflows, build_brief, _advance_schedule_window_locked, create_dispatched_run, dispatch_with_webhook, _check_claim, claim_run, update_run_status, ingest_artifact, ingest_artifact_encoded, artifact_file, verify_external_finalization, review_run, quick_create_workflow
+
+
+## `app/research_web/report_workflows/external_harness_parts/__init__.py`
+
+Module docstring:
+> Submodules powering `app.research_web.report_workflows.external_harness`.
+
+
+## `app/research_web/report_workflows/external_harness_parts/artifacts_review.py`
+
+Module docstring:
+> Artifact ingestion, preview resolution, finalization integrity checks, and run review.
+
+Imports:
+- `__future__`
+- `base64`
+- `collections.abc`
+- `constants`
+- `copy`
+- `core.observability`
 - `json`
 - `mimetypes`
+- `models`
+- `pathlib`
+- `time`
+- `typing`
+- `urllib.parse`
+
+Functions:
+- `ingest_artifact_impl`
+- `ingest_artifact_encoded_impl`
+- `artifact_file_impl`
+- `verify_external_finalization_impl`
+  - Verify stored artifact sha256 digests for finalized external-harness runs.
+- `review_run_impl`
+
+
+## `app/research_web/report_workflows/external_harness_parts/blueprint.py`
+
+Module docstring:
+> Workflow blueprint, workbook refresh policy, and content specification extraction.
+
+Imports:
+- `__future__`
+- `constants`
+- `models`
+- `pathlib`
+- `typing`
+
+Functions:
+- `extract_blueprint_impl`
+  - Extract concrete execution steps, workbook refresh policies, and content update items.
+
+
+## `app/research_web/report_workflows/external_harness_parts/briefing.py`
+
+Module docstring:
+> Schedule due evaluation, workflow listing, and dispatch brief assembly for external report harness.
+
+Imports:
+- `__future__`
+- `constants`
+- `contextlib`
+- `copy`
+- `datetime`
+- `json`
+- `models`
+- `pathlib`
+- `typing`
+- `urllib.parse`
+
+Functions:
+- `schedule_due_info_impl`
+- `list_workflows_impl`
+- `build_brief_impl`
+
+
+## `app/research_web/report_workflows/external_harness_parts/constants.py`
+
+Module docstring:
+> Constants, schedule math, sanitization, and atomic file helpers for external report harness.
+
+Imports:
+- `__future__`
+- `calendar`
+- `contextlib`
+- `datetime`
+- `hashlib`
 - `models`
 - `os`
 - `pathlib`
 - `tempfile`
-- `time`
 - `typing`
 - `urllib.parse`
-- `yaml`
 - `zoneinfo`
 
 Classes:
 - `_BlockPayload`
-- `ExternalHarnessCoordinator`
-  - Coordinate fixed report dispatches, MCP pull/claim, artifact ingestion, and review.
-  - methods: __init__, _effective_manifest, _read_yaml_safe, _package_dir, extract_blueprint, _schedule_due_info, list_workflows, build_brief, _advance_schedule_window_locked, create_dispatched_run, dispatch_with_webhook, _check_claim, claim_run, update_run_status, ingest_artifact, ingest_artifact_encoded, artifact_file, verify_external_finalization, review_run, quick_create_workflow
 
 Functions:
 - `_summarize_cell_groups`
@@ -22881,6 +24174,37 @@ Functions:
 - `_validate_webhook_url`
 - `_atomic_write`
 - `_sha256_bytes`
+
+
+## `app/research_web/report_workflows/external_harness_parts/lifecycle.py`
+
+Module docstring:
+> Run dispatch, webhook delivery, claim locking, status updates, and workflow quick-create.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `constants`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `datetime`
+- `httpx`
+- `json`
+- `models`
+- `pathlib`
+- `time`
+- `typing`
+
+Functions:
+- `advance_schedule_window_locked`
+- `check_claim`
+- `create_dispatched_run_impl`
+- `dispatch_with_webhook_impl`
+- `claim_run_impl`
+- `update_run_status_impl`
+- `quick_create_workflow_impl`
+  - Create a fixed report workflow draft, optionally configure schedule & publish v1.
 
 
 ## `app/research_web/report_workflows/knowledge_views.py`
@@ -28787,6 +30111,67 @@ Functions:
   - One explicit new grant; existing delivery ledger still owns prompt admission.
 
 
+## `app/research_web/static_delivery.py`
+
+Module docstring:
+> Zero-CPU pre-compressed (.br / .gz) static asset generation and HTTP delivery.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `fastapi.responses`
+- `gzip`
+- `mimetypes`
+- `os`
+- `pathlib`
+- `starlette.datastructures`
+- `starlette.responses`
+- `starlette.staticfiles`
+- `starlette.types`
+- `stat`
+- `tempfile`
+- `typing`
+
+Classes:
+- `PrecompressFileResult`
+  - Outcome of pre-compressing one static asset file.
+- `PrecompressSummary`
+  - Aggregated statistics for pre-compressing a directory of static assets.
+  - methods: to_dict
+- `PrecompressedResolution`
+  - Resolved file path and negotiated encoding for zero-CPU static serving.
+  - methods: is_precompressed
+- `PrecompressedStaticFiles`
+  - Starlette `StaticFiles` subclass serving pre-compressed `.br`/`.gz` sidecars zero-CPU.
+  - methods: __init__, get_response
+
+Functions:
+- `_load_brotli`
+- `has_brotli`
+  - Return True when an optional Brotli encoder package is available.
+- `_is_plain_regular_file`
+- `_is_plain_directory`
+- `guess_media_type`
+- `parse_accept_encoding`
+  - Parse an HTTP `Accept-Encoding` header into `{encoding: qvalue}` weights.
+- `negotiate_encoding`
+  - Choose the best supported encoding (`br` preferred over `gzip` on equal q-value).
+- `_atomic_write_sidecar`
+- `time_ns_now`
+- `_sidecar_path`
+- `precompress_file`
+  - Generate deterministic `.gz` (and optional `.br`) sidecars for one regular asset file.
+- `precompress_directory`
+  - Walk `source_dir` without following symlinks and pre-compress eligible static assets.
+- `resolve_precompressed_asset`
+  - Return a fresh `.br`/`.gz` sidecar matching `Accept-Encoding`, or the original file.
+- `_merge_vary_header`
+- `build_precompressed_file_response`
+  - Build a `FileResponse` that serves pre-compressed `.br`/`.gz` bytes with zero CPU.
+
+
 ## `app/research_web/store.py`
 
 Module docstring:
@@ -29538,6 +30923,7 @@ Imports:
 - `contextlib`
 - `core.observability`
 - `dataclasses`
+- `math`
 - `threading`
 - `typing`
 
@@ -29565,6 +30951,10 @@ Functions:
   - Return the process-wide default `BackpressureRegistry`.
 - `reset_backpressure_registry`
   - Replace and return a fresh default `BackpressureRegistry` (for tests).
+- `retry_after_header_value`
+  - Return an RFC 9110 integer-seconds ``Retry-After`` header value (>= 1).
+- `backpressure_error_payload`
+  - Build a standard Research Web JSON error body for HTTP 503 backpressure responses.
 
 
 ## `app/research_web/tenant_policy.py`
@@ -29709,6 +31099,84 @@ Functions:
 - `reject`
 - `parse_file`
 - `resolve_rows`
+
+
+## `app/research_web/wave6_platform_routes.py`
+
+Module docstring:
+> Live FastAPI routes wiring all 7 Wave 5 platform engines into Research Web.
+
+Imports:
+- `__future__`
+- `ai_finops`
+- `ai_native_copilot`
+- `core.observability`
+- `dataclasses`
+- `decision_attribution`
+- `domain_events`
+- `fastapi`
+- `fastapi.responses`
+- `llm_privacy_guard`
+- `os`
+- `pathlib`
+- `product_analytics`
+- `pydantic`
+- `runtime_telemetry`
+- `task_backpressure`
+- `threading`
+- `typing`
+
+Classes:
+- `_StrictModel`
+- `_LiveHookRegistry`
+  - Thread-safe counter and handle registry for built-in DomainEventBus hooks.
+  - methods: __init__, record_observed, record_cache_invalidation, record_analytics_export, snapshot
+- `FinOpsRouteRequest`
+- `ProductAnalyticsEventRequest`
+- `DecisionAttributionRequest`
+- `CopilotParseRequest`
+- `CopilotCompareRequest`
+- `CopilotRecallRequest`
+- `PrivacyRedactPreviewRequest`
+  - methods: require_text_or_payload
+
+Functions:
+- `init_wave6_platform_state`
+  - Attach isolated per-app Wave 5 engine instances and wire live domain-event hooks.
+- `close_wave6_platform_state`
+  - Close persistent Wave 6 platform handles cleanly during app shutdown.
+- `_telemetry`
+- `_finops_cache`
+- `_finops_router`
+- `_domain_bus`
+- `_backpressure`
+- `_privacy_guard`
+- `_product_analytics`
+- `backpressure_503_response`
+  - Build a live HTTP 503 JSONResponse with RFC ``Retry-After`` header for backpressure.
+- `_validation_error_response`
+- `finops_summary`
+  - Return live semantic cache stats, LLM cost ledger rollup, model tier specs, and budget status.
+- `finops_route`
+  - Route a task to fast/standard/flagship tier with budget guardrails and optional cache lookup.
+- `record_product_analytics_event`
+  - Record one zero-PII local product analytics event into SQLite.
+- `get_product_analytics_funnel`
+  - Return local-only conversion funnel, top zero-result queries, and top failed tools.
+- `evaluate_attribution`
+  - Evaluate strict PIT 1W/1M/3M forward outcomes and equity attribution.
+- `copilot_parse_automation`
+  - Parse CN/EN natural language into a human-confirmable automation draft and optional memory recall.
+- `copilot_compare_documents`
+  - Build multi-document metric comparison matrix with page-level citation provenance and optional memory recall.
+- `copilot_recall_memory`
+  - Recall relevant research memory cards with assumption-drift and falsification alerts.
+- `domain_events_stats`
+  - Return DomainEventBus telemetry snapshot, installed live hooks, and recent events.
+- `backpressure_status`
+  - Return live backpressure concurrency/queue utilization across all lanes or one specific lane.
+- `privacy_redact_preview`
+  - Run live outbound LLM redaction preview and update zero-secret cumulative audit counters.
 
 
 ## `app/research_web/workbench.py`
@@ -32465,6 +33933,47 @@ Functions:
   - Main bootstrap flow.
 
 
+## `scripts/check_dep_security_and_drift.py`
+
+Module docstring:
+> Offline dependency drift, lockfile integrity, and hygiene audit (Wave 6 Track I).
+
+Imports:
+- `__future__`
+- `argparse`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `sys`
+- `tomllib`
+- `typing`
+
+Functions:
+- `normalize_pkg_name`
+  - Normalize a Python distribution name per PEP 503.
+- `_parse_version_tuple`
+  - Parse a PEP 440-like version into a comparable `(release_tuple, stage_rank, stage_num)`.
+- `_pad_release`
+- `compare_versions`
+  - Return -1 if v1 < v2, 0 if equal, 1 if v1 > v2.
+- `version_satisfies_spec`
+  - Evaluate a comma-separated PEP 440 specifier set against `version`.
+- `parse_requirements_in`
+  - Parse `requirements/web.in` into normalized direct requirement entries.
+- `parse_requirements_lock`
+  - Parse a uv/pip-compile hash-pinned `requirements/web.lock` file.
+- `audit_python_requirements`
+  - Audit `requirements/web.in`, `requirements/web.lock`, and `pyproject.toml`.
+- `_discover_package_manifests`
+- `audit_node_lockfiles`
+  - Audit every `package.json` and its companion `package-lock.json` offline.
+- `run_dep_security_and_drift_audit`
+  - Run full offline Python + Node dependency drift and lockfile integrity audit.
+- `main`
+
+
 ## `scripts/check_dependency_hygiene.py`
 
 Module docstring:
@@ -32563,6 +34072,43 @@ Functions:
 - `_iter_rule_files`
 - `check_layer_boundaries`
   - Run all hard-deny and ratchet layer rules against `project_root`.
+- `main`
+
+
+## `scripts/check_legacy_sunset_guard.py`
+
+Module docstring:
+> Zero-pydantic static sunset & dead-config guard (Wave 6 Track I).
+
+Imports:
+- `__future__`
+- `argparse`
+- `ast`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `sys`
+- `typing`
+
+Functions:
+- `_iter_python_imports`
+  - Extract imported module paths from static AST imports and `import_module` calls.
+- `_is_forbidden_legacy_import`
+  - Return `(is_violation, category)` for an import inside `app/research_web/`.
+- `audit_legacy_core_imports`
+  - Enforce zero legacy `core.*` and retired-package imports under `app/research_web/`.
+- `_collect_repo_corpus`
+- `audit_ghost_env_flags`
+  - Detect `RWB_*` env flags mentioned in docs with 0 runtime readers, and undocumented flags.
+- `_classify_ref_path`
+- `audit_legacy_ui_mjs`
+  - Identify provably 0-ref `.mjs` files and runtime-orphaned `.mjs` sunset candidates.
+- `audit_unreferenced_css_selectors`
+  - Find CSS class selectors in `app/research_web/ui/*.css` unreferenced in UI/web code.
+- `run_legacy_sunset_guard`
+  - Run all static sunset & dead-config checks against `repo_root`.
 - `main`
 
 
@@ -32699,6 +34245,51 @@ Imports:
 Functions:
 - `parse_args`
 - `child_main`
+- `main`
+
+
+## `scripts/deploy_prod.py`
+
+Module docstring:
+> Zero-network local-packed-delta production release staging & deploy CLI.
+
+Imports:
+- `__future__`
+- `argparse`
+- `datetime`
+- `hashlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `subprocess`
+- `sys`
+- `tempfile`
+- `typing`
+
+Classes:
+- `DeployProdError`
+  - Fail-closed operational error with a stable machine-readable code.
+  - methods: __init__
+
+Functions:
+- `_git_binary`
+- `_run_git`
+- `_sha256_bytes`
+- `_sha256_file`
+- `_git_blob_sha256`
+- `_guard_not_dev_preview`
+- `_resolve_prev_release`
+- `_read_release_meta`
+- `_resolve_target_commit`
+- `compute_local_delta`
+  - Compute read-only local delta metrics between `--prev-release` and `target_sha`.
+- `stage_clean_local_packed_repo`
+  - Pack `target_sha` locally with zero network and materialize a clean Git repo.
+- `deploy_prod`
+  - Execute zero-network local-delta production deploy with post-deploy smoke & auto-rollback.
+- `build_arg_parser`
 - `main`
 
 

@@ -5521,7 +5521,50 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   }
 }
 
-/* Wave 4: Clean print stylesheet — hide interactive chrome and prevent mid-page splits */
+/* Wave 6: Financial metric tabular-nums & alignment utilities */
+.rwb-tabular-nums,
+.rwb-financial-metric,
+.rwb-kpi-num,
+[data-tabular-metric='true'] {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: 'tnum' 1, 'lnum' 1;
+}
+
+.rwb-financial-metric {
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* Wave 6: Mobile 390x844 drawer & horizontal overflow safeguards */
+@media (max-width: 26rem) {
+  #app,
+  #app .app-shell,
+  #app .app-shell #main,
+  #app .app-shell .page-content {
+    max-inline-size: 100vw;
+    overflow-x: clip;
+  }
+
+  .rwb-dialog[data-drawer='true'],
+  dialog.rwb-dialog {
+    inline-size: calc(100vw - var(--space-3));
+    max-inline-size: 100vw;
+    max-block-size: calc(100dvh - var(--space-4));
+  }
+
+  .rwb-workspace-error-panel {
+    max-inline-size: 100%;
+    min-inline-size: 0;
+  }
+
+  .rwb-workspace-error-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* Wave 4 & 6: Clean print stylesheet — hide interactive chrome and prevent mid-page splits */
 @media print {
   .primary-rail,
   .secondary-sidebar,
@@ -5532,6 +5575,11 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   .rwb-wind-dock,
   .rwb-cmdk-backdrop,
   .rwb-cmdk-dialog,
+  .rwb-shell-ux-dock,
+  .rwb-undo-toast-host,
+  .rwb-onboarding-host,
+  .rwb-onboarding-card,
+  .rwb-collab-drawer,
   .mobile-backdrop,
   dialog.rwb-dialog,
   .rwb-toast-region,
@@ -5561,11 +5609,18 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
     box-shadow: none !important;
   }
 
+  p {
+    orphans: 3;
+    widows: 3;
+  }
+
   .rwb-card,
   .glass-card,
   .rwb-status,
   .rwb-sp-group,
   .rwb-workspace-error-panel,
+  .rwb-metric-card,
+  .rwb-kpi-band,
   table,
   tr,
   thead,

@@ -1,120 +1,46 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Button,
-  GlassModal,
-  StateView,
-  StatusBanner,
-} from './components';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, GlassModal, StateView, StatusBanner } from './components';
 import { ShellIcon } from './icons';
 import { sanitizeHref } from './workspace-utils';
 import { handoffToFinGPT } from './intel/intel-handoffs';
-import { buildDiscoveryAssetHref, safeExternalProps } from './intel/intel-shared';
+import { buildDiscoveryAssetHref } from './intel/intel-shared';
+import { NewsFeedList } from './news_parts/NewsFeedList';
+import { NewsReaderDrawerFooter, NewsReaderReportsList } from './news_parts/NewsReaderDrawerFooter';
+import { NewsSkeletonView } from './news_parts/NewsSkeletonView';
+import {
+  INSTITUTE_BUCKET_MAP,
+  buildFinGPTNewsPrompt,
+  buildRelatedResearchHref,
+  dayKey,
+  digestItemToFallbackEvent,
+  isOverseasEnglishEvent,
+  isRedundantExcerpt,
+  shortAssetCode,
+} from './news_parts/newsBuckets';
+import { buildReaderClipboardText, useNewsCenterFeed } from './news_parts/useNewsCenterFeed';
+import type {
+  AlphaDeskNewsCenterProps,
+  LogicHandoffInput,
+  NewsCenterDigestItem,
+  NewsCenterEvent,
+  TranslationResult,
+} from './news_parts/newsTypes';
 import './styles/news-center.css';
 
-export interface NewsCenterReport {
-  src: string;
-  ts: number;
-  title: string;
-  url: string;
-}
-
-export interface NewsCenterMatchedAsset {
-  symbol: string;
-  name: string;
-}
-
-export interface NewsCenterLogicTheme {
-  slug: string;
-  name: string;
-}
-
-export interface NewsCenterAssetStat {
-  symbol: string;
-  name: string;
-  hits: number;
-}
-
-export interface NewsCenterEvent {
-  id: string;
-  ts: number;
-  first: number;
-  title: string;
-  titleEn?: string;
-  text: string;
-  url: string;
-  src: string;
-  datahubSource?: string;
-  cats: string[];
-  cat: string;
-  score: number;
-  important: boolean;
-  flag: number;
-  notes: string[];
-  sources: string[];
-  n: number;
-  heat: number;
-  rising: boolean;
-  isNew: boolean;
-  reports: NewsCenterReport[];
-  matched_holdings?: NewsCenterMatchedAsset[];
-  matched_watchlist?: NewsCenterMatchedAsset[];
-  matched_assets?: string[];
-  matched_asset_names?: Record<string, string>;
-  matched_logic_themes?: NewsCenterLogicTheme[];
-}
-
-export interface NewsCenterDigestItem {
-  id: string;
-  title: string;
-  ts: number;
-  sources: string[];
-  url: string;
-}
-
-export interface NewsCenterSourceStatus {
-  id: string;
-  name: string;
-  tier: number;
-  ok: boolean | null;
-  count: number;
-  error: string;
-  every: number;
-  datahubSource?: string;
-  datahubDataset?: string;
-}
-
-export interface NewsCenterFeed {
-  asOf: string;
-  total: number;
-  raw: number;
-  today: number;
-  todayImportant: number;
-  cats: Array<{ cat: string; n: number }>;
-  events: NewsCenterEvent[];
-  hot: NewsCenterEvent[];
-  trend: Array<{ cat: string; n: number; prev: number }>;
-  words: Array<{ w: string; v: number }>;
-  digest: Record<string, NewsCenterDigestItem[]>;
-  sources: NewsCenterSourceStatus[];
-  holdings_stats?: NewsCenterAssetStat[];
-  watchlist_stats?: NewsCenterAssetStat[];
-}
-
-export interface LogicHandoffInput {
-  title: string;
-  text: string;
-  source_label?: string;
-  evidence_tier?: 'L0' | 'L1' | 'L2';
-  doc_date?: string;
-  target_symbol?: string;
-  target_theme_slug?: string;
-}
-
-export interface TranslationResult {
-  translated_title: string;
-  translated_text: string;
-  status: 'ok' | 'unconfigured' | 'rate_limited' | 'unavailable';
-}
+export type {
+  AlphaDeskNewsCenterProps,
+  FlashFeedSummary,
+  LogicHandoffInput,
+  NewsCenterAssetStat,
+  NewsCenterDigestItem,
+  NewsCenterEvent,
+  NewsCenterFeed,
+  NewsCenterLogicTheme,
+  NewsCenterMatchedAsset,
+  NewsCenterReport,
+  NewsCenterSourceStatus,
+  TranslationResult,
+} from './news_parts/newsTypes';
 
 export const INSTITUTE_MACRO_BUCKETS = ['宏观', '地缘政策', '策略市场'] as const;
 export const INSTITUTE_INDUSTRY_BUCKETS = [
@@ -144,42 +70,12 @@ export const INSTITUTE_BUCKET_ORDER = [
 
 export type InstituteBucket = (typeof INSTITUTE_BUCKET_ORDER)[number];
 
-const FINE_CAT_TO_INSTITUTE_BUCKET: Record<string, InstituteBucket> = {
-  央行与利率: '宏观',
-  '宏观·数据': '宏观',
-  '政策·监管': '地缘政策',
-  地缘政治: '地缘政策',
-  A股: '策略市场',
-  港股: '策略市场',
-  美股: '策略市场',
-  欧日及全球: '策略市场',
-  '债券·信用': '策略市场',
-  汇率: '策略市场',
-  '基金·ETF': '策略市场',
-  资金流向: '策略市场',
-  '公司·财报': '策略市场',
-  '公司·公告': '策略市场',
-  'IPO·融资': '策略市场',
-  '策略·观点': '策略市场',
-  '科技·AI': '大科技',
-  半导体: '大科技',
-  新能源: '制造新能源',
-  '军工·航天': '制造新能源',
-  医药: '医药',
-  大宗商品: '能源基建',
-  '周期·资源': '能源基建',
-  消费: '大消费',
-  金融业: '金融地产',
-  地产: '金融地产',
-  海外: '海外',
-};
-
 export function mapNewsEventToBuckets(ev: Pick<NewsCenterEvent, 'cats' | 'cat'>): InstituteBucket[] {
   const buckets: InstituteBucket[] = [];
   const seen = new Set<InstituteBucket>();
   const rawCats = ev.cats?.length ? ev.cats : ev.cat ? [ev.cat] : [];
   for (const c of rawCats) {
-    const mapped = FINE_CAT_TO_INSTITUTE_BUCKET[c];
+    const mapped = INSTITUTE_BUCKET_MAP[c] as InstituteBucket | undefined;
     if (mapped && !seen.has(mapped)) {
       seen.add(mapped);
       buckets.push(mapped);
@@ -187,16 +83,6 @@ export function mapNewsEventToBuckets(ev: Pick<NewsCenterEvent, 'cats' | 'cat'>)
   }
   if (!buckets.length) buckets.push('策略市场');
   return buckets;
-}
-
-export interface FlashFeedSummary {
-  total: number;
-  importantCount: number;
-  portfolioCount: number;
-  bucketCounts: Record<string, number>;
-  holdings: NewsCenterAssetStat[];
-  watchlist: NewsCenterAssetStat[];
-  asOf: string;
 }
 
 function formatHM(ts: number): string {
@@ -222,30 +108,6 @@ function formatDateTime(ts: number): string {
   });
 }
 
-function formatMD(ts: number): string {
-  if (!Number.isFinite(ts) || ts <= 0) return '--';
-  return new Date(ts).toLocaleDateString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    timeZone: 'Asia/Shanghai',
-  });
-}
-
-function dayKey(ts: number): string {
-  if (!Number.isFinite(ts) || ts <= 0) return '';
-  return new Date(ts).toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
-}
-
-function shortAssetCode(symbol: string): string {
-  const up = String(symbol || '').trim().toUpperCase();
-  if (!up) return '';
-  return up.split('.')[0] || up;
-}
-
-function isPortfolioHit(ev: NewsCenterEvent): boolean {
-  return (ev.matched_holdings?.length || 0) > 0 || (ev.matched_watchlist?.length || 0) > 0;
-}
-
 function primaryTargetSymbol(ev: NewsCenterEvent): string | undefined {
   return (
     ev.matched_holdings?.[0]?.symbol ||
@@ -255,67 +117,9 @@ function primaryTargetSymbol(ev: NewsCenterEvent): string | undefined {
   );
 }
 
-function isOverseasEnglishEvent(ev: NewsCenterEvent): boolean {
-  if (ev.titleEn && ev.titleEn.trim().length > 0) return true;
-  const sample = `${ev.title || ''} ${ev.text || ''}`;
-  const latin = (sample.match(/[A-Za-z]/g) || []).length;
-  const cjk = (sample.match(/[\u4e00-\u9fff]/g) || []).length;
-  return latin >= 16 && latin > cjk * 3;
-}
-
-function isRedundantExcerpt(title: string, text: string): boolean {
-  const cleanBody = (text || '').trim();
-  if (!cleanBody) return true;
-  const norm = (s: string) =>
-    s
-      .replace(/^【[^】]{1,80}】\s*/, '')
-      .replace(/[\s【】[\]「」『』""''，。！？、：；,.!?:;—\-·()（）]/g, '')
-      .toLowerCase();
-  const nt = norm(title || '');
-  const nb = norm(cleanBody);
-  if (!nb) return true;
-  if (nt && (nb === nt || (nt.length >= 12 && nb.startsWith(nt) && nb.length - nt.length <= 4))) {
-    return true;
-  }
-  return false;
-}
-
-function buildFinGPTNewsPrompt(ev: NewsCenterEvent): string {
-  const holdings = (ev.matched_holdings || []).map((h) => `${h.name}(${h.symbol})`);
-  const watchlist = (ev.matched_watchlist || []).map((w) => `${w.name}(${w.symbol})`);
-  const themes = (ev.matched_logic_themes || []).map((t) => t.name);
-  const meta = [
-    ev.sources.length ? `来源：${ev.sources.join('、')}` : ev.src ? `来源：${ev.src}` : '',
-    ev.ts ? `时间：${formatDateTime(ev.ts)}` : '',
-    ev.cats.length ? `分类：${ev.cats.slice(0, 3).join(' / ')}` : '',
-  ]
-    .filter(Boolean)
-    .join(' | ');
-  const parts = [
-    '请基于最新市场与基本面证据，对以下实时资讯做买方投研解读（核心增量事实、影响传导链、受益与承压方向、证伪点与后续跟踪指标）：',
-    `标题：${ev.title}`,
-  ];
-  if (ev.titleEn && ev.titleEn !== ev.title) {
-    parts.push(`英文原题：${ev.titleEn}`);
-  }
-  if (ev.text && ev.text !== ev.title) {
-    parts.push(`正文摘要：${ev.text}`);
-  }
-  if (holdings.length) parts.push(`命中当前持仓：${holdings.join('、')}`);
-  if (watchlist.length) parts.push(`命中自选股：${watchlist.join('、')}`);
-  if (!holdings.length && !watchlist.length && ev.matched_assets?.length) {
-    parts.push(`关联标的：${ev.matched_assets.join('、')}`);
-  }
-  if (themes.length) parts.push(`关联 Logic OS 主线：${themes.join('、')}`);
-  if (meta) parts.push(meta);
-  const url = sanitizeHref(ev.url);
-  if (url) parts.push(`原文链接：${url}`);
-  return parts.join('\n');
-}
-
 export function handoffNewsToFinGPT(ev: NewsCenterEvent): void {
   handoffToFinGPT({
-    prompt: buildFinGPTNewsPrompt(ev),
+    prompt: buildFinGPTNewsPrompt(ev, formatDateTime(ev.ts)),
     title: ev.title || '实时资讯',
     toastPrefix: '准备带入 FinGPT',
   });
@@ -341,19 +145,6 @@ function buildLogicPayload(ev: NewsCenterEvent): LogicHandoffInput {
   };
 }
 
-function buildRelatedResearchHref(ev: NewsCenterEvent): string {
-  const symbol = primaryTargetSymbol(ev);
-  const keyword =
-    ev.matched_holdings?.[0]?.name ||
-    ev.matched_watchlist?.[0]?.name ||
-    symbol ||
-    ev.matched_logic_themes?.[0]?.name ||
-    ev.cat ||
-    '';
-  if (!keyword) return '#/intel/search?kind=research';
-  return `#/intel/search?kind=research&q=${encodeURIComponent(keyword)}`;
-}
-
 function translationStatusMessage(status: TranslationResult['status']): string {
   if (status === 'unconfigured') {
     return '尚未配置页面轻量辅助模型（可前往 设置 → 模型服务 配置），当前保留英文原文。';
@@ -364,10 +155,13 @@ function translationStatusMessage(status: TranslationResult['status']): string {
   return '翻译服务暂不可用，当前保留英文原文。';
 }
 
-function resolveExplicitAssetName(
-  sym: string,
-  event: Pick<NewsCenterEvent, 'matched_asset_names' | 'title' | 'text'>,
-): string {
+type AssetNameLookupEvent = {
+  matched_asset_names?: Record<string, string>;
+  title: string;
+  text: string;
+};
+
+function resolveExplicitAssetName(sym: string, event: AssetNameLookupEvent): string {
   const up = sym.trim().toUpperCase();
   const base = shortAssetCode(up);
   const direct =
@@ -396,13 +190,7 @@ function hasEventEntityChips(event: NewsCenterEvent): boolean {
   );
 }
 
-function EventEntityChips({
-  event,
-  compact = false,
-}: {
-  event: NewsCenterEvent;
-  compact?: boolean;
-}) {
+function EventEntityChips({ event, compact = false }: { event: NewsCenterEvent; compact?: boolean }) {
   const holdings = event.matched_holdings || [];
   const watchlist = event.matched_watchlist || [];
   const themes = event.matched_logic_themes || [];
@@ -424,16 +212,10 @@ function EventEntityChips({
     return true;
   });
 
-  if (!holdings.length && !watchlist.length && !extraAssets.length && !themes.length) {
-    return null;
-  }
+  if (!holdings.length && !watchlist.length && !extraAssets.length && !themes.length) return null;
 
   return (
-    <div
-      className="rwb-news-stock-row"
-      data-nc-entities={event.id}
-      onClick={(e) => e.stopPropagation()}
-    >
+    <div className="rwb-news-stock-row" data-nc-entities={event.id} onClick={(e) => e.stopPropagation()}>
       {holdings.map((h) => (
         <a
           key={`hold-${h.symbol}`}
@@ -555,9 +337,7 @@ function NewsFeedCard({
         <time className="rwb-news-clock" data-tooltip={formatDateTime(event.ts)}>
           {formatHM(event.ts)}
         </time>
-        <span className={`rwb-news-source-tag${isCls ? ' is-cls' : ''}`}>
-          {primarySource}
-        </span>
+        <span className={`rwb-news-source-tag${isCls ? ' is-cls' : ''}`}>{primarySource}</span>
         <button
           type="button"
           className="rwb-news-sector-tag rwb-nc-bucket-btn"
@@ -571,10 +351,7 @@ function NewsFeedCard({
         {event.important ? <span className="rwb-news-priority-tag">重点</span> : null}
         {event.rising ? <span className="rwb-nc-tag is-rising">上升</span> : null}
         {event.sources.length > 1 ? (
-          <span
-            className="rwb-nc-tag is-src-count"
-            data-tooltip={event.sources.join(' · ')}
-          >
+          <span className="rwb-nc-tag is-src-count" data-tooltip={event.sources.join(' · ')}>
             {event.sources.length} 源
           </span>
         ) : null}
@@ -598,10 +375,7 @@ function NewsFeedCard({
         {!hasChips ? actionsEl : null}
       </div>
 
-      <h3
-        className="rwb-news-card-title"
-        data-tooltip={event.titleEn || undefined}
-      >
+      <h3 className="rwb-news-card-title" data-tooltip={event.titleEn || undefined}>
         {event.title}
       </h3>
 
@@ -615,51 +389,16 @@ function NewsFeedCard({
       ) : null}
 
       {expanded && event.reports.length > 0 ? (
-        <div
-          className="rwb-nc-more-reports"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {event.reports.map((rep, idx) => {
-            const safe = sanitizeHref(rep.url);
-            return safe ? (
-              <a
-                key={`${event.id}-rep-${idx}`}
-                href={safe}
-                {...safeExternalProps(safe)}
-                className="rwb-nc-more-report-link"
-              >
-                <span className="rwb-nc-more-report-time">{formatHM(rep.ts)}</span>
-                <span className="rwb-nc-more-report-src">{rep.src}</span>
-                <span className="rwb-nc-more-report-title" data-tooltip={rep.title}>
-                  {rep.title}
-                </span>
-              </a>
-            ) : (
-              <div key={`${event.id}-rep-${idx}`} className="rwb-nc-more-report-link">
-                <span className="rwb-nc-more-report-time">{formatHM(rep.ts)}</span>
-                <span className="rwb-nc-more-report-src">{rep.src}</span>
-                <span className="rwb-nc-more-report-title" data-tooltip={rep.title}>
-                  {rep.title}
-                </span>
-              </div>
-            );
-          })}
+        <div className="rwb-nc-more-reports" onClick={(e) => e.stopPropagation()}>
+          <NewsReaderReportsList
+            reports={event.reports}
+            keyPrefix={`${event.id}-rep`}
+            formatHM={formatHM}
+          />
         </div>
       ) : null}
     </article>
   );
-}
-
-export interface AlphaDeskNewsCenterProps {
-  onSendLogic: (payload: LogicHandoffInput) => void;
-  initialQuery?: string;
-  query?: string;
-  onQueryChange?: (next: string) => void;
-  selectedGroup?: string;
-  onSelectedGroupChange?: (next: string) => void;
-  refreshSignal?: number;
-  onRefreshingChange?: (refreshing: boolean) => void;
-  onFeedSummary?: (summary: FlashFeedSummary) => void;
 }
 
 export function AlphaDeskNewsCenter({
@@ -673,206 +412,59 @@ export function AlphaDeskNewsCenter({
   onRefreshingChange,
   onFeedSummary,
 }: AlphaDeskNewsCenterProps) {
-  const [feed, setFeed] = useState<NewsCenterFeed | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState('');
-  const [uncontrolledGroup, setUncontrolledGroup] = useState('全部');
-  const [uncontrolledQuery, setUncontrolledQuery] = useState(initialQuery);
+  const {
+    feed,
+    loading,
+    error,
+    selectedGroup,
+    setSelectedGroup,
+    query,
+    setQuery,
+    visibleLimit,
+    setVisibleLimit,
+    loadFeed,
+    eventsById,
+    bucketCounts,
+    importantCount,
+    portfolioCount,
+    filteredEvents,
+    virtualRows,
+    digestFlat,
+    handleResetFilters,
+  } = useNewsCenterFeed({
+    initialQuery,
+    controlledQuery,
+    onQueryChange,
+    controlledGroup,
+    onSelectedGroupChange,
+    refreshSignal,
+    onRefreshingChange,
+    onFeedSummary,
+  });
+
   const [rightCardTab, setRightCardTab] = useState<'hot' | 'digest'>('hot');
-  const [visibleLimit, setVisibleLimit] = useState(60);
   const [readerEvent, setReaderEvent] = useState<NewsCenterEvent | null>(null);
   const [copied, setCopied] = useState(false);
   const [translatingId, setTranslatingId] = useState<string | null>(null);
   const [translations, setTranslations] = useState<Record<string, TranslationResult>>({});
-  const abortRef = useRef<AbortController | null>(null);
   const translateAbortRef = useRef<AbortController | null>(null);
   const copyTimerRef = useRef<number | null>(null);
-  const lastRefreshSignalRef = useRef(refreshSignal);
-
-  const selectedGroup = controlledGroup !== undefined ? controlledGroup : uncontrolledGroup;
-  const setSelectedGroup = useCallback(
-    (next: string) => {
-      if (controlledGroup === undefined) setUncontrolledGroup(next);
-      onSelectedGroupChange?.(next);
-      setVisibleLimit(60);
-    },
-    [controlledGroup, onSelectedGroupChange],
-  );
-
-  const query = controlledQuery !== undefined ? controlledQuery : uncontrolledQuery;
-  const setQuery = useCallback(
-    (next: string) => {
-      if (controlledQuery === undefined) setUncontrolledQuery(next);
-      onQueryChange?.(next);
-      setVisibleLimit(60);
-    },
-    [controlledQuery, onQueryChange],
-  );
 
   useEffect(() => {
-    onRefreshingChange?.(refreshing);
-  }, [refreshing, onRefreshingChange]);
-
-  const loadFeed = useCallback(
-    async (forceRefresh = false, silent = false) => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      if (forceRefresh) {
-        setRefreshing(true);
-      } else if (!silent) {
-        setLoading(true);
-      }
-      try {
-        const resp = await fetch(
-          `/api/research/discovery/news-center?refresh=${forceRefresh ? 'true' : 'false'}`,
-          {
-            credentials: 'same-origin',
-            signal: controller.signal,
-          },
-        );
-        if (!resp.ok) {
-          let msg = `HTTP ${resp.status}`;
-          try {
-            const errJson = await resp.json();
-            if (errJson?.detail?.message) msg = String(errJson.detail.message);
-            else if (typeof errJson?.detail === 'string') msg = errJson.detail;
-          } catch {
-            // keep HTTP status message
-          }
-          throw new Error(msg);
-        }
-        const data = (await resp.json()) as NewsCenterFeed;
-        if (controller.signal.aborted) return;
-        setFeed(data);
-        setError('');
-        const bucketCounts: Record<string, number> = {};
-        let importantCount = 0;
-        let portfolioCount = 0;
-        for (const ev of data.events || []) {
-          if (ev.important) importantCount += 1;
-          if (isPortfolioHit(ev)) portfolioCount += 1;
-          for (const b of mapNewsEventToBuckets(ev)) {
-            bucketCounts[b] = (bucketCounts[b] || 0) + 1;
-          }
-        }
-        onFeedSummary?.({
-          total: (data.events || []).length,
-          importantCount,
-          portfolioCount,
-          bucketCounts,
-          holdings: data.holdings_stats || [],
-          watchlist: data.watchlist_stats || [],
-          asOf: data.asOf || '',
-        });
-      } catch (err) {
-        if ((err as Error)?.name === 'AbortError') return;
-        setError((err as Error)?.message || '实时资讯加载失败，请稍后重试');
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-          setRefreshing(false);
-        }
-      }
-    },
-    [onFeedSummary],
-  );
-
-  useEffect(() => {
-    void loadFeed(false, false);
-    const timer = window.setInterval(() => {
-      void loadFeed(false, true);
-    }, 60_000);
     return () => {
-      window.clearInterval(timer);
-      abortRef.current?.abort();
       translateAbortRef.current?.abort();
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
-  }, [loadFeed]);
+  }, []);
 
-  useEffect(() => {
-    if (refreshSignal !== lastRefreshSignalRef.current) {
-      lastRefreshSignalRef.current = refreshSignal;
-      void loadFeed(true, true);
-    }
-  }, [refreshSignal, loadFeed]);
-
-  const eventsById = useMemo(() => {
-    const map = new Map<string, NewsCenterEvent>();
-    for (const ev of feed?.events || []) map.set(ev.id, ev);
-    for (const ev of feed?.hot || []) if (!map.has(ev.id)) map.set(ev.id, ev);
-    return map;
-  }, [feed]);
-
-  const { bucketCounts, importantCount, portfolioCount } = useMemo(() => {
-    const counts: Record<string, number> = {};
-    let imp = 0;
-    let port = 0;
-    for (const ev of feed?.events || []) {
-      if (ev.important) imp += 1;
-      if (isPortfolioHit(ev)) port += 1;
-      for (const b of mapNewsEventToBuckets(ev)) {
-        counts[b] = (counts[b] || 0) + 1;
-      }
-    }
-    return { bucketCounts: counts, importantCount: imp, portfolioCount: port };
-  }, [feed]);
-
-  const filteredEvents = useMemo(() => {
-    const kw = query.trim().toLowerCase();
-    return (feed?.events || []).filter((ev) => {
-      if (selectedGroup === '__priority__') {
-        if (!ev.important) return false;
-      } else if (selectedGroup === '__portfolio__') {
-        if (!isPortfolioHit(ev)) return false;
-      } else if (selectedGroup !== '全部') {
-        const buckets = mapNewsEventToBuckets(ev);
-        if (!buckets.includes(selectedGroup as InstituteBucket) && !ev.cats.includes(selectedGroup)) {
-          return false;
-        }
-      }
-      if (kw) {
-        const assetHay = [
-          ...(ev.matched_holdings || []).map((h) => `${h.name} ${h.symbol}`),
-          ...(ev.matched_watchlist || []).map((w) => `${w.name} ${w.symbol}`),
-          ...(ev.matched_assets || []),
-          ...(ev.matched_logic_themes || []).map((t) => t.name),
-        ].join(' ');
-        const hay = `${ev.title} ${ev.titleEn || ''} ${ev.text} ${ev.sources.join(' ')} ${assetHay}`.toLowerCase();
-        if (!hay.includes(kw)) return false;
-      }
-      return true;
-    });
-  }, [feed, selectedGroup, query]);
-
-  const groupedByDay = useMemo(() => {
-    const groups: Array<[string, NewsCenterEvent[]]> = [];
-    for (const ev of filteredEvents.slice(0, visibleLimit)) {
-      const key = dayKey(ev.ts);
-      const last = groups[groups.length - 1];
-      if (last && last[0] === key) {
-        last[1].push(ev);
-      } else {
-        groups.push([key, [ev]]);
-      }
-    }
-    return groups;
-  }, [filteredEvents, visibleLimit]);
-
-  const readerIdx = useMemo(() => {
-    if (!readerEvent) return -1;
-    return filteredEvents.findIndex((e) => e.id === readerEvent.id);
-  }, [filteredEvents, readerEvent]);
-
+  const readerIdx = useMemo(
+    () => (readerEvent ? filteredEvents.findIndex((e) => e.id === readerEvent.id) : -1),
+    [filteredEvents, readerEvent],
+  );
   const prevReaderEvent = readerIdx > 0 ? filteredEvents[readerIdx - 1] : null;
   const nextReaderEvent =
-    readerIdx >= 0 && readerIdx + 1 < filteredEvents.length
-      ? filteredEvents[readerIdx + 1]
-      : null;
+    readerIdx >= 0 && readerIdx + 1 < filteredEvents.length ? filteredEvents[readerIdx + 1] : null;
 
-  // Keyboard ArrowUp / ArrowDown prev/next navigation + Escape close in Reader Drawer
   useEffect(() => {
     if (!readerEvent) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -897,74 +489,27 @@ export function AlphaDeskNewsCenter({
         setCopied(false);
       } else if (event.key === 'ArrowDown' && nextReaderEvent) {
         event.preventDefault();
-        if (readerIdx + 1 >= visibleLimit) {
-          setVisibleLimit((n) => n + 60);
-        }
+        if (readerIdx + 1 >= visibleLimit) setVisibleLimit((n) => n + 60);
         setReaderEvent(nextReaderEvent);
         setCopied(false);
       }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [readerEvent, prevReaderEvent, nextReaderEvent, readerIdx, visibleLimit]);
-
-  const handleResetFilters = () => {
-    setSelectedGroup('全部');
-    setQuery('');
-    setVisibleLimit(60);
-  };
+  }, [readerEvent, prevReaderEvent, nextReaderEvent, readerIdx, visibleLimit, setVisibleLimit]);
 
   const handleOpenDigestItem = (item: NewsCenterDigestItem) => {
-    const found = eventsById.get(item.id);
-    if (found) {
-      setReaderEvent(found);
-      return;
-    }
-    setReaderEvent({
-      id: item.id,
-      ts: item.ts,
-      first: item.ts,
-      title: item.title,
-      text: '',
-      url: item.url,
-      src: item.sources[0] || '',
-      cats: [],
-      cat: '今日要闻',
-      score: 10,
-      important: true,
-      flag: 2,
-      notes: [],
-      sources: item.sources,
-      n: item.sources.length,
-      heat: item.sources.length,
-      rising: false,
-      isNew: false,
-      reports: [],
-    });
+    setReaderEvent(eventsById.get(item.id) || digestItemToFallbackEvent(item));
   };
 
   const handleCopyReader = () => {
     if (!readerEvent || typeof navigator === 'undefined' || !navigator.clipboard) return;
-    const translated = translations[readerEvent.id];
-    const titleOut =
-      translated?.status === 'ok' && translated.translated_title
-        ? translated.translated_title
-        : readerEvent.title;
-    const bodyOut =
-      translated?.status === 'ok' && translated.translated_text
-        ? translated.translated_text
-        : readerEvent.text && readerEvent.text !== readerEvent.title
-          ? readerEvent.text
-          : '';
-    const parts = [titleOut];
-    if (bodyOut) parts.push(bodyOut);
-    const meta = [readerEvent.sources.join(' · '), formatDateTime(readerEvent.ts)]
-      .filter(Boolean)
-      .join(' · ');
-    if (meta) parts.push(meta);
-    const url = sanitizeHref(readerEvent.url);
-    if (url) parts.push(url);
-    void navigator.clipboard.writeText(parts.join('\n\n')).then(() => {
+    const text = buildReaderClipboardText(
+      readerEvent,
+      translations[readerEvent.id],
+      formatDateTime(readerEvent.ts),
+    );
+    void navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => setCopied(false), 1400);
@@ -1000,56 +545,14 @@ export function AlphaDeskNewsCenter({
       if ((err as Error)?.name === 'AbortError') return;
       setTranslations((prev) => ({
         ...prev,
-        [ev.id]: {
-          translated_title: '',
-          translated_text: '',
-          status: 'unavailable',
-        },
+        [ev.id]: { translated_title: '', translated_text: '', status: 'unavailable' },
       }));
     } finally {
       if (!controller.signal.aborted) setTranslatingId(null);
     }
   };
 
-  if (loading && !feed) {
-    return (
-      <div className="rwb-nc-shell" data-news-center="true" data-nc-layout="institute-rail">
-        <nav className="rwb-nc-rail" aria-label="实时资讯分类" aria-hidden="true">
-          {[0, 1, 2, 3, 4, 5, 6].map((idx) => (
-            <span key={idx} className="rwb-skel rwb-skel-tab is-wide" />
-          ))}
-        </nav>
-        <section className="rwb-news-main" aria-label="实时资讯流">
-          <div className="rwb-news-skeleton-list" role="status" aria-label="正在加载实时资讯">
-            {[0, 1, 2, 3, 4].map((idx) => (
-              <div key={idx} className="rwb-news-skeleton-card" aria-hidden="true">
-                <div className="rwb-news-skeleton-meta">
-                  <span className="rwb-skel rwb-skel-clock" />
-                  <span className="rwb-skel rwb-skel-badge" />
-                  <span className="rwb-skel rwb-skel-badge is-short" />
-                </div>
-                <div className={`rwb-skel rwb-skel-title is-w${(idx % 3) + 1}`} />
-                <div className="rwb-skel rwb-skel-line" />
-              </div>
-            ))}
-          </div>
-        </section>
-        <aside className="rwb-news-sidebar" aria-label="重点排行与持仓自选">
-          <section className="rwb-news-side-card">
-            <h2 className="rwb-news-side-title">重点高热 Top 8</h2>
-            <div className="rwb-news-skeleton-side" aria-hidden="true">
-              {[0, 1, 2, 3, 4, 5].map((idx) => (
-                <div key={idx} className="rwb-news-skeleton-rank">
-                  <span className="rwb-skel rwb-skel-num" />
-                  <span className={`rwb-skel rwb-skel-rank-bar is-w${(idx % 3) + 1}`} />
-                </div>
-              ))}
-            </div>
-          </section>
-        </aside>
-      </div>
-    );
-  }
+  if (loading && !feed) return <NewsSkeletonView />;
 
   if (error && !feed) {
     return (
@@ -1071,19 +574,10 @@ export function AlphaDeskNewsCenter({
 
   if (!feed) return null;
 
-  const todayStr = dayKey(Date.now());
-  const allSourcesFailed =
-    feed.sources.length > 0 && feed.sources.every((s) => s.ok === false);
+  const allSourcesFailed = feed.sources.length > 0 && feed.sources.every((s) => s.ok === false);
   const holdingsStats = feed.holdings_stats || [];
   const watchlistStats = feed.watchlist_stats || [];
   const hasPortfolioStats = holdingsStats.length > 0 || watchlistStats.length > 0;
-  const digestFlat: Array<NewsCenterDigestItem & { catName: string }> = [];
-  for (const [catName, items] of Object.entries(feed.digest || {})) {
-    for (const item of items) {
-      if (digestFlat.length < 10) digestFlat.push({ ...item, catName });
-    }
-  }
-
   const readerUrl = readerEvent ? sanitizeHref(readerEvent.url) : undefined;
   const readerTranslation = readerEvent ? translations[readerEvent.id] : undefined;
   const readerIsEnglish = readerEvent ? isOverseasEnglishEvent(readerEvent) : false;
@@ -1104,7 +598,6 @@ export function AlphaDeskNewsCenter({
         更新 {formatHM(Date.parse(feed.asOf))}
       </span>
 
-      {/* Lightweight Narrow 13-Category Institute Rail + Wide Main Feed + Sleek Right Sidebar */}
       <div className="rwb-nc-shell">
         <nav className="rwb-nc-rail" aria-label="实时资讯分类" data-nc-institute-rail="true">
           <button
@@ -1160,62 +653,25 @@ export function AlphaDeskNewsCenter({
         </nav>
 
         <section className="rwb-news-main" aria-label="实时资讯流">
-          {groupedByDay.length > 0 ? (
-            <div className="rwb-news-feed">
-              {groupedByDay.map(([day, list], gIdx) => (
-                <React.Fragment key={day}>
-                  {gIdx > 0 || day !== todayStr ? (
-                    <div className="rwb-nc-day-divider">
-                      {day === todayStr ? '今天' : formatMD(Date.parse(`${day}T12:00:00+08:00`))} ·{' '}
-                      {day}
-                    </div>
-                  ) : null}
-                  {list.map((ev) => (
-                    <NewsFeedCard
-                      key={ev.id}
-                      event={ev}
-                      selected={readerEvent?.id === ev.id}
-                      onSelectBucket={setSelectedGroup}
-                      onOpenReader={setReaderEvent}
-                      onSendLogic={onSendLogic}
-                    />
-                  ))}
-                </React.Fragment>
-              ))}
-
-              {filteredEvents.length > visibleLimit ? (
-                <button
-                  type="button"
-                  className="rwb-nc-load-more"
-                  onClick={() => setVisibleLimit((n) => n + 60)}
-                >
-                  加载更多（剩 {filteredEvents.length - visibleLimit} 条）
-                </button>
-              ) : null}
-            </div>
-          ) : (
-            <StateView
-              variant="empty"
-              title="暂无匹配的资讯"
-              action={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  data-discovery-filter-reset=""
-                  onClick={handleResetFilters}
-                >
-                  重置筛选
-                </Button>
-              }
-            >
-              <p>尝试更换关键词，或切换分类查看全部实时资讯。</p>
-            </StateView>
-          )}
+          <NewsFeedList
+            rows={virtualRows}
+            totalFiltered={filteredEvents.length}
+            visibleLimit={visibleLimit}
+            onLoadMore={() => setVisibleLimit((n) => n + 60)}
+            onResetFilters={handleResetFilters}
+            renderEventCard={(ev) => (
+              <NewsFeedCard
+                event={ev}
+                selected={readerEvent?.id === ev.id}
+                onSelectBucket={setSelectedGroup}
+                onOpenReader={setReaderEvent}
+                onSendLogic={onSendLogic}
+              />
+            )}
+          />
         </section>
 
-        {/* Sleek Right Buy-Side Sidebar (strictly 3 clean cards, natural spacing) */}
         <aside className="rwb-news-sidebar" aria-label="重点排行与持仓自选动态">
-          {/* Card 1: 重点高热 Top 8 / 今日要闻 (2-tab toggle, crisp single-line numbered list) */}
           <section className="rwb-news-side-card" data-nc-card="hot-digest">
             <div className="rwb-news-side-head">
               <div className="rwb-nc-side-tabs" role="tablist" aria-label="重点高热与今日要闻">
@@ -1250,9 +706,7 @@ export function AlphaDeskNewsCenter({
                         className="rwb-news-rank-btn"
                         onClick={() => setReaderEvent(ev)}
                       >
-                        <span className={`rwb-news-rank-num${idx < 3 ? ' is-top3' : ''}`}>
-                          {idx + 1}
-                        </span>
+                        <span className={`rwb-news-rank-num${idx < 3 ? ' is-top3' : ''}`}>{idx + 1}</span>
                         <span
                           className="rwb-news-rank-text rwb-nc-rank-single"
                           data-tooltip={ev.titleEn || ev.title}
@@ -1275,9 +729,7 @@ export function AlphaDeskNewsCenter({
                       className="rwb-news-rank-btn"
                       onClick={() => handleOpenDigestItem(item)}
                     >
-                      <span className={`rwb-news-rank-num${idx < 3 ? ' is-top3' : ''}`}>
-                        {idx + 1}
-                      </span>
+                      <span className={`rwb-news-rank-num${idx < 3 ? ' is-top3' : ''}`}>{idx + 1}</span>
                       <span
                         className="rwb-news-rank-text rwb-nc-rank-single"
                         data-tooltip={`${item.catName} · ${item.title}`}
@@ -1293,7 +745,6 @@ export function AlphaDeskNewsCenter({
             )}
           </section>
 
-          {/* Card 2: 持仓与自选动态 (Holdings pinned first, click company to filter, click code for F9) */}
           <section className="rwb-news-side-card" data-nc-card="portfolio">
             <div className="rwb-news-side-head">
               <h2 className="rwb-news-side-title">持仓与自选动态</h2>
@@ -1387,7 +838,6 @@ export function AlphaDeskNewsCenter({
             )}
           </section>
 
-          {/* Card 3: 24H 热词 (compact clickable chips matching rwb-opinion-topic-cloud) */}
           {feed.words.length > 0 ? (
             <section className="rwb-news-side-card" data-nc-card="words">
               <div className="rwb-news-side-head">
@@ -1418,7 +868,6 @@ export function AlphaDeskNewsCenter({
         </aside>
       </div>
 
-      {/* In-App Fulltext Reader Drawer */}
       <GlassModal
         open={Boolean(readerEvent)}
         onClose={() => {
@@ -1434,68 +883,17 @@ export function AlphaDeskNewsCenter({
         }
         footer={
           readerEvent ? (
-            <div className="rwb-nc-reader-actions">
-              <div className="rwb-nc-reader-pager">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!prevReaderEvent}
-                  data-tooltip="上一条 (↑)"
-                  onClick={() => {
-                    if (prevReaderEvent) {
-                      setReaderEvent(prevReaderEvent);
-                      setCopied(false);
-                    }
-                  }}
-                >
-                  <ShellIcon name="chevronLeft" />
-                  上一条
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!nextReaderEvent}
-                  data-tooltip="下一条 (↓)"
-                  onClick={() => {
-                    if (nextReaderEvent) {
-                      setReaderEvent(nextReaderEvent);
-                      setCopied(false);
-                    }
-                  }}
-                >
-                  下一条
-                  <ShellIcon name="chevronRight" />
-                </Button>
-                {readerIdx >= 0 ? (
-                  <span className="rwb-nc-reader-counter">
-                    {readerIdx + 1} / {filteredEvents.length}
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="rwb-nc-reader-actions-right">
-                <Button variant="ghost" size="sm" onClick={handleCopyReader}>
-                  <ShellIcon name={copied ? 'check' : 'copy'} />
-                  {copied ? '已复制' : '复制'}
-                </Button>
-                {readerUrl ? (
-                  <a
-                    href={readerUrl}
-                    {...safeExternalProps(readerUrl)}
-                    className="rwb-nc-action-btn"
-                  >
-                    <span>原文</span>
-                    <ShellIcon name="externalLink" />
-                  </a>
-                ) : null}
-                <a
-                  href={buildRelatedResearchHref(readerEvent)}
-                  className="rwb-nc-action-btn"
-                  onClick={() => setReaderEvent(null)}
-                >
-                  <span>查研报</span>
-                </a>
-                {readerIsEnglish ? (
+            <NewsReaderDrawerFooter
+              readerEvent={readerEvent}
+              prevReaderEvent={prevReaderEvent}
+              nextReaderEvent={nextReaderEvent}
+              readerIdx={readerIdx}
+              totalCount={filteredEvents.length}
+              copied={copied}
+              readerUrl={readerUrl}
+              relatedResearchHref={buildRelatedResearchHref(readerEvent, primaryTargetSymbol(readerEvent))}
+              translateActionSlot={
+                readerIsEnglish ? (
                   <Button
                     variant="secondary"
                     size="sm"
@@ -1510,37 +908,23 @@ export function AlphaDeskNewsCenter({
                         ? '已译中文'
                         : '翻译正文'}
                   </Button>
-                ) : null}
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  data-logic-intake-handoff={readerEvent.id}
-                  aria-label="送入逻辑拆解（Logic OS）"
-                  data-tooltip="送入逻辑拆解（Logic OS）"
-                  onClick={() => {
-                    const target = readerEvent;
-                    setReaderEvent(null);
-                    onSendLogic(buildLogicPayload(target));
-                  }}
-                >
-                  <ShellIcon name="layers" />
-                  入逻辑库
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  data-discovery-action="harness-analyze"
-                  onClick={() => {
-                    const target = readerEvent;
-                    setReaderEvent(null);
-                    handoffNewsToFinGPT(target);
-                  }}
-                >
-                  <ShellIcon name="spark" />
-                  AI 解读
-                </Button>
-              </div>
-            </div>
+                ) : null
+              }
+              onSelectEvent={(ev) => {
+                setReaderEvent(ev);
+                setCopied(false);
+              }}
+              onCopy={handleCopyReader}
+              onClose={() => setReaderEvent(null)}
+              onSendLogic={(target) => {
+                setReaderEvent(null);
+                onSendLogic(buildLogicPayload(target));
+              }}
+              onHandoffFinGPT={(target) => {
+                setReaderEvent(null);
+                handoffNewsToFinGPT(target);
+              }}
+            />
           ) : null
         }
       >
@@ -1554,28 +938,21 @@ export function AlphaDeskNewsCenter({
                 <span className="rwb-nc-item-notes">{readerEvent.notes.join(' / ')}</span>
               ) : null}
             </div>
-
             <EventEntityChips event={readerEvent} />
-
             {readerEvent.titleEn ? (
               <p className="rwb-nc-reader-en" data-nc-title-en="true">
                 英文原题：{readerEvent.titleEn}
               </p>
             ) : null}
-
             {readerTranslation && readerTranslation.status !== 'ok' ? (
-              <StatusBanner tone="info">
-                {translationStatusMessage(readerTranslation.status)}
-              </StatusBanner>
+              <StatusBanner tone="info">{translationStatusMessage(readerTranslation.status)}</StatusBanner>
             ) : null}
-
             {readerTranslation?.status === 'ok' && readerTranslation.translated_text ? (
               <div className="rwb-nc-reader-translated" data-nc-translated-body="true">
                 <span className="rwb-nc-reader-label">中文译文</span>
                 <p className="rwb-nc-reader-body">{readerTranslation.translated_text}</p>
               </div>
             ) : null}
-
             <div className="rwb-nc-reader-original">
               {readerTranslation?.status === 'ok' && readerTranslation.translated_text ? (
                 <span className="rwb-nc-reader-label">原文对照</span>
@@ -1586,37 +963,16 @@ export function AlphaDeskNewsCenter({
                   : readerEvent.title}
               </p>
             </div>
-
             {readerEvent.reports.length > 0 ? (
               <div className="rwb-nc-reader-reports">
                 <h4 className="rwb-nc-reader-subhead">
                   多源合并报道（另有 {readerEvent.reports.length} 条）
                 </h4>
-                {readerEvent.reports.map((rep, idx) => {
-                  const safe = sanitizeHref(rep.url);
-                  return safe ? (
-                    <a
-                      key={`drawer-rep-${idx}`}
-                      href={safe}
-                      {...safeExternalProps(safe)}
-                      className="rwb-nc-more-report-link"
-                    >
-                      <span className="rwb-nc-more-report-time">{formatHM(rep.ts)}</span>
-                      <span className="rwb-nc-more-report-src">{rep.src}</span>
-                      <span className="rwb-nc-more-report-title" data-tooltip={rep.title}>
-                        {rep.title}
-                      </span>
-                    </a>
-                  ) : (
-                    <div key={`drawer-rep-${idx}`} className="rwb-nc-more-report-link">
-                      <span className="rwb-nc-more-report-time">{formatHM(rep.ts)}</span>
-                      <span className="rwb-nc-more-report-src">{rep.src}</span>
-                      <span className="rwb-nc-more-report-title" data-tooltip={rep.title}>
-                        {rep.title}
-                      </span>
-                    </div>
-                  );
-                })}
+                <NewsReaderReportsList
+                  reports={readerEvent.reports}
+                  keyPrefix="drawer-rep"
+                  formatHM={formatHM}
+                />
               </div>
             ) : null}
           </div>

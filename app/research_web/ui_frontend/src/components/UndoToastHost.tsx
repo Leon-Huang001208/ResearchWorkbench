@@ -4,6 +4,7 @@ import { ShellIcon } from '../icons';
 import '../styles/wave5-collab-ux.css';
 
 export const DEFAULT_UNDO_TOAST_DURATION_MS = 5000;
+export const UNDO_TOAST_EVENT = 'rwb:undo-toast';
 const MIN_UNDO_DURATION_MS = 500;
 const TICK_INTERVAL_MS = 1000;
 
@@ -15,6 +16,108 @@ export interface UndoToastItem {
   durationMs?: number;
   onUndo: () => void | Promise<void>;
   onExpire?: () => void;
+}
+
+export type UndoToastInput = Omit<UndoToastItem, 'id'> & { id?: string };
+
+type UndoBusEvent =
+  | { type: 'push'; item: UndoToastItem }
+  | { type: 'dismiss'; id: string }
+  | { type: 'clear' };
+
+type UndoBusListener = (event: UndoBusEvent) => void;
+
+const undoBusListeners = new Set<UndoBusListener>();
+let undoSequence = 0;
+
+export function subscribeUndoToastBus(listener: UndoBusListener): () => void {
+  undoBusListeners.add(listener);
+  return () => {
+    undoBusListeners.delete(listener);
+  };
+}
+
+export function showUndoToast(input: UndoToastInput): string {
+  undoSequence += 1;
+  const id = input.id || `rwb-undo-${undoSequence}`;
+  const item: UndoToastItem = {
+    id,
+    message: input.message,
+    detail: input.detail,
+    actionLabel: input.actionLabel,
+    durationMs: input.durationMs ?? DEFAULT_UNDO_TOAST_DURATION_MS,
+    onUndo: input.onUndo,
+    onExpire: input.onExpire,
+  };
+  for (const listener of Array.from(undoBusListeners)) {
+    try {
+      listener({ type: 'push', item });
+    } catch {
+      /* isolate toast listener failures */
+    }
+  }
+  return id;
+}
+
+export function dismissUndoToast(id: string): void {
+  for (const listener of Array.from(undoBusListeners)) {
+    try {
+      listener({ type: 'dismiss', id });
+    } catch {
+      /* isolate toast listener failures */
+    }
+  }
+}
+
+export function clearUndoToasts(): void {
+  for (const listener of Array.from(undoBusListeners)) {
+    try {
+      listener({ type: 'clear' });
+    } catch {
+      /* isolate toast listener failures */
+    }
+  }
+}
+
+export interface GlobalUndoToastApi {
+  push: (input: UndoToastInput) => string;
+  show: (input: UndoToastInput) => string;
+  dismiss: (id: string) => void;
+  clear: () => void;
+}
+
+export function installGlobalUndoToastBridge(
+  targetWindow: (Window & { __rwbUndoToast?: GlobalUndoToastApi }) | undefined =
+    typeof window !== 'undefined'
+      ? (window as Window & { __rwbUndoToast?: GlobalUndoToastApi })
+      : undefined,
+): () => void {
+  if (!targetWindow) return () => {};
+  const api: GlobalUndoToastApi = {
+    push: showUndoToast,
+    show: showUndoToast,
+    dismiss: dismissUndoToast,
+    clear: clearUndoToasts,
+  };
+  const previous = targetWindow.__rwbUndoToast;
+  targetWindow.__rwbUndoToast = api;
+
+  const onCustomToast = (event: Event) => {
+    const detail = (event as CustomEvent<UndoToastInput | undefined>).detail;
+    if (!detail || typeof detail.message !== 'string' || typeof detail.onUndo !== 'function') {
+      return;
+    }
+    showUndoToast(detail);
+  };
+  targetWindow.addEventListener?.(UNDO_TOAST_EVENT, onCustomToast);
+
+  return () => {
+    targetWindow.removeEventListener?.(UNDO_TOAST_EVENT, onCustomToast);
+    if (targetWindow.__rwbUndoToast === api) {
+      if (previous === undefined) delete targetWindow.__rwbUndoToast;
+      else targetWindow.__rwbUndoToast = previous;
+    }
+  };
 }
 
 export interface UndoToastHostProps {

@@ -694,6 +694,8 @@ def build_shell_ui(
     node_bin: Path | None = None,
     repo_root: Path = REPO_ROOT,
     prod_home: Path = PROD_HOME,
+    precompress: bool = False,
+    precompress_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Sync ui_frontend to external cache, run tsc + vite build, and atomically swap shell-dist."""
     from app.research_web.shell_assets import (
@@ -869,7 +871,38 @@ def build_shell_ui(
         if verified_root is None:
             raise DevPreviewError("shell_assets_verification_failed", "shell-dist 发布后校验失败")
 
-    return {
+        precompress_summary: dict[str, Any] | None = None
+        if precompress:
+            from app.research_web.static_delivery import (
+                MIN_PRECOMPRESS_BYTES,
+                precompress_directory,
+            )
+
+            sidecar_target = (
+                precompress_dir
+                if precompress_dir is not None
+                else (paths.frontend_cache_dir / "shell-dist-compressed")
+            )
+            sidecar_target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(
+                prefix=".shell-precompress-", dir=sidecar_target.parent
+            ) as tmp_comp:
+                staged_sidecars = Path(tmp_comp) / "compressed"
+                summary = precompress_directory(
+                    verified_root,
+                    output_dir=staged_sidecars,
+                    min_bytes=MIN_PRECOMPRESS_BYTES,
+                )
+                prev_sidecars = Path(tmp_comp) / "previous"
+                if sidecar_target.exists():
+                    sidecar_target.replace(prev_sidecars)
+                staged_sidecars.replace(sidecar_target)
+                precompress_summary = {
+                    **summary.to_dict(),
+                    "output_dir": str(sidecar_target),
+                }
+
+    payload: dict[str, Any] = {
         "ok": True,
         "target": str(target),
         "source_sha256": repo_manifest["source_sha256"],
@@ -877,6 +910,9 @@ def build_shell_ui(
         "ran_npm_ci": ran_npm_ci,
         "sync": sync_stats,
     }
+    if precompress_summary is not None:
+        payload["precompressed"] = precompress_summary
+    return payload
 
 
 def _frontend_watch_filter(_change: object, raw_path: str) -> bool:
@@ -2240,14 +2276,14 @@ class DevPreviewMiddleware:
             await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
             return
         if method == "POST" and path == "/api/server/me/password":
-            chunks: list[bytes] = []
+            pw_chunks: list[bytes] = []
             while True:
                 msg = await receive()
-                chunks.append(msg.get("body", b""))
+                pw_chunks.append(msg.get("body", b""))
                 if not msg.get("more_body", False):
                     break
             try:
-                body = json.loads(b"".join(chunks).decode("utf-8"))
+                body = json.loads(b"".join(pw_chunks).decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 body = {}
             cur_pw = str(body.get("current_password") or "")
@@ -2343,7 +2379,7 @@ class DevPreviewMiddleware:
                     )
                     return
                 uid = f"dev-{secrets.token_hex(6)}"
-                new_user = {
+                new_user: dict[str, Any] = {
                     "id": uid,
                     "username": username,
                     "email": email,
@@ -3632,14 +3668,14 @@ class DevPreviewMiddleware:
             )
             return
         if method == "POST" and path == "/api/server/login":
-            chunks: list[bytes] = []
+            login_chunks: list[bytes] = []
             while True:
                 msg = await receive()
-                chunks.append(msg.get("body", b""))
+                login_chunks.append(msg.get("body", b""))
                 if not msg.get("more_body", False):
                     break
             try:
-                body = json.loads(b"".join(chunks).decode("utf-8"))
+                body = json.loads(b"".join(login_chunks).decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 body = {}
             username = str(body.get("username") or "").strip()
@@ -3915,8 +3951,8 @@ class DevPreviewMiddleware:
                 return
             isolated_response = self._isolated_dev_user_response(method, path)
             if isolated_response is not None:
-                status_code, payload = isolated_response
-                await self._send_json_error(send, status_code, payload)
+                status_code, iso_payload = isolated_response
+                await self._send_json_error(send, status_code, iso_payload)
                 return
 
         # The preview shares one Host across simulated accounts. Bind drafts (including
@@ -4726,7 +4762,13 @@ def cmd_build_ui(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     dev_home = validate_dev_home(args.home, create=True)
     paths = build_dev_paths(dev_home)
     _configure_cli_logging(paths.log_dir)
-    result = build_shell_ui(paths, no_install=args.no_install)
+    precompress_dir = Path(args.precompress_dir) if getattr(args, "precompress_dir", None) else None
+    result = build_shell_ui(
+        paths,
+        no_install=args.no_install,
+        precompress=bool(getattr(args, "precompress", False)),
+        precompress_dir=precompress_dir,
+    )
     return 0, result
 
 
@@ -4802,6 +4844,16 @@ def _build_parser() -> argparse.ArgumentParser:
         "build-ui", help="Build shell-dist from ui_frontend via external cache"
     )
     p_build.add_argument("--no-install", action="store_true", help="Require cached dependencies")
+    p_build.add_argument(
+        "--precompress",
+        action="store_true",
+        help="Generate pre-compressed .gz (and optional .br) sidecars for shell-dist assets >=1 KiB",
+    )
+    p_build.add_argument(
+        "--precompress-dir",
+        default=None,
+        help="Optional output directory for pre-compressed shell-dist sidecars",
+    )
     add_home_flag(p_build)
     add_json_flag(p_build)
 

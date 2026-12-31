@@ -15,6 +15,8 @@ Categorized reference of active automation, verification, build, governance, dat
 | `research_web_test_env.py` | Prepare a project-shared Python test environment without touching resident runtimes. |
 | `check_layer_boundaries.py` | AST-based architectural layer and dependency boundary gate. |
 | `check_dependency_hygiene.py` | AST-based dependency hygiene and overlap auditor. |
+| `check_dep_security_and_drift.py` | Zero-pydantic offline dependency security, hash integrity, and manifest drift auditor. |
+| `check_legacy_sunset_guard.py` | Zero-pydantic AST/static guard for legacy `core/` boundary leaks, ghost env flags, and UI sunset hygiene. |
 | `check_product_identity.py` | Fail when tracked product code leaks retired names or legacy command prefixes. |
 | `check_task_completion.py` | Verify code changes are paired with expected tests and documentation. |
 | `check_asset_vendor.mjs` | Verify vendored local chart distributions offline without network installs. |
@@ -41,6 +43,7 @@ Categorized reference of active automation, verification, build, governance, dat
 | Script | Purpose |
 |---|---|
 | `setup_web.py` | Create, verify, and diagnose an isolated cross-platform Research Workbench Web environment. |
+| `deploy_prod.py` | Zero-pydantic production Docker/native deployment orchestrator with preflight, health verification, and rollback support. |
 | `dev_preview.py` | Isolated local Dev Preview (`18088`) supervisor, UI builder (`build-ui`), and ASGI wrapper. |
 | `dev_preview.sh` | Shell convenience wrapper for launching the local Dev Preview server. |
 | `daemonize.py` | Start a command in a detached POSIX session and record its PID. |

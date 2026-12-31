@@ -92,9 +92,21 @@ test('R-3: ReportArtifactPreviewBridge reuses FinGPT V3 interactive chart & mult
 });
 
 test('R-3: Backend report_workflows modules carry model_override + reasoning_effort and zero built-in DSH/AlphaDesk QA refs', () => {
-  const companionPy = fs.readFileSync(path.join(PY_REPORTS, 'office_companion.py'), 'utf8');
+  const readWithParts = (baseFile, partsDirName) => {
+    let text = fs.readFileSync(path.join(PY_REPORTS, baseFile), 'utf8');
+    const partsDir = path.join(PY_REPORTS, partsDirName);
+    if (fs.existsSync(partsDir)) {
+      for (const name of fs.readdirSync(partsDir).sort()) {
+        if (name.endsWith('.py')) {
+          text += '\n' + fs.readFileSync(path.join(partsDir, name), 'utf8');
+        }
+      }
+    }
+    return text;
+  };
+  const companionPy = readWithParts('office_companion.py', 'office_parts');
   const executorsPy = fs.readFileSync(path.join(PY_REPORTS, 'agent_executors.py'), 'utf8');
-  const handoffPy = fs.readFileSync(path.join(PY_REPORTS, 'draft_handoff.py'), 'utf8');
+  const handoffPy = readWithParts('draft_handoff.py', 'draft_handoff_parts');
 
   assert.match(companionPy, /model_override/);
   assert.match(companionPy, /reasoning_effort/);

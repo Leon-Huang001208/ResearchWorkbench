@@ -25,11 +25,90 @@ export interface CommandPaletteModalProps {
   onOpenChange?: (open: boolean) => void;
   items: readonly CommandPaletteItem[];
   onSelectItem?: (item: CommandPaletteItem) => void;
+  asyncSearch?: (query: string, signal?: AbortSignal) => Promise<CommandPaletteItem[]>;
+  queryDebounceMs?: number;
+  onCopilotQuery?: (query: string) => void;
   placeholder?: string;
   enableGlobalShortcut?: boolean;
   recentIds?: readonly string[];
   emptyTitle?: string;
   className?: string;
+}
+
+export async function searchShellAssetsForPalette(
+  query: string,
+  signal?: AbortSignal,
+  fetchImpl: typeof globalThis.fetch | undefined = globalThis.fetch,
+): Promise<CommandPaletteItem[]> {
+  const cleaned = String(query || '').trim();
+  if (!cleaned || typeof fetchImpl !== 'function') return [];
+
+  const encoded = encodeURIComponent(cleaned);
+  const readRows = async (
+    url: string,
+    extractor: (payload: Record<string, unknown>) => Array<Record<string, unknown>>,
+  ): Promise<Array<Record<string, unknown>>> => {
+    try {
+      const resp = await fetchImpl(url, {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+        signal,
+      });
+      if (!resp.ok) return [];
+      const payload = (await resp.json()) as Record<string, unknown>;
+      return extractor(payload);
+    } catch {
+      return [];
+    }
+  };
+
+  const [assetRows, mentionRows] = await Promise.all([
+    readRows(`/api/research/assets/search?q=${encoded}&limit=8`, (p) =>
+      Array.isArray(p?.items) ? (p.items as Array<Record<string, unknown>>) : [],
+    ),
+    readRows(`/api/research/fingpt-harness/mentions?q=${encoded}&limit=8`, (p) =>
+      Array.isArray(p?.tickers) ? (p.tickers as Array<Record<string, unknown>>) : [],
+    ),
+  ]);
+
+  const seen = new Set<string>();
+  const out: CommandPaletteItem[] = [];
+  for (const row of [...assetRows, ...mentionRows]) {
+    const symbol = String(row?.asset || row?.symbol || row?.id || '').trim().toUpperCase();
+    const name = String(row?.name || symbol).trim();
+    if (!symbol || !name || seen.has(symbol)) continue;
+    seen.add(symbol);
+    const assetType = String(row?.asset_type || 'stock').trim().toLowerCase();
+    const exchange = String(row?.exchange || row?.market || symbol.split('.').at(-1) || '').trim();
+    const pinyin = String(row?.pinyin || row?.abbr || row?.initials || '').trim();
+    const badge =
+      assetType === 'etf'
+        ? 'ETF'
+        : assetType === 'index'
+          ? '指数'
+          : assetType === 'fund'
+            ? '基金'
+            : exchange || '标的';
+
+    out.push({
+      id: `asset:${symbol}`,
+      category: 'asset',
+      title: `${name} ${symbol}`,
+      subtitle: `${badge} · 打开个股终端与 F9 档案`,
+      keywords: [cleaned, symbol, symbol.split('.')[0] || '', name, pinyin, exchange, assetType].filter(Boolean),
+      icon: 'candles',
+      badge,
+      payload: {
+        kind: 'asset',
+        symbol,
+        name,
+        assetType,
+        href: `#/assets?asset=${encodeURIComponent(symbol)}&type=${encodeURIComponent(assetType || 'stock')}`,
+      },
+    });
+    if (out.length >= 10) break;
+  }
+  return out;
 }
 
 const CATEGORY_ORDER: readonly CommandPaletteCategory[] = ['asset', 'skill', 'route', 'action'];
@@ -146,7 +225,10 @@ export function CommandPaletteModal({
   onOpenChange,
   items,
   onSelectItem,
-  placeholder = '搜索标的、技能、页面路由或快捷指令…',
+  asyncSearch,
+  queryDebounceMs = 120,
+  onCopilotQuery,
+  placeholder = '搜索标的（支持拼音首字母如 tftx）、技能、页面路由或问 AI Copilot…',
   enableGlobalShortcut = true,
   recentIds = EMPTY_RECENT_IDS,
   emptyTitle = '未找到匹配的命令或标的',
@@ -167,6 +249,8 @@ export function CommandPaletteModal({
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CommandPaletteCategory | 'all'>('all');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [remoteItems, setRemoteItems] = useState<CommandPaletteItem[]>([]);
+  const [remoteLoading, setRemoteLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listboxId = useId();
 
@@ -186,13 +270,91 @@ export function CommandPaletteModal({
       setQuery('');
       setCategoryFilter('all');
       setActiveIndex(0);
+      setRemoteItems([]);
+      setRemoteLoading(false);
       return;
     }
     inputRef.current?.focus?.({ preventScroll: true });
   }, [open]);
 
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!open || !asyncSearch || !trimmed) {
+      setRemoteItems([]);
+      setRemoteLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const runSearch = async () => {
+      setRemoteLoading(true);
+      try {
+        const fetched = await asyncSearch(trimmed, controller?.signal);
+        if (!cancelled) {
+          setRemoteItems(Array.isArray(fetched) ? fetched : []);
+        }
+      } catch {
+        if (!cancelled) setRemoteItems([]);
+      } finally {
+        if (!cancelled) setRemoteLoading(false);
+      }
+    };
+
+    const delay = Math.max(0, queryDebounceMs);
+    if (delay === 0) {
+      void runSearch();
+      return () => {
+        cancelled = true;
+        controller?.abort?.();
+      };
+    }
+    const timer = globalThis.setTimeout(() => {
+      void runSearch();
+    }, delay);
+    return () => {
+      cancelled = true;
+      globalThis.clearTimeout(timer);
+      controller?.abort?.();
+    };
+  }, [open, query, asyncSearch, queryDebounceMs]);
+
+  const combinedItems = useMemo(() => {
+    const trimmed = query.trim();
+    const merged: CommandPaletteItem[] = [];
+    const seen = new Set<string>();
+    for (const item of remoteItems) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    for (const item of items) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    if (trimmed && onCopilotQuery) {
+      const copilotId = `copilot-query:${trimmed}`;
+      if (!seen.has(copilotId)) {
+        merged.push({
+          id: copilotId,
+          category: 'action',
+          title: `问 AI Copilot：「${trimmed}」`,
+          subtitle: '带入当前关键词启动 FinGPT 投研对话',
+          keywords: [trimmed, 'ai', 'copilot', 'fingpt'],
+          icon: 'spark',
+          badge: 'Copilot',
+          onSelect: () => onCopilotQuery(trimmed),
+          payload: { kind: 'copilot', query: trimmed },
+        });
+      }
+    }
+    return merged;
+  }, [items, remoteItems, query, onCopilotQuery]);
+
   const categoryCounts = useMemo(() => {
-    const allFiltered = filterCommandPaletteItems(items, query, 'all', recentIds);
+    const allFiltered = filterCommandPaletteItems(combinedItems, query, 'all', recentIds);
     const counts: Record<CommandPaletteCategory | 'all', number> = {
       all: allFiltered.length,
       asset: 0,
@@ -204,11 +366,11 @@ export function CommandPaletteModal({
       counts[item.category] += 1;
     }
     return counts;
-  }, [items, query, recentIds]);
+  }, [combinedItems, query, recentIds]);
 
   const filteredItems = useMemo(
-    () => filterCommandPaletteItems(items, query, categoryFilter, recentIds),
-    [items, query, categoryFilter, recentIds],
+    () => filterCommandPaletteItems(combinedItems, query, categoryFilter, recentIds),
+    [combinedItems, query, categoryFilter, recentIds],
   );
 
   const grouped = useMemo(() => groupCommandPaletteItems(filteredItems), [filteredItems]);
@@ -343,6 +505,12 @@ export function CommandPaletteModal({
       </div>
 
       <div id={listboxId} className="rwb-cmdk-list" role="listbox" aria-label="命令搜索结果">
+        {remoteLoading ? (
+          <div className="rwb-cmdk-loading" role="status" aria-live="polite" data-cmdk-loading="true">
+            <ShellIcon name="spinner" className="ui-icon rwb-state-spinner" />
+            <span>正在检索全市场标的与拼音缩写…</span>
+          </div>
+        ) : null}
         {orderedItems.length === 0 ? (
           <StateView
             variant="empty"
