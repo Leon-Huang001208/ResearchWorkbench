@@ -9,6 +9,7 @@ import re
 import shutil
 import stat
 import subprocess
+import time
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -18,7 +19,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Header, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.middleware.gzip import GZipMiddleware
@@ -99,6 +100,19 @@ from .research_bot_diagnostics import diagnostic as research_bot_diagnostic
 from .research_bots import research_bot_configuration
 from .research_bots import router as research_bots_router
 from .research_draft_routes import router as research_draft_router
+from .runtime_telemetry import (
+    ETAG_ENABLED_PATHS,
+    REQUEST_ID_HEADER,
+    SSE_HEARTBEAT_FRAME,
+    RuntimeTelemetry,
+    bind_request_id,
+    bind_request_logger,
+    compute_json_etag,
+    etag_matches,
+    reset_request_id,
+    resolve_request_id,
+    resolve_sse_heartbeat_seconds,
+)
 from .schemas_responses import AppearanceStateDoc
 from .service import ResearchService
 from .specialists.contracts import Budget as SpecialistBudget
@@ -506,6 +520,8 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
         else tenant_mode_enabled() and os.environ.get("RWB_TENANT_SERVICE_ONLY") == "1"
     )
 
+    telemetry = RuntimeTelemetry()
+
     @asynccontextmanager
     async def lifespan(app):
         setup_logging()
@@ -517,6 +533,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             auto_probe_on_start=not tenant_mode_enabled(),
         )
         app.state.research = active
+        app.state.runtime_telemetry = telemetry
         app.state.datahub_rsi = get_or_init_rsi_service(app)
         if not tenant_mode_enabled():
             app.state.ai_news = create_ai_news_service(
@@ -527,6 +544,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             app.state.aihot = app.state.ai_news.reader
         app.state.hot = HotWebService(Path(__file__).resolve().parents[2], active.store.root)
         await active.start()
+        telemetry.start_loop_probe()
         log.info(
             "research_web_started",
             engine="external" if getattr(active, "service_only", False) else "external_harness",
@@ -537,11 +555,15 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             yield
         finally:
             try:
-                await app.state.hot.close()
+                await telemetry.stop_loop_probe()
             finally:
-                await active.close()
+                try:
+                    await app.state.hot.close()
+                finally:
+                    await active.close()
 
     app = FastAPI(title="Research Workbench Research Web", lifespan=lifespan)
+    app.state.runtime_telemetry = telemetry
     install_openapi_parameter_docs(app)
 
     @app.get("/api/research/release")
@@ -633,6 +655,42 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     # Legacy report-project paths remain readable, but the versioned Workflow
     # runtime owns overlapping /report-runs paths.
     app.include_router(report_router)
+
+    @app.middleware("http")
+    async def conditional_etag(request, call_next):
+        response = await call_next(request)
+        if (
+            request.method not in {"GET", "HEAD"}
+            or request.url.path not in ETAG_ENABLED_PATHS
+            or response.status_code != 200
+        ):
+            return response
+        content_type = response.headers.get("content-type", "").lower()
+        if "application/json" not in content_type:
+            return response
+        chunks: list[bytes] = []
+        async for chunk in response.body_iterator:
+            chunks.append(bytes(chunk))
+        body = b"".join(chunks)
+        etag = compute_json_etag(body)
+        preserved_headers = {
+            k: v for k, v in response.headers.items() if k.lower() not in {"content-length", "etag"}
+        }
+        preserved_headers["ETag"] = etag
+        if etag_matches(request.headers.get("if-none-match"), etag):
+            not_modified_headers = {
+                k: v
+                for k, v in preserved_headers.items()
+                if k.lower() not in {"content-type", "content-encoding"}
+            }
+            return Response(status_code=304, headers=not_modified_headers)
+        return Response(
+            content=body,
+            status_code=response.status_code,
+            headers=preserved_headers,
+            media_type=response.media_type,
+        )
+
     app.add_middleware(
         TrustedHostMiddleware,
         allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"]
@@ -878,6 +936,35 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             return response
         response.headers["Cache-Control"] = "no-store"
         return response
+
+    @app.middleware("http")
+    async def request_tracing_and_telemetry(request, call_next):
+        request_id = resolve_request_id(request.headers.get(REQUEST_ID_HEADER))
+        request.state.request_id = request_id
+        token = bind_request_id(request_id)
+        started = time.perf_counter()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            response.headers[REQUEST_ID_HEADER] = request_id
+            return response
+        except Exception:
+            bind_request_logger(log, request_id).error(
+                "research_http_unhandled_error",
+                method=request.method,
+                path=request.url.path,
+            )
+            raise
+        finally:
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            telemetry.record_route_latency(
+                request.method,
+                request.url.path,
+                elapsed_ms,
+                status_code,
+            )
+            reset_request_id(token)
 
     def _read_private_json_dict(path: Path) -> dict:
         try:
@@ -1252,7 +1339,9 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
 
     @app.exception_handler(Exception)
     async def internal_error(request, exc):
-        log.error("research_api_failed", path=request.url.path, error_type=type(exc).__name__)
+        bind_request_logger(log, getattr(request.state, "request_id", None)).error(
+            "research_api_failed", path=request.url.path, error_type=type(exc).__name__
+        )
         return JSONResponse(
             {"error": {"code": "internal_error", "message": "请求处理失败，请查看本地日志"}},
             status_code=500,
@@ -1632,10 +1721,12 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                                 {"message": str(exc)}, ensure_ascii=False
                             ) + "\n\n"
                         try:
-                            await asyncio.wait_for(changed.wait(), timeout=5)
+                            await asyncio.wait_for(
+                                changed.wait(), timeout=resolve_sse_heartbeat_seconds()
+                            )
                             await asyncio.sleep(0.12)
                         except TimeoutError:
-                            yield ": heartbeat\n\n"
+                            yield SSE_HEARTBEAT_FRAME
             finally:
                 service.listeners.discard(changed)
 

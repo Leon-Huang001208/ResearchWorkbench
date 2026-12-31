@@ -6,7 +6,7 @@ FROM ${NODE_IMAGE} AS node-runtime
 FROM node-runtime AS shell-builder
 WORKDIR /opt/rwb/app/research_web/ui_frontend
 COPY app/research_web/ui_frontend/package.json app/research_web/ui_frontend/package-lock.json ./
-RUN npm ci --ignore-scripts --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund && rm -rf /root/.npm
 COPY app/research_web/ui_frontend ./
 RUN npm --ignore-scripts run build -- --outDir /opt/rwb/shell-dist
 
@@ -15,7 +15,8 @@ WORKDIR /opt/rwb
 ENV VIRTUAL_ENV=/opt/rwb/venv \
     PATH=/opt/rwb/venv/bin:/usr/local/bin:/usr/bin:/bin \
     PYTHONDONTWRITEBYTECODE=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
 COPY requirements/web.lock requirements/web.lock
 RUN python -m venv /opt/rwb/venv \
     && python -m pip install --require-hashes -r requirements/web.lock \
@@ -51,7 +52,9 @@ PY
 RUN python -c 'from pathlib import Path; from scripts.setup_web import SetupWebInstaller; SetupWebInstaller(project_root=Path.cwd(), data_home=Path("/tmp/rwb-build")).verify_cjpy_bundle()' \
     && python -m pip install --no-build-isolation --no-deps . \
     && python -m pip install --no-index --no-deps vendor/cjpy/0.5.2/cjpy-0.5.2-py3-none-any.whl \
-    && rm -r app/research_web/ui_frontend
+    && rm -r app/research_web/ui_frontend \
+    && rm -rf /tmp/rwb-build build *.egg-info \
+    && find /opt/rwb/venv -type d -name '__pycache__' -exec rm -rf {} +
 
 FROM ${PYTHON_IMAGE} AS runtime
 RUN sed -i 's@http://deb.debian.org/@https://deb.debian.org/@g' /etc/apt/sources.list.d/debian.sources \

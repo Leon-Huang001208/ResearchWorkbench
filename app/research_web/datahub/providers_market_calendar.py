@@ -11,6 +11,7 @@ import asyncio
 import json
 import math
 import re
+import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
@@ -23,6 +24,13 @@ from core.observability import get_logger
 
 from ..event_timeline import sources
 from ..store import StoreError
+from .provider_http import (
+    RetryPolicy,
+    TimeoutBudget,
+    async_stream_bytes_with_retry,
+    build_httpx_client_kwargs,
+    log_provider_http_failure,
+)
 from .providers import ProviderError
 from .providers_event_sources import fetch_raw
 
@@ -248,7 +256,8 @@ def parse_cls_summit_calendar(
         for idx, item in enumerate(day_blk.get("items") or []):
             if not isinstance(item, dict):
                 continue
-            ev = item.get("event") if isinstance(item.get("event"), dict) else {}
+            raw_ev = item.get("event")
+            ev: dict[str, Any] = raw_ev if isinstance(raw_ev, dict) else {}
             raw_title = str(ev.get("title") or item.get("title") or "").strip()
             star = int(_safe_float(ev.get("star") or item.get("star")) or 0)
             clean_title = _clean_summit_title(raw_title)
@@ -275,7 +284,8 @@ def parse_eastmoney_ipo_schedule(
 ) -> tuple[CalendarEvent, ...]:
     """Parse Eastmoney upcoming A-share IPO subscription rows into ``CalendarEvent`` items."""
     payload = _decode_json_payload(raw)
-    result = payload.get("result") if isinstance(payload.get("result"), dict) else {}
+    raw_result = payload.get("result")
+    result: dict[str, Any] = raw_result if isinstance(raw_result, dict) else {}
     rows = result.get("data") or []
     if not isinstance(rows, list):
         return ()
@@ -411,35 +421,58 @@ async def fetch_china_calendar(
             )
         )
 
+    started = time.perf_counter()
+    budget = TimeoutBudget(10.0)
     try:
         async with (
             asyncio.timeout(10),
             httpx.AsyncClient(
-                transport=transport,
-                timeout=httpx.Timeout(10, connect=5),
-                follow_redirects=False,
-                trust_env=False,
+                **build_httpx_client_kwargs(
+                    timeout=10.0,
+                    connect_timeout=5.0,
+                    transport=transport,
+                    follow_redirects=False,
+                    strip_proxy=True,
+                )
             ) as client,
-            client.stream(
+        ):
+            raw_bytes, _headers, _encoding = await async_stream_bytes_with_retry(
+                client,
                 "GET",
                 url,
                 headers={"User-Agent": "Mozilla/5.0 ResearchWorkbench personal reference"},
-            ) as response,
-        ):
-            response.raise_for_status()
-            raw = bytearray()
-            async for chunk in response.aiter_bytes():
-                raw.extend(chunk)
-                if len(raw) > MAX_CAPTURE_BYTES:
-                    raise StoreError("财经日历响应大小超限", "china_calendar_response_limit", 502)
+                policy=RetryPolicy(max_attempts=2, base_delay=0.05, max_delay=0.2),
+                budget=budget,
+                per_attempt_cap=10.0,
+                max_bytes=MAX_CAPTURE_BYTES,
+                provider=source_id,
+            )
     except StoreError:
         raise
+    except ProviderError as exc:
+        if str(exc) == "response_size_limit":
+            raise StoreError("财经日历响应大小超限", "china_calendar_response_limit", 502) from None
+        log_provider_http_failure(
+            log,
+            "china_calendar_fetch_failed",
+            provider=source_id,
+            exc=exc,
+            started_at=started,
+            source=source_id,
+        )
+        raise StoreError("中国财经日历公开来源暂不可用", "china_calendar_unavailable", 502) from exc
     except (TimeoutError, httpx.HTTPError) as exc:
-        log.warning("china_calendar_fetch_failed", source=source_id, error_type=type(exc).__name__)
+        log_provider_http_failure(
+            log,
+            "china_calendar_fetch_failed",
+            provider=source_id,
+            exc=exc,
+            started_at=started,
+            source=source_id,
+        )
         raise StoreError("中国财经日历公开来源暂不可用", "china_calendar_unavailable", 502) from exc
 
     captured_at = datetime.now(UTC)
-    raw_bytes = bytes(raw)
     try:
         if source_id == "cn_macro_lpr":
             items = parse_china_macro_calendar(raw_bytes, start_date=start_iso, end_date=end_iso)

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import re
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -15,6 +16,7 @@ from core.observability import get_logger
 
 from . import providers
 from .contracts import BusinessQuery
+from .provider_http import build_httpx_client_kwargs, log_provider_http_failure
 from .providers import (
     ProviderError,
     Result,
@@ -387,17 +389,20 @@ async def fetch(
         result.limitations = [str(exc)]
         return result
 
+    started = time.perf_counter()
     try:
         async with asyncio.timeout(providers.DEADLINE):
             async with httpx.AsyncClient(
-                transport=transport,
-                timeout=providers.DEADLINE,
-                follow_redirects=False,
-                trust_env=False,
-                headers={
-                    "User-Agent": "Research Workbench-Research/1.0",
-                    "Accept": "application/json,text/html",
-                },
+                **build_httpx_client_kwargs(
+                    timeout=float(providers.DEADLINE),
+                    transport=transport,
+                    follow_redirects=False,
+                    strip_proxy=True,
+                    headers={
+                        "User-Agent": "Research Workbench-Research/1.0",
+                        "Accept": "application/json,text/html",
+                    },
+                )
             ) as client:
                 if dataset == "fund_nav":
                     await _fund_nav(client, code, start_date, end_date, limit, result)
@@ -415,7 +420,15 @@ async def fetch(
         result.status = "partial" if result.rows else "failed"
         result.pagination_complete = False
         result.limitations.append(reason)
-        log.warning("datahub_fund_incomplete", dataset=dataset, reason=reason)
+        log_provider_http_failure(
+            log,
+            "datahub_fund_incomplete",
+            provider=result.provider_id or "eastmoney_fund",
+            exc=exc,
+            started_at=started,
+            dataset=dataset,
+            reason=reason,
+        )
     if dataset == "fund_nav":
         result.as_of = max((row["date"] for row in result.rows), default=None)
     elif dataset == "fund_holdings":

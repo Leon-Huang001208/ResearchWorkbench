@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -13,6 +14,13 @@ import httpx
 from core.observability import get_logger
 
 from .contracts import BusinessQuery
+from .provider_http import (
+    RetryPolicy,
+    TimeoutBudget,
+    async_stream_bytes_with_retry,
+    build_httpx_client_kwargs,
+    log_provider_http_failure,
+)
 from .providers import MAX_ROWS, ProviderError, Result
 
 log = get_logger(__name__)
@@ -34,43 +42,62 @@ async def fetch_raw(
     url = endpoint(source_id, year=year, page=page)
     if CATALOG[source_id].get("requires_token"):
         raise ProviderError("event_source_credentials_required")
+    started = time.perf_counter()
+    budget = TimeoutBudget(float(DEADLINE))
     try:
         async with asyncio.timeout(DEADLINE):
-            async with (
-                httpx.AsyncClient(
+            async with httpx.AsyncClient(
+                **build_httpx_client_kwargs(
+                    timeout=8.0,
                     transport=transport,
-                    timeout=8,
-                    trust_env=False,
                     follow_redirects=False,
-                ) as client,
-                client.stream(
-                    "GET",
-                    url,
-                    headers={
-                        "User-Agent": "ResearchWorkbench/1.0 public-event-research",
-                        "Accept-Encoding": "identity",
-                    },
-                ) as response,
-            ):
-                if response.is_redirect:
-                    raise ProviderError("redirect_denied")
-                if response.status_code != 200:
-                    raise ProviderError("event_source_http_failed")
-                chunks: list[bytes] = []
-                size = 0
-                async for chunk in response.aiter_bytes():
-                    size += len(chunk)
-                    if size > MAX_RESPONSE:
-                        raise ProviderError("event_source_response_limit")
-                    chunks.append(chunk)
-                return url, b"".join(chunks)
+                    strip_proxy=True,
+                )
+            ) as client:
+                try:
+                    raw, _headers, _encoding = await async_stream_bytes_with_retry(
+                        client,
+                        "GET",
+                        url,
+                        headers={
+                            "User-Agent": "ResearchWorkbench/1.0 public-event-research",
+                            "Accept-Encoding": "identity",
+                        },
+                        policy=RetryPolicy(max_attempts=2, base_delay=0.05, max_delay=0.2),
+                        budget=budget,
+                        per_attempt_cap=8.0,
+                        max_bytes=MAX_RESPONSE,
+                        status_error_mapper=lambda _code: "event_source_http_failed",
+                        provider=SOURCE,
+                    )
+                except ProviderError as exc:
+                    code = str(exc)
+                    if code == "response_size_limit":
+                        raise ProviderError("event_source_response_limit") from None
+                    if code in {"redirect_denied", "event_source_http_failed"}:
+                        raise
+                    log_provider_http_failure(
+                        log,
+                        "datahub_event_source_fetch_failed",
+                        provider=SOURCE,
+                        exc=exc,
+                        started_at=started,
+                        source=source_id,
+                    )
+                    raise ProviderError("event_source_unavailable") from None
+                return url, raw
     except asyncio.CancelledError:
         raise
     except ProviderError:
         raise
     except (OSError, TimeoutError, httpx.HTTPError) as exc:
-        log.warning(
-            "datahub_event_source_fetch_failed", source=source_id, error_type=type(exc).__name__
+        log_provider_http_failure(
+            log,
+            "datahub_event_source_fetch_failed",
+            provider=SOURCE,
+            exc=exc,
+            started_at=started,
+            source=source_id,
         )
         raise ProviderError("event_source_unavailable") from exc
 

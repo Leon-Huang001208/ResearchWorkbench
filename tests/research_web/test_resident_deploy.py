@@ -2227,3 +2227,58 @@ def test_shell_node_modules_cache_reuses_matching_lock_isolates_cache_and_falls_
     assert (cache_v1 / "node_modules" / "demo-pkg" / "marker.txt").read_text(
         encoding="utf-8"
     ) == "fresh-install-1"
+
+
+def test_clone_source_slot_timeout_config_loose_object_warning_and_timeout_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    repo, _sha_a, _sha_b, _sha_b_lock = _init_source_repo(tmp_path)
+    slot = tmp_path / "slot"
+
+    # 1. Default clone timeout is 300s; env override works; invalid env falls back cleanly
+    monkeypatch.delenv(deploy.CLONE_TIMEOUT_ENV, raising=False)
+    assert deploy._resolve_clone_timeout() == 300
+
+    monkeypatch.setenv(deploy.CLONE_TIMEOUT_ENV, "480")
+    assert deploy._resolve_clone_timeout() == 480
+
+    monkeypatch.setenv(deploy.CLONE_TIMEOUT_ENV, "not-a-number")
+    with caplog.at_level("WARNING", logger=deploy.log.name):
+        assert deploy._resolve_clone_timeout() == 300
+    assert any("resident_clone_timeout_env_invalid" in r.message for r in caplog.records)
+
+    # 2. High loose-object preflight logs warning and passes configured timeout to git clone
+    loose_dir = repo / ".git" / "objects" / "ab"
+    loose_dir.mkdir(parents=True, exist_ok=True)
+    for idx in range(5):
+        (loose_dir / f"{idx:038x}").write_bytes(b"x")
+    monkeypatch.setenv(deploy.CLONE_TIMEOUT_ENV, "420")
+    monkeypatch.setenv(deploy.LOOSE_OBJECT_WARN_ENV, "3")
+
+    captured: dict[str, object] = {}
+
+    def fake_clone_ok(cmd, *args, **kwargs):
+        captured["cmd"] = cmd
+        captured["timeout"] = kwargs.get("timeout")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(deploy.subprocess, "run", fake_clone_ok)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=deploy.log.name):
+        deploy._clone_source_slot(repo, slot)
+    assert captured["timeout"] == 420
+    assert captured["cmd"][:4] == ["/usr/bin/git", "clone", "--no-local", "--no-checkout"]
+    assert any("resident_clone_high_loose_objects" in r.message for r in caplog.records)
+
+    # 3. TimeoutExpired surfaces deterministic UpdateBlocked("resident_clone_timeout")
+    def fake_clone_timeout(cmd, *args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout", 420))
+
+    monkeypatch.setattr(deploy.subprocess, "run", fake_clone_timeout)
+    caplog.clear()
+    with (
+        caplog.at_level("ERROR", logger=deploy.log.name),
+        pytest.raises(UpdateBlocked, match="resident_clone_timeout"),
+    ):
+        deploy._clone_source_slot(repo, slot)
+    assert any("resident_clone_timeout" in r.message for r in caplog.records)

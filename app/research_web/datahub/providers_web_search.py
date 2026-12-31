@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -13,6 +14,13 @@ import httpx
 from core.observability import get_logger
 
 from .contracts import BusinessQuery
+from .provider_http import (
+    RetryPolicy,
+    TimeoutBudget,
+    async_stream_bytes_with_retry,
+    build_httpx_client_kwargs,
+    log_provider_http_failure,
+)
 from .providers import DEADLINE, MAX_RESPONSE_BYTES, ProviderError, Result
 
 log = get_logger(__name__)
@@ -57,6 +65,14 @@ def validate_supported_query(query: BusinessQuery) -> tuple[str, int]:
     return cleaned, raw_limit
 
 
+def _web_search_status_error(status_code: int) -> str:
+    if status_code in {401, 403}:
+        return "vendor_auth_failed"
+    if status_code == 429:
+        return "vendor_rate_limited"
+    return "vendor_unreachable"
+
+
 async def _post_json(
     *,
     url: str,
@@ -66,42 +82,74 @@ async def _post_json(
     transport=None,
     timeout: float = DEADLINE,
 ) -> tuple[dict[str, Any], bytes]:
+    started = time.perf_counter()
+    budget = TimeoutBudget(float(timeout))
     try:
-        async with (
-            httpx.AsyncClient(
+        async with httpx.AsyncClient(
+            **build_httpx_client_kwargs(
+                timeout=float(timeout),
                 transport=transport,
-                timeout=timeout,
                 follow_redirects=False,
-                trust_env=False,
-            ) as client,
-            client.stream("POST", url, headers=headers, json=body) as response,
-        ):
-            if response.is_redirect:
-                raise ProviderError("vendor_unreachable")
-            if response.status_code in {401, 403}:
-                raise ProviderError("vendor_auth_failed")
-            if response.status_code == 429:
-                raise ProviderError("vendor_rate_limited")
-            if response.status_code != 200:
-                raise ProviderError("vendor_unreachable")
-            chunks: list[bytes] = []
-            total = 0
-            async for chunk in response.aiter_bytes():
-                total += len(chunk)
-                if total > MAX_RESPONSE_BYTES:
-                    raise ProviderError("vendor_schema_invalid")
-                chunks.append(chunk)
-            raw = b"".join(chunks)
+                strip_proxy=True,
+            )
+        ) as client:
+            try:
+                raw, _headers, _encoding = await async_stream_bytes_with_retry(
+                    client,
+                    "POST",
+                    url,
+                    headers=headers,
+                    json_body=body,
+                    policy=RetryPolicy(max_attempts=2, base_delay=0.05, max_delay=0.2),
+                    budget=budget,
+                    per_attempt_cap=float(timeout),
+                    max_bytes=MAX_RESPONSE_BYTES,
+                    status_error_mapper=_web_search_status_error,
+                    provider=provider_id,
+                )
+            except ProviderError as exc:
+                code = str(exc)
+                if code in {"response_size_limit", "invalid_content_length"}:
+                    raise ProviderError("vendor_schema_invalid") from None
+                if code in {"provider_timeout", "deadline"}:
+                    log_provider_http_failure(
+                        log,
+                        "datahub_web_search_timeout",
+                        provider=provider_id,
+                        exc=exc,
+                        started_at=started,
+                    )
+                    raise ProviderError("deadline") from None
+                if code == "redirect_denied":
+                    raise ProviderError("vendor_unreachable") from None
+                if code in {"vendor_auth_failed", "vendor_rate_limited", "vendor_unreachable"}:
+                    raise
+                log_provider_http_failure(
+                    log,
+                    "datahub_web_search_http_error",
+                    provider=provider_id,
+                    exc=exc,
+                    started_at=started,
+                )
+                raise ProviderError("vendor_unreachable") from None
     except ProviderError:
         raise
     except httpx.TimeoutException as exc:
-        log.warning("datahub_web_search_timeout", provider=provider_id)
+        log_provider_http_failure(
+            log,
+            "datahub_web_search_timeout",
+            provider=provider_id,
+            exc=exc,
+            started_at=started,
+        )
         raise ProviderError("deadline") from exc
     except httpx.HTTPError as exc:
-        log.warning(
+        log_provider_http_failure(
+            log,
             "datahub_web_search_http_error",
             provider=provider_id,
-            error_type=type(exc).__name__,
+            exc=exc,
+            started_at=started,
         )
         raise ProviderError("vendor_unreachable") from exc
 

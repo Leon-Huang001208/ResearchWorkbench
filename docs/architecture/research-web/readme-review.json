@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "基于最新主线（含 Swarm Wave 3 与 RSI Wave 9）合入全资产本地湖盘中/尾部缺口保全、多别名按日去重与国内指数上游官方接口兜底热修复：1) DataHub._local_store_read 与 _query 在当日未收盘单日缺口或上游空/失败时保全已有本地湖历史行并附带清晰说明；2) UnifiedLakeReader / lake_reader 对 .SH/.CSI、.SZ/.CNI、商品与债/基多候选别名按交易日严格去重（精确 symbol 优先，不交叉 H/N 全收益）并修正 global_index 的 US/HK 市场日历；3) providers_akshare 指数路径先切片后判空，全面兜底 000xxx/93xxxx.SH -> CSI 与 399xxx.SZ -> CNI 官方接口。",
-  "reason": "本次热修复仅调整 DataHub 本地湖读穿容错、别名去重与既有 AKShare 指数官方兜底逻辑，完整保留 Wave 3 模块拆分与性能改进，不改变对外安装入口、端口、鉴权、依赖锁或用户使用方式，根 README 无需变更。"
+  "summary": "合入 Swarm Wave 4 六轨全栈打磨、可观测性、多用户治理与巨石拆解（同步合入最新主线 PR #692 全资产本地湖读穿与别名去重热修复）：1) CSS barePx 债务由 477 压降至 30/30（bareColor=0/0）、清零 Vite Circular chunk 告警、落地 WorkspaceErrorBoundary、Cmd/Ctrl+K 快捷命令与打印/响应式打磨；2) 前端五大巨石 TSX（AssetF9View、EventLabSection、IntelNewsWorkspace、OperationsWorkspace、PluginsSettingsTab）模块化拆解并引入 VirtualList 与 useLocalDraft；3) DataHub 余下直接 HTTP Provider 统一迁移至 provider_http、引入滑动窗口熔断器与 FinOps 命中率追踪并清零 datahub/ops mypy 错误；4) 新增 app/research_web/runtime_telemetry.py，落地请求追踪、ETag/304、FinOps 账本、缓存抖动/负缓存、慢查询日志与 SSE 心跳；5) 多用户协作加固（collaboration_policy.py RBAC、乐观锁、软删除/恢复与审计日志、离职交接、Request-ID 与限流加固，并在 team_handoff_routes.py 新增 5 项角色/软删/审计端点）；6) 后端五大巨石拆分（automation/service_parts/、capabilities/catalog_parts/、logic/storage_parts/、ingest/multi_asset_parts/、resident/_deploy_*.py）、常驻克隆加固、Dockerfile 瘦身、scripts/README.md 索引与 ci_scope 同步。同步文档中心（主 FastAPI 871 接口不变；私网网关新增 5 项团队交接接口已同步 architecture-map 与 API Atlas）与 Python 文件索引。不改变安装入口、端口、鉴权模型或外部使用方式。",
+  "reason": "本次六轨改动聚焦内部模块化拆解、前端 Token/分包/UX 打磨、DataHub 熔断与可观测性、多用户协作 RBAC/审计增强以及常驻部署/Dockerfile 工程加固，并完整保留最新主线 PR #692 本地湖读穿与别名去重热修复，保持既有安装脚本、启动器、8088 端口、主鉴权拓扑与外部使用方式不变，未变更根 README 所述对外使用方式。"
 }

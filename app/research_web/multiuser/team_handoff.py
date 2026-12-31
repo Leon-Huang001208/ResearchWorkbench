@@ -6,15 +6,53 @@ import json
 import sqlite3
 from contextlib import closing, contextmanager
 from copy import deepcopy
+from typing import Any
 
 from core.observability import get_logger
 
 from ..store import StoreError
+from .collaboration_policy import (
+    OptimisticLockConflictError,
+    assert_optimistic_version,
+    build_audit_entry,
+)
 
 log = get_logger(__name__)
 KEY = ("team_id", "project_id", "kind", "object_id", "version")
 PUBLIC = (*KEY, "author_id", "owner_id")
 EVIDENCE = "knowledge_evidence"
+
+
+class HandoffConflictError(StoreError):
+    """Structured HTTP 409 optimistic-lock conflict preserving ``StoreError`` compatibility."""
+
+    def __init__(
+        self,
+        *,
+        current_version: int,
+        expected_version: int,
+        resource: str | None = None,
+        message: str | None = None,
+    ) -> None:
+        self.current_version = current_version
+        self.expected_version = expected_version
+        self.resource = resource
+        msg = (
+            message
+            or f"版本冲突：当前版本为 {current_version}，期望版本为 {expected_version}，请刷新后重试。"
+        )
+        super().__init__(msg, "version_conflict", 409)
+
+    def to_payload(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "code": self.code,
+            "message": str(self),
+            "current_version": self.current_version,
+            "expected_version": self.expected_version,
+        }
+        if self.resource:
+            payload["resource"] = self.resource
+        return payload
 
 
 def _require(condition, status=403):
@@ -57,6 +95,13 @@ class TeamHandoff:
             db.execute("""CREATE TABLE IF NOT EXISTS decisions (
                 item TEXT NOT NULL, revision INTEGER NOT NULL, event TEXT NOT NULL,
                 PRIMARY KEY (item, revision))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                actor_id TEXT NOT NULL,
+                resource TEXT NOT NULL,
+                action TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                detail TEXT)""")
 
     @contextmanager
     def _db(self, *, write=False):
@@ -192,7 +237,44 @@ class TeamHandoff:
             and self.read_assignment(actor_id=actor_id, **key) == state
         )
 
-    async def decide(self, *, actor_id, decision, revision, candidate_id=None, **key):
+    def list_audit_log(
+        self, *, resource: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        bounded = max(1, min(int(limit), 500))
+        with self._db() as db:
+            exists = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_log' LIMIT 1"
+            ).fetchone()
+            if exists is None:
+                return []
+            if resource is not None:
+                rows = db.execute(
+                    "SELECT actor_id, resource, action, timestamp, detail "
+                    "FROM audit_log WHERE resource=? ORDER BY id DESC LIMIT ?",
+                    (resource, bounded),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT actor_id, resource, action, timestamp, detail "
+                    "FROM audit_log ORDER BY id DESC LIMIT ?",
+                    (bounded,),
+                ).fetchall()
+        entries: list[dict[str, Any]] = []
+        for row in rows:
+            entry: dict[str, Any] = {
+                "actor_id": row[0],
+                "resource": row[1],
+                "action": row[2],
+                "timestamp": row[3],
+            }
+            if row[4]:
+                entry["detail"] = json.loads(row[4])
+            entries.append(entry)
+        return entries
+
+    async def decide(
+        self, *, actor_id, decision, revision, candidate_id=None, expected_version=None, **key
+    ):
         _require(decision in ("offer", "accept", "decline") and type(revision) is int)
         _require(candidate_id is None or (decision == "offer" and _id(candidate_id)))
         _require(set(key) == set(KEY) and all(map(_id, key.values())))
@@ -205,6 +287,7 @@ class TeamHandoff:
         project, items = await self._visible(scope, key)
         _require(len(items) == 1)
         item = items[0]
+        resource_ref = f"{key['team_id']}/{key['project_id']}/{key['kind']}/{key['object_id']}"
 
         def check():
             _require(project == self._project(**scope), 409)
@@ -219,6 +302,18 @@ class TeamHandoff:
         with self._db(write=True) as db:
             check()
             old = self._last(db, key)
+            if expected_version is not None:
+                try:
+                    assert_optimistic_version(
+                        old["revision"], expected_version, resource=resource_ref
+                    )
+                except OptimisticLockConflictError as exc:
+                    raise HandoffConflictError(
+                        current_version=exc.current_version,
+                        expected_version=exc.expected_version,
+                        resource=exc.resource,
+                        message=exc.message,
+                    ) from exc
             _require(old["revision"] == revision, 409)
             if decision != "offer":
                 _require(old["state"] == "offered", 409)
@@ -240,8 +335,30 @@ class TeamHandoff:
                 "owner_id": item["owner_id"],
                 "decision": decision,
             }
+            new_revision = revision + 1
             db.execute(
                 "INSERT INTO decisions VALUES (?,?,?)",
-                (self._identity(key), revision + 1, json.dumps(event)),
+                (self._identity(key), new_revision, json.dumps(event)),
+            )
+            audit_entry = build_audit_entry(
+                actor_id=actor_id,
+                resource=resource_ref,
+                action=f"handoff.{decision}",
+                detail={
+                    "revision": new_revision,
+                    "state": event["state"],
+                    "candidate_id": candidate_id,
+                },
+            )
+            db.execute(
+                "INSERT INTO audit_log (actor_id, resource, action, timestamp, detail) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    audit_entry["actor_id"],
+                    audit_entry["resource"],
+                    audit_entry["action"],
+                    audit_entry["timestamp"],
+                    json.dumps(audit_entry.get("detail") or {}),
+                ),
             )
             return self._last(db, key)

@@ -658,6 +658,8 @@ class RsiMonthlyStore:
         seen_periods: set[str] = set()
         for obs in observations:
             period = obs.get("period")
+            if not isinstance(period, str):
+                raise MarketStoreError("invalid_period")
             business_date = calendar_month_end(period)
             if period in seen_periods:
                 raise MarketStoreError("duplicate_period_in_batch")

@@ -967,10 +967,10 @@ def concise_tool_schema(tool_name: str) -> dict[str, Any]:
         info = describe_business_tool(tool_name)
     except KeyError:
         return {}
-    raw_schema = info.get("input_schema") if isinstance(info.get("input_schema"), dict) else {}
-    raw_props = (
-        raw_schema.get("properties") if isinstance(raw_schema.get("properties"), dict) else {}
-    )
+    schema_obj = info.get("input_schema")
+    raw_schema: dict[str, Any] = schema_obj if isinstance(schema_obj, dict) else {}
+    props_obj = raw_schema.get("properties")
+    raw_props: dict[str, Any] = props_obj if isinstance(props_obj, dict) else {}
     required = [f for f in (raw_schema.get("required") or []) if f != "request_id"]
     compact_props: dict[str, Any] = {}
     for pname, pspec in list(raw_props.items())[:25]:

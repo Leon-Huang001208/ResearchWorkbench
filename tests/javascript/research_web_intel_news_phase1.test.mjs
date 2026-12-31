@@ -1,12 +1,27 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 
 const root = new URL('../../', import.meta.url);
 const read = (relPath) => fs.readFileSync(new URL(relPath, root), 'utf8');
+const readTsTree = (relDir) => {
+  const dirPath = new URL(relDir, root);
+  if (!fs.existsSync(dirPath)) return '';
+  return fs
+    .readdirSync(dirPath, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.(?:ts|tsx)$/.test(entry.name))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((entry) => fs.readFileSync(path.join(dirPath.pathname, entry.name), 'utf8'))
+    .join('\n');
+};
 
 const newsCenterTsx = () => read('app/research_web/ui_frontend/src/AlphaDeskNewsCenter.tsx');
-const newsWorkspaceTsx = () => read('app/research_web/ui_frontend/src/IntelNewsWorkspace.tsx');
+const newsWorkspaceTsx = () =>
+  [
+    read('app/research_web/ui_frontend/src/IntelNewsWorkspace.tsx'),
+    readTsTree('app/research_web/ui_frontend/src/intel/news'),
+  ].join('\n');
 const newsCenterCss = () => read('app/research_web/ui_frontend/src/styles/news-center.css');
 const intelHandoffsTs = () => read('app/research_web/ui_frontend/src/intel/intel-handoffs.ts');
 

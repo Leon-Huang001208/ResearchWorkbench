@@ -745,7 +745,12 @@ class SourceMaturityStateMachine:
             if evidence.get("pit_check_passed") is not True:
                 missing.append("pit_check_passed")
             discrepancy = evidence.get("shadow_discrepancy_rate")
-            if type(discrepancy) not in {int, float} or discrepancy < 0 or discrepancy > 0.01:
+            if (
+                isinstance(discrepancy, bool)
+                or not isinstance(discrepancy, (int, float))
+                or discrepancy < 0
+                or discrepancy > 0.01
+            ):
                 missing.append("shadow_discrepancy_rate<=0.01")
         elif target_stage == "L4":
             if evidence.get("storage_license_checked") is not True:

@@ -18,7 +18,7 @@ test('UI route integrity checker passes across PrimaryRail, Topbar, page guides,
   assert.ok(result.activeSubpages >= 19, 'all active PrimaryRail subpages should be audited');
   assert.ok(result.quickCommands >= result.activeSubpages, 'Topbar QUICK_COMMANDS must cover every active subpage');
   assert.ok(result.checkedLinks > 50, 'internal hash link scan must inspect repository links');
-  assert.ok(result.tsxInnerHtmlTotal <= 3);
+  assert.ok(result.tsxInnerHtmlTotal <= 1, 'at most 1 FakeDOM fallback .innerHTML may remain in workbench.tsx');
   assert.ok(result.tsxLegacyHostTotal <= 4);
   assert.ok(result.mjsInnerHtmlTotal <= LEGACY_HOST_RATCHET.mjsInnerHtmlTotalMax);
 });

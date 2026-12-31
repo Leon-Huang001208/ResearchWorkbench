@@ -187,3 +187,51 @@ def test_missing_file_and_invalid_time_cannot_refreeze(team):
         with pytest.raises(SharedWatchlistsError, match="watchlist_run_unavailable"):
             runs.run(token, uid, pid, key, freeze=freeze)
     assert not path.exists()
+
+
+def test_cross_tenant_watchlist_idor_request_id_and_csv_sanitization(team):
+    from app.research_web.multiuser.collaboration_policy import sanitize_csv_cell
+
+    accounts, _pools, pid, alice_id, _alice_token = team
+    outsider = accounts.create_user("outsider", "a safe outsider password")
+    accounts.update_user_governance(outsider.id, user_group="other-team")
+
+    app = create_gateway(accounts, Pool(), origin="http://localhost")
+    url = f"/api/server/team-watchlists/{pid}/runs"
+    body = {"purpose": "experiment", "execution_id": "tenant-check"}
+
+    with TestClient(
+        app, base_url="http://localhost", headers={"Origin": "http://localhost"}
+    ) as client:
+        # Alice freezes her team's watchlist run with a traced X-Request-Id
+        assert login(client).status_code == 200
+        created = client.post(url, json=body, headers={"X-Request-Id": "wl-trace-01"})
+        assert created.status_code == 200
+        assert created.headers["X-Request-Id"] == "wl-trace-01"
+
+        # Outsider from another user_group logs in and attempts cross-tenant IDOR read & freeze
+        client.post("/api/server/logout")
+        resp_out = client.post(
+            "/api/server/login",
+            json={"username": "outsider", "password": "a safe outsider password"},
+        )
+        assert resp_out.status_code == 200
+        client.headers["X-RWB-Page-User"] = outsider.id
+
+        idor_post = client.post(url, json=body, headers={"X-Request-Id": "wl-idor-02"})
+        assert idor_post.status_code == 404
+        assert idor_post.headers["X-Request-Id"] == "wl-idor-02"
+
+        idor_get = client.get(url + "/experiment/tenant-check")
+        assert idor_get.status_code == 404
+
+        # Forged X-RWB-Page-User pointing to Alice is rejected (401)
+        spoof = client.get(
+            url + "/experiment/tenant-check",
+            headers={"X-RWB-Page-User": alice_id},
+        )
+        assert spoof.status_code == 401
+
+    # Watchlist CSV export cell sanitization neutralizes Excel formula injection
+    assert sanitize_csv_cell('=HYPERLINK("http://evil")').startswith("'")
+    assert sanitize_csv_cell("600519.SH") == "600519.SH"

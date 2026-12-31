@@ -34,7 +34,7 @@ def _compute_price_ladder_and_rr(
     """Compute BOLL upper / MA20 / BOLL lower / MA60 + % distances + institutional R/R."""
     vals = [float(x) for x in closes if _f(x) is not None and (is_yield or float(x) > 0)]
     if not vals:
-        empty_ladder = {
+        empty_ladder: dict[str, Any] = {
             "cells": [],
             "boll_upper": None,
             "ma20": None,
@@ -828,8 +828,8 @@ def _compute_stock_7dim_quick(
 
         amts = [_f(r["amount"]) or 0.0 for r in asc_rows[-20:]]
         avg_amt = sum(amts) / max(1, len(amts))
-        lows = [
-            _f(r["low"]) for r in asc_rows[-20:] if _f(r["low"]) is not None and float(r["low"]) > 0
+        lows: list[float] = [
+            low_v for r in asc_rows[-20:] if (low_v := _f(r["low"])) is not None and low_v > 0
         ]
         low20 = min(lows) if lows else c0 * 0.92
         stop_px = round(min(low20, c0 * 0.92), 2)

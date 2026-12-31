@@ -104,6 +104,9 @@ def register_proxy_routes(app: FastAPI, ctx: GatewayContext) -> None:
                 )
             # Never forward browser cookies, Authorization, proxy headers or a chosen tenant key.
             headers = {k: v for k, v in request.headers.items() if k.lower() in gw.REQUEST_HEADERS}
+            request_id = getattr(request.state, "request_id", None)
+            if isinstance(request_id, str) and request_id:
+                headers["X-Request-Id"] = request_id
             if backend.key:
                 headers[gw.KEY_HEADER] = backend.key
             headers[ALLOW_CUSTOM_MODELS_HEADER] = (

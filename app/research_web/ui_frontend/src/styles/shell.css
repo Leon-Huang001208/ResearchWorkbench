@@ -5398,3 +5398,199 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
 :root[data-motion='reduced'] .rwb-edge-handle-seg {
   transition: none !important;
 }
+
+/* Wave 4: Per-workspace ErrorBoundary recovery panel (UI_STANDARDS borderless editorial) */
+.rwb-workspace-error-boundary {
+  display: grid;
+  align-content: start;
+  padding-block: var(--space-8);
+}
+
+.rwb-workspace-error-panel {
+  display: grid;
+  gap: var(--space-2-5);
+  max-width: 34rem;
+  padding: var(--space-5) 0;
+  border-block-start: 1px solid var(--line);
+  border-block-end: 1px solid var(--line);
+  background: transparent;
+}
+
+.rwb-workspace-error-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  color: var(--text);
+}
+
+.rwb-workspace-error-desc {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--muted);
+}
+
+.rwb-workspace-error-detail {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.rwb-workspace-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+
+/* Wave 4: Tablet (<= 80rem / 1280px) & Mobile (<= 48rem / 768px) responsive polish */
+@media (max-width: 80rem) {
+  .rwb-dialog[data-size='xl'] {
+    width: min(56rem, calc(100% - var(--space-6)));
+  }
+
+  .rwb-card > header,
+  .rwb-dialog-surface > header {
+    gap: var(--space-2-5);
+  }
+
+  .rwb-card-actions {
+    gap: var(--space-1-5);
+  }
+}
+
+@media (max-width: 48rem) {
+  .rwb-dialog,
+  .glass-modal,
+  .rwb-dialog[data-size='sm'],
+  .rwb-dialog[data-size='lg'],
+  .rwb-dialog[data-size='xl'] {
+    width: calc(100% - var(--space-4));
+    max-height: calc(100dvh - var(--space-4));
+  }
+
+  .rwb-dialog-surface {
+    padding: var(--space-4);
+    gap: var(--space-2-5);
+  }
+
+  .rwb-card,
+  .glass-card {
+    padding: var(--space-4);
+  }
+
+  .rwb-card > header,
+  .rwb-dialog-footer,
+  .rwb-composer-foot {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .rwb-status {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .rwb-status-actions {
+    margin-inline-start: auto;
+  }
+
+  .market-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .rwb-workspace-error-boundary {
+    padding-block: var(--space-5);
+  }
+}
+
+@media (pointer: coarse) {
+  .rwb-button,
+  .rwb-tabs [role='tab'],
+  .rwb-composer-tool {
+    min-height: 2.75rem;
+  }
+}
+
+/* Wave 4: Clean print stylesheet — hide interactive chrome and prevent mid-page splits */
+@media print {
+  .primary-rail,
+  .secondary-sidebar,
+  .navigation-column,
+  .topbar,
+  .rwb-topbar,
+  .rwb-global-quick-search,
+  .rwb-wind-dock,
+  .rwb-cmdk-backdrop,
+  .rwb-cmdk-dialog,
+  .mobile-backdrop,
+  dialog.rwb-dialog,
+  .rwb-toast-region,
+  .rwb-dock-flyout,
+  .rwb-edge-handle,
+  .fg-space-splitter,
+  .rwb-harness-bridge-widget,
+  .rwb-route-skeleton {
+    display: none !important;
+  }
+
+  body,
+  #app,
+  #app .app-shell,
+  #app .app-shell #main,
+  #app .app-shell .page-content {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .rwb-card,
+  .glass-card,
+  .rwb-status,
+  .rwb-sp-group,
+  .rwb-workspace-error-panel,
+  table,
+  tr,
+  thead,
+  figure,
+  blockquote,
+  pre {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  .market-table-scroll {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+}
