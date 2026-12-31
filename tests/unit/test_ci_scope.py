@@ -104,6 +104,71 @@ def test_domain_and_leaf_changes_route_to_scoped() -> None:
     assert len(mcp.targeted_tests) <= ci_scope.MAX_SCOPED_MODULES
 
 
+def test_wave2_and_wave3_split_modules_route_accurately() -> None:
+    # Wave 3 scoped split packages & facades
+    insights = ci_scope.classify_scope(
+        ["app/research_web/insights_parts/constants.py"], "pull_request"
+    )
+    assert insights.mode == "scoped"
+    assert "tests/research_web/test_research_insights.py" in insights.targeted_tests
+    assert "tests/research_web/test_research_insights_phase2.py" in insights.targeted_tests
+
+    strategy = ci_scope.classify_scope(
+        ["app/research_web/strategy_parts/common.py"], "pull_request"
+    )
+    assert strategy.mode == "scoped"
+    assert "tests/research_web/test_strategy_workspace_v2.py" in strategy.targeted_tests
+    assert "tests/research_web/test_strategy_validation_api.py" in strategy.targeted_tests
+
+    exports = ci_scope.classify_scope(
+        ["app/research_web/fingpt_harness/export_parts/models.py"], "pull_request"
+    )
+    assert exports.mode == "scoped"
+    assert "tests/research_web/test_fingpt_m3_exports.py" in exports.targeted_tests
+
+    news = ci_scope.classify_scope(
+        ["app/research_web/discovery/news_parts/constants.py"], "pull_request"
+    )
+    assert news.mode == "scoped"
+    assert news.run_editorial is True
+    assert "tests/research_web/test_news_center.py" in news.targeted_tests
+
+    # Wave 3 high-risk splits stay full-force alongside their facades
+    for full_path in (
+        "app/research_web/multiuser/gateway_parts/static_shell.py",
+        "app/research_web/service_manager_parts/models.py",
+        "research_workbench_entrypoint/resident/_upgrade_review.py",
+        "app/research_web/datahub/contract_domains/__init__.py",
+        "app/research_web/datahub/ifind_client/http_client.py",
+    ):
+        decision = ci_scope.classify_scope([full_path], "pull_request")
+        assert decision.mode == "full", full_path
+        assert decision.lanes == ci_scope.FULL_LANES
+
+    # Wave 2 scoped splits
+    for wave2_path, expected_test in (
+        (
+            "app/research_web/fingpt_harness/compare_targets.py",
+            "tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py",
+        ),
+        (
+            "app/research_web/fingpt_harness/compare_metrics.py",
+            "tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py",
+        ),
+        (
+            "research_engine/ops/briefs/__init__.py",
+            "tests/research_web/test_v2_track_d_skills_mcp_and_ops.py",
+        ),
+        (
+            "research_engine/ops/diagnosis/__init__.py",
+            "tests/research_web/test_v2_track_d_skills_mcp_and_ops.py",
+        ),
+    ):
+        decision = ci_scope.classify_scope([wave2_path], "pull_request")
+        assert decision.mode == "scoped", wave2_path
+        assert expected_test in decision.targeted_tests
+
+
 @pytest.mark.parametrize(
     "paths",
     [

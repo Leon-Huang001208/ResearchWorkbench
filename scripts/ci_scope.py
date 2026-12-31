@@ -105,7 +105,9 @@ FULL_FORCE_PREFIXES = (
     "data_layer/",
     "app/research_web/capabilities/pack_",
     "app/research_web/datahub/",
+    "app/research_web/multiuser/gateway_parts/",
     "app/research_web/runtime/",
+    "app/research_web/service_manager_parts/",
     "app/research_web/skills/",
 )
 
@@ -417,8 +419,14 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
     ),
     "app/research_web/strategy_experiments.py": (
         "tests/research_web/test_strategy_workspace_v2.py",
+        "tests/research_web/test_strategy_validation_api.py",
         "tests/research_web/test_report_workflow_external_harness.py",
         "tests/research_web/test_multiuser_gateway.py",
+    ),
+    "app/research_web/research_insights.py": (
+        "tests/research_web/test_discovery_routes.py",
+        "tests/research_web/test_research_insights.py",
+        "tests/research_web/test_research_insights_phase2.py",
     ),
     "app/research_web/maintenance.py": (
         "tests/research_web/test_docker_release.py",
@@ -646,6 +654,16 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "app/research_web/discovery/news_parts/",
+        (
+            "test_news_center.py",
+            "test_discovery_routes.py",
+            "test_rsi_real_m2a.py",
+            "test_rsi_agy_harness_extract.py",
+            "test_rsi_gf_pb_and_chunking.py",
+        ),
+    ),
+    (
         "app/research_web/discovery/",
         (
             "test_discovery",
@@ -677,6 +695,33 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_report_workflow_external_harness.py",
             "test_rsi_agy_harness_extract.py",
             "test_rsi_gf_pb_and_chunking.py",
+        ),
+    ),
+    (
+        "app/research_web/insights_parts/",
+        (
+            "test_discovery_routes.py",
+            "test_research_insights.py",
+            "test_research_insights_phase2.py",
+        ),
+    ),
+    (
+        "app/research_web/strategy_parts/",
+        (
+            "test_strategy_workspace_v2.py",
+            "test_strategy_validation_api.py",
+            "test_report_workflow_external_harness.py",
+            "test_multiuser_gateway.py",
+        ),
+    ),
+    (
+        "app/research_web/fingpt_harness/export_parts/",
+        (
+            "test_fingpt_m3_exports.py",
+            "test_fingpt_v2_m1_timeline.py",
+            "test_fingpt_v2_m2_charts_and_notify.py",
+            "test_fingpt_v3_m4_previews_and_charts_v2.py",
+            "test_fingpt_harness_m1.py",
         ),
     ),
     (
