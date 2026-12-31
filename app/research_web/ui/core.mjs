@@ -26,7 +26,7 @@ export function sessionRetryBlockReason({ dossierDraftOpening, state, catalog })
 const API_ROOT = '/api/research';
 import { ASSET_VIEWS, ASSET_TYPES, cleanAsset } from './asset-navigation.mjs';
 const segment = (value) => encodeURIComponent(value);
-const pages = new Set(['today', 'fingpt', 'qa', 'specialist', 'claw', 'reports', 'delivery', 'topics', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
+const pages = new Set(['overview', 'today', 'fingpt', 'qa', 'specialist', 'claw', 'reports', 'delivery', 'topics', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
 const workbenchSections = new Set(['market', 'assets', 'industry', 'documents', 'hot', 'etf-paper']);
 const searchSections = { news: 'market', research: 'industry', announcements: 'documents' };
 const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'agents', 'data', 'knowledge', 'local', 'channels', 'hot', 'system', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
@@ -37,7 +37,7 @@ const frameworkTabs = new Set(['overview', 'drivers', 'supply', 'cycle', 'positi
 export function parseRoute(hash = '') {
   const [path, query = ''] = hash.replace(/^#\/?/, '').split('?');
   const [pageSegment, sectionSegment, ...extraSegments] = path.split('/');
-  const page = !pageSegment ? 'market' : pageSegment === 'automations' ? 'skills' : pages.has(pageSegment) ? pageSegment : 'fingpt';
+  const page = !pageSegment ? 'market' : pageSegment === 'automations' ? 'skills' : pageSegment === 'today' ? 'overview' : pages.has(pageSegment) ? pageSegment : 'fingpt';
   const params = new URLSearchParams(query);
   const route = {
     page,
@@ -357,7 +357,7 @@ export function buildDeliveryWorkspaceModel({ accountNamespace, currentAccountId
 
 const ROUTE_PAGE_TITLES = {
   fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw',
-  today: '今日', reports: '报告生产', delivery: '成果交付中心', topics: '专题研究', market: '全市场概览',
+  overview: '总览', today: '总览', reports: '报告生产', delivery: '成果交付中心', topics: '专题研究', market: '全市场概览',
   assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史',
   skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯',
   settings: '设置', account: '账号资料', progress: '研发进展',

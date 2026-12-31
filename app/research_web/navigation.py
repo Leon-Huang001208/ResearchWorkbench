@@ -14,10 +14,10 @@ log = get_logger(__name__)
 
 OPTIONAL_WORKSPACE_ROUTES: tuple[dict[str, object], ...] = (
     {
-        "page": "today",
-        "title": "今日",
-        "label": "今日总览",
-        "href": "#/today",
+        "page": "overview",
+        "title": "总览",
+        "label": "总览",
+        "href": "#/overview",
         "optional": True,
     },
 )
@@ -102,23 +102,26 @@ def resolve_startup_route(
             log.warning("startup_restore_permission_check_failed", route=candidate_last)
             denied_fallback = True
 
-    if (startup_mode == "today" or _normalize_hash_route(default_home) == "#/today") and checker(
-        "#/today"
+    normalized_default = _normalize_hash_route(default_home)
+    if normalized_default == "#/today":
+        normalized_default = "#/overview"
+    if (startup_mode in {"overview", "today"} or normalized_default == "#/overview") and checker(
+        "#/overview"
     ):
         return {
-            "target_hash": "#/today",
-            "source": "today",
+            "target_hash": "#/overview",
+            "source": "overview",
             "permission_checked": True,
             "denied_fallback": denied_fallback,
         }
 
-    chosen = _normalize_hash_route(default_home) or DEFAULT_STARTUP_ROUTE
+    chosen = normalized_default or DEFAULT_STARTUP_ROUTE
     if not checker(chosen):
         chosen = DEFAULT_STARTUP_ROUTE
         denied_fallback = True
     return {
         "target_hash": chosen,
-        "source": "today" if chosen == "#/today" else "default_home",
+        "source": "overview" if chosen == "#/overview" else "default_home",
         "permission_checked": True,
         "denied_fallback": denied_fallback,
     }

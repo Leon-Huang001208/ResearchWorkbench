@@ -414,14 +414,14 @@ def test_moved_origin_blocks_reference_chain(workspace):
 
 def test_optional_today_route_and_startup_priority():
     assert any(
-        item["page"] == "today" and item["href"] == "#/today" and item["optional"] is True
+        item["page"] == "overview" and item["href"] == "#/overview" and item["optional"] is True
         for item in OPTIONAL_WORKSPACE_ROUTES
     )
     # 1. Valid deep link beats restore_last and default_home
     deep = resolve_startup_route(
         initial_hash="#/frameworks/themes",
         startup_mode="restore_last",
-        default_home="#/today",
+        default_home="#/overview",
         restore_last_view=True,
         last_visited_route="#/reports/weekly-1",
     )
@@ -431,7 +431,7 @@ def test_optional_today_route_and_startup_priority():
     # 2. Restore last view requires passing permission re-check
     restored = resolve_startup_route(
         startup_mode="restore_last",
-        default_home="#/today",
+        default_home="#/overview",
         restore_last_view=True,
         last_visited_route="#/reports/weekly-1",
         can_access_route=lambda href: href == "#/reports/weekly-1",
@@ -439,7 +439,7 @@ def test_optional_today_route_and_startup_priority():
     assert restored["source"] == "restore_last"
     assert restored["target_hash"] == "#/reports/weekly-1"
 
-    # Revoked last view falls back safely to optional Today default
+    # Revoked last view falls back safely to optional Overview default (including legacy #/today)
     revoked = resolve_startup_route(
         startup_mode="restore_last",
         default_home="#/today",
@@ -447,8 +447,8 @@ def test_optional_today_route_and_startup_priority():
         last_visited_route="#/reports/secret-1",
         can_access_route=lambda href: href != "#/reports/secret-1",
     )
-    assert revoked["source"] == "today"
-    assert revoked["target_hash"] == "#/today"
+    assert revoked["source"] == "overview"
+    assert revoked["target_hash"] == "#/overview"
     assert revoked["denied_fallback"] is True
 
 

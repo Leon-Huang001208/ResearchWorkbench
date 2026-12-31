@@ -1,7 +1,7 @@
 /* Shared presentation metadata; routes and permissions remain authoritative. */
 export const PRIMARY_NAVIGATION = [
   { page: 'fingpt', glyph: 'chat', title: '问答', name: 'FinGPT', href: '#/fingpt?view=ask' },
-  { page: 'today', glyph: 'calendarClock', title: '今日', href: '#/today' },
+  { page: 'overview', glyph: 'calendarClock', title: '总览', href: '#/overview' },
   { page: 'market', glyph: 'globe', title: '市场', href: '#/market' },
   { page: 'assets', glyph: 'candles', title: '资产', href: '#/assets' },
   { page: 'intel', glyph: 'radar', title: '情报', href: '#/intel/discovery' },
@@ -39,17 +39,17 @@ export const PRIMARY_IA_GROUPS = Object.freeze({
 
 export const OPTIONAL_WORKSPACE_ROUTES = Object.freeze([
   Object.freeze({
-    page: 'today',
+    page: 'overview',
     glyph: 'calendarClock',
-    title: '今日',
-    label: '今日总览',
-    href: '#/today',
+    title: '总览',
+    label: '总览',
+    href: '#/overview',
     optional: true,
   }),
 ]);
 
 export const PINNABLE_SHORTCUT_CATALOG = Object.freeze([
-  Object.freeze({ id: 'today', label: '今日总览', href: '#/today', icon: 'calendar', category: 'business' }),
+  Object.freeze({ id: 'overview', label: '总览', href: '#/overview', icon: 'calendar', category: 'business' }),
   Object.freeze({ id: 'market', label: '市场全景', href: '#/market', icon: 'navMarket', category: 'business' }),
   Object.freeze({ id: 'assets', label: '自选终端', href: '#/assets', icon: 'navAssets', category: 'business' }),
   Object.freeze({ id: 'intel-discovery', label: '实时资讯', href: '#/intel/discovery', icon: 'navIntel', category: 'business' }),

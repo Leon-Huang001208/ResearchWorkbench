@@ -208,6 +208,16 @@ export {
   type TodayWorkspaceProps,
 } from './TodayWorkspace';
 export {
+  ArchitectureFlowWorkspace,
+  type ArchitectureFlowWorkspaceProps,
+} from './ArchitectureFlowWorkspace';
+export {
+  buildArchitectureReviewPrompt,
+  computeArchitectureDiff,
+  createBaselineSnapshot,
+  type ArchitectureTopologyPayload,
+} from './architecture-topology-model';
+export {
   GlobalInboxDrawer,
   aggregateInboxItems,
   resolveInboxDeepLink,

@@ -121,7 +121,7 @@ export function* siteCases() {
   yield* group(member, logic[0], logic, [
     ['#/frameworks?intake=1', logic[0]], ['#/frameworks/themes/weekly', logic[1]], ['#/frameworks/entities/example', logic[2]],
   ]);
-  for (const parent of ['#/today', '#/delivery', '#/topics', '#/account']) yield { account: member, parent, hash: parent };
+  for (const parent of ['#/overview', '#/delivery', '#/topics', '#/account']) yield { account: member, parent, hash: parent };
   yield { account: null, hash: settings[0], parent: settings[0] };
 }
 

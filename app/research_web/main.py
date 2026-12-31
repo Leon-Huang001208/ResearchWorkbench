@@ -34,6 +34,12 @@ from .aihot_routes import router as aihot_router
 from .analytics_routes import router as analytics_router
 from .analytics_scores import router as analytics_scores_router
 from .api_parameter_docs import install_openapi_parameter_docs
+from .architecture_topology import (
+    record_http_flow_event,
+    should_observe_flow_path,
+    should_publish_flow_event,
+)
+from .architecture_topology import router as architecture_topology_router
 from .asset_research import router as asset_research_router
 from .asset_routes import router as asset_router
 from .asset_workspace import AssetWorkspaceError
@@ -582,6 +588,34 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             )
 
     @app.middleware("http")
+    async def architecture_flow_observer(request, call_next):
+        path = request.url.path
+        if not should_observe_flow_path(path):
+            return await call_next(request)
+        started = time.perf_counter()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        finally:
+            try:
+                if should_publish_flow_event(
+                    method=request.method,
+                    path=path,
+                    status_code=status_code,
+                ):
+                    record_http_flow_event(
+                        request.app,
+                        method=request.method,
+                        path=path,
+                        status_code=status_code,
+                        duration_ms=(time.perf_counter() - started) * 1000.0,
+                    )
+            except Exception as exc:  # noqa: BLE001 - observer must never impact requests
+                log.debug("architecture_flow_observe_skipped", error_type=type(exc).__name__)
+
+    @app.middleware("http")
     async def release_admission(request, call_next):
         service = getattr(request.app.state, "research", None)
         gate = getattr(service, "maintenance", None)
@@ -641,6 +675,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(research_draft_router)
     app.include_router(workbench_router)
     app.include_router(operations_router)
+    app.include_router(architecture_topology_router)
     app.include_router(p3_platform_router)
     app.include_router(portfolio_decisions_router)
     app.include_router(strategy_validation_router)

@@ -50,22 +50,23 @@ test('R30.1C & R30.3C navigation catalog registers 6 core business workspaces, u
   assert.ok(PRIMARY_IA_GROUPS.managementEntry.routes.some((r) => r.href === '#/settings/channels'));
 
   // Preserve 100% of existing PRIMARY_NAVIGATION routes.
-  for (const requiredPage of ['fingpt', 'today', 'market', 'assets', 'intel', 'frameworks', 'simulation', 'reports', 'delivery', 'topics', 'skills']) {
+  for (const requiredPage of ['fingpt', 'overview', 'market', 'assets', 'intel', 'frameworks', 'simulation', 'reports', 'delivery', 'topics', 'skills']) {
     assert.ok(PRIMARY_NAVIGATION.some((item) => item.page === requiredPage), `PRIMARY_NAVIGATION keeps ${requiredPage}`);
   }
 
-  // Today remains optional as a homepage and is reachable directly from the rail.
-  assert.ok(OPTIONAL_WORKSPACE_ROUTES.some((r) => r.page === 'today' && r.href === '#/today' && r.optional === true));
-  const todayRoute = parseRoute('#/today');
-  assert.equal(todayRoute.page, 'today');
-  assert.equal(moduleTitle(todayRoute), '今日');
-  const todaySecondary = secondaryEntries(todayRoute);
+  // Overview remains optional as a homepage and is reachable directly from the rail (legacy #/today aliases cleanly).
+  assert.ok(OPTIONAL_WORKSPACE_ROUTES.some((r) => r.page === 'overview' && r.href === '#/overview' && r.optional === true));
+  const overviewRoute = parseRoute('#/overview');
+  assert.equal(overviewRoute.page, 'overview');
+  assert.equal(parseRoute('#/today').page, 'overview');
+  assert.equal(moduleTitle(overviewRoute), '总览');
+  const todaySecondary = secondaryEntries(overviewRoute);
   assert.equal(todaySecondary.length, 1);
-  assert.equal(todaySecondary[0].href, '#/today');
+  assert.equal(todaySecondary[0].href, '#/overview');
   assert.equal(todaySecondary[0].active, true);
 
   // Pinable shortcut catalog spans both business and management views.
-  assert.ok(PINNABLE_SHORTCUT_CATALOG.some((s) => s.category === 'business' && s.href === '#/today'));
+  assert.ok(PINNABLE_SHORTCUT_CATALOG.some((s) => s.category === 'business' && s.href === '#/overview'));
   assert.ok(PINNABLE_SHORTCUT_CATALOG.some((s) => s.category === 'management' && s.href === '#/settings/data'));
 });
 
@@ -112,7 +113,7 @@ test('R30 source contracts: all new P2 components obey UI_STANDARDS (no dangerou
   const devicePrefsSrc = readRel('app/research_web/ui_frontend/src/device-prefs.ts');
   assert.doesNotMatch(settingsSrc, /'#\/today'\s*:\s*'#\/market'/);
   for (const href of [
-    '#/today',
+    '#/overview',
     '#/fingpt?view=ask',
     '#/market',
     '#/assets/search',
@@ -230,15 +231,15 @@ test('R30 runtime behavior via shell-dist: startup priority, pinable favorites, 
   assert.equal(restoreAllowed.source, 'restore_last');
   assert.equal(restoreAllowed.targetHash, '#/reports/weekly-macro');
 
-  // If permission for lastVisitedRoute was revoked, fall through to default/Today!
+  // If permission for lastVisitedRoute was revoked, fall through to default/Overview!
   const restoreRevoked = shell.resolveStartupRoute({
     initialHash: '',
     accountPrefs,
     deviceLayout: devA,
     canAccessRoute: (href) => href !== '#/reports/weekly-macro',
   });
-  assert.equal(restoreRevoked.source, 'today');
-  assert.equal(restoreRevoked.targetHash, '#/today');
+  assert.equal(restoreRevoked.source, 'overview');
+  assert.equal(restoreRevoked.targetHash, '#/overview');
   assert.equal(restoreRevoked.deniedFallback, true);
 
   // (3) Explicit default home mode respects user's chosen default without restoring last

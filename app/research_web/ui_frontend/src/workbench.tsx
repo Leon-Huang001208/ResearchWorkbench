@@ -217,7 +217,7 @@ function resolveLazyWorkspaceForHref(href: string): LazyWorkspaceEntry<any> | nu
   if (path === 'history' || path.startsWith('history/') || path === 'account' || path.startsWith('account/')) {
     return LazyAccountHistoryWorkspace;
   }
-  if (path === 'today' || path.startsWith('today/')) return LazyTodayWorkspace;
+  if (path === 'overview' || path.startsWith('overview/') || path === 'today' || path.startsWith('today/')) return LazyTodayWorkspace;
   if (path === 'settings' || path.startsWith('settings/')) return LazySettingsWorkbench;
   return null;
 }
@@ -771,7 +771,7 @@ function Workbench({
   }
   const settingsHost = appearanceHost.current;
   const reactFinGPT = Boolean(fingpt && !preserveFinGPT);
-  const isTodayView = Boolean(today || rail.page === 'today');
+  const isTodayView = Boolean(today || rail.page === 'overview' || rail.page === 'today');
   const reactManaged = Boolean(
     settings ||
       isTodayView ||
@@ -1103,7 +1103,7 @@ function Workbench({
                                   : accountHistory
                                     ? 'account-history'
                                     : isTodayView
-                                      ? 'today'
+                                      ? 'overview'
                                       : rail.page || 'workspace';
   const activeWorkspaceLabel = effectiveTopbar.breadcrumb?.moduleLabel || undefined;
 

@@ -4421,7 +4421,8 @@ def cmd_start(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             "--reload",
         ]
         for reload_dir in RELOAD_DIRS:
-            web_cmd.extend(["--reload-dir", reload_dir])
+            if (REPO_ROOT / reload_dir).is_dir():
+                web_cmd.extend(["--reload-dir", reload_dir])
 
         web_proc = _spawn_logged_process(
             web_cmd,

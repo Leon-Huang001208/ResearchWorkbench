@@ -7,16 +7,12 @@
  * restore last -> default home / Today).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, RefreshButton, StateView, StatusBanner } from './components';
+import { useEffect, useMemo, useState } from 'react';
+import { Badge, Button, StatusBanner } from './components';
+import { ArchitectureFlowWorkspace } from './ArchitectureFlowWorkspace';
 import { ResearchDrafts } from './ResearchDrafts';
 import { ShellIcon } from './icons';
-import {
-  fetchLiveWorkspaceFeed,
-  isLiveHttpRuntime,
-  readPersistedInboxState,
-  type LiveWorkspaceFeedSnapshot,
-} from './live-inbox-feed';
+import { isLiveHttpRuntime } from './live-inbox-feed';
 import {
   PREFS_CHANGE_EVENT,
   readAccountPreferences,
@@ -136,42 +132,7 @@ export function TodayWorkspace({
     pendingApprovals !== undefined ||
     inboxEvents !== undefined ||
     !isLiveHttpRuntime();
-  const [liveFeed, setLiveFeed] = useState<LiveWorkspaceFeedSnapshot | null>(null);
-  const [loading, setLoading] = useState(!isControlled);
-  const [refreshing, setRefreshing] = useState(false);
-  const loadedOnceRef = useRef(false);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const loadLiveFeed = async (force = false, signal?: AbortSignal) => {
-    if (isControlled) return;
-    if (!loadedOnceRef.current) setLoading(true);
-    else setRefreshing(true);
-    try {
-      const snap = await fetchLiveWorkspaceFeed({ force, signal });
-      if (signal?.aborted || !mountedRef.current) return;
-      loadedOnceRef.current = true;
-      setLiveFeed(snap);
-    } finally {
-      if (!signal?.aborted && mountedRef.current) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  };
-
-  useEffect(() => {
-    if (isControlled || typeof window === 'undefined') return;
-    const controller = new AbortController();
-    void loadLiveFeed(false, controller.signal);
-    return () => controller.abort();
-  }, [isControlled]);
+  const todayView: 'flow' | 'overview' = isControlled ? 'overview' : 'flow';
 
   useEffect(() => {
     setAccountPrefs(readAccountPreferences(resolvedAccountId));
@@ -190,33 +151,23 @@ export function TodayWorkspace({
     };
   }, [resolvedAccountId]);
 
-  const effectiveActionItems = actionItems ?? liveFeed?.actionItems ?? [];
-  const effectiveDataImpacts = dataImpacts ?? liveFeed?.dataImpacts ?? [];
-  const effectiveApprovals = pendingApprovals ?? liveFeed?.pendingApprovals ?? [];
-  const effectiveEvents = useMemo(() => {
-    const raw = inboxEvents ?? liveFeed?.events ?? [];
-    if (inboxEvents !== undefined) return raw;
-    const persisted = readPersistedInboxState();
-    return raw.map((ev) => {
-      const isResolved = persisted.resolvedIds.includes(ev.id) || (ev.rootCauseKey ? persisted.resolvedIds.includes(`cause:${ev.rootCauseKey}`) : false);
-      const isRead = persisted.readIds.includes(ev.id) || (ev.rootCauseKey ? persisted.readIds.includes(`cause:${ev.rootCauseKey}`) : false);
-      return { ...ev, status: isResolved ? ('resolved' as const) : ev.status, read: ev.read || isRead };
-    });
-  }, [inboxEvents, liveFeed]);
+  const effectiveActionItems = actionItems ?? [];
+  const effectiveDataImpacts = dataImpacts ?? [];
+  const effectiveApprovals = pendingApprovals ?? [];
+  const effectiveEvents = useMemo(() => inboxEvents ?? [], [inboxEvents]);
 
   const inboxSummary = useMemo(() => aggregateInboxItems(effectiveEvents), [effectiveEvents]);
-  const failedSources = !isControlled ? (liveFeed?.failedSources || []) : [];
-  const isTodayStartup = accountPrefs.startup.mode === 'today';
+  const isTodayStartup = accountPrefs.startup.mode === 'overview' || accountPrefs.startup.mode === 'today';
 
   const handleToggleTodayStartup = () => {
-    const nextMode = isTodayStartup ? 'default' : 'today';
+    const nextMode = isTodayStartup ? 'default' : 'overview';
     const saved = saveAccountPreferences({
       ...accountPrefs,
       startup: {
         ...accountPrefs.startup,
         mode: nextMode,
         restoreLastView: false,
-        defaultHome: nextMode === 'today' ? '#/today' : '#/market',
+        defaultHome: nextMode === 'overview' ? '#/overview' : '#/market',
       },
     });
     setAccountPrefs(saved);
@@ -231,12 +182,12 @@ export function TodayWorkspace({
   const handleJumpToDataFix = (impact: TodayDataImpactItem) => {
     jumpToManagementWithReturnAnchor(
       {
-        route: '#/today',
+        route: '#/overview',
         documentId: impact.documentId || impact.id,
         paragraphId: impact.paragraphId || 'impact-summary',
         versionHash: impact.versionHash || 'today-v1',
         hasUnsavedDraft: false,
-        sourceLabel: `今日总览 · ${impact.sourceName}`,
+        sourceLabel: `总览 · ${impact.sourceName}`,
       },
       impact.managementHref || '#/settings/data',
       { navigate: onNavigate },
@@ -246,44 +197,32 @@ export function TodayWorkspace({
   const pinnedFavorites: PinnedFavoriteItem[] = accountPrefs.pinnedFavorites;
 
   return (
-    <section className="rwb-today-workspace" data-rwb-today-workspace="1" aria-label="今日总览">
-      <header className="rwb-today-header">
-        <div className="rwb-today-heading">
-          <h1>今日研究总览</h1>
-        </div>
-        <div className="rwb-today-header-actions">
-          {!isControlled ? (
-            <RefreshButton
+    <section className="rwb-today-workspace" data-rwb-today-workspace="1" data-view={todayView} aria-label="总览">
+      {todayView === 'flow' ? (
+        <h1 className="sr-only">总览</h1>
+      ) : (
+        <header className="rwb-today-header">
+          <div className="rwb-today-heading">
+            <h1>总览</h1>
+          </div>
+          <div className="rwb-today-header-actions">
+            <Button
               size="sm"
-              loading={refreshing}
-              label="刷新今日总览"
-              onClick={() => {
-                void loadLiveFeed(true);
-              }}
-            />
-          ) : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            data-today-toggle-startup=""
-            pressed={isTodayStartup}
-            onClick={handleToggleTodayStartup}
-          >
-            <ShellIcon name="pin" />
-            <span>{isTodayStartup ? '已设为启动页' : '设为启动页'}</span>
-          </Button>
-          <Button size="sm" variant="secondary" data-today-open-inbox="" onClick={handleOpenInbox}>
-            <ShellIcon name="bell" />
-            <span>通知 ({inboxSummary.actionableCount})</span>
-          </Button>
-        </div>
-      </header>
-
-      {failedSources.length > 0 ? (
-        <StatusBanner tone="warning" title="部分实时状态暂未拉取成功">
-          未能同步：{failedSources.join('、')}
-        </StatusBanner>
-      ) : null}
+              variant="ghost"
+              data-today-toggle-startup=""
+              pressed={isTodayStartup}
+              onClick={handleToggleTodayStartup}
+            >
+              <ShellIcon name="pin" />
+              <span>{isTodayStartup ? '已设为启动页' : '设为启动页'}</span>
+            </Button>
+            <Button size="sm" variant="secondary" data-today-open-inbox="" onClick={handleOpenInbox}>
+              <ShellIcon name="bell" />
+              <span>通知 ({inboxSummary.actionableCount})</span>
+            </Button>
+          </div>
+        </header>
+      )}
 
       {notices.map((notice, idx) => (
         <StatusBanner
@@ -319,8 +258,8 @@ export function TodayWorkspace({
         </StatusBanner>
       ) : null}
 
-      {loading && !liveFeed ? (
-        <StateView variant="loading" layout="cards" title="正在加载今日实时状态" />
+      {todayView === 'flow' ? (
+        <ArchitectureFlowWorkspace accountNamespace={resolvedAccountId} onNavigate={onNavigate} />
       ) : (
         <div className="rwb-today-grid">
           <section className="rwb-today-section" aria-label="重要风险">
