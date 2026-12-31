@@ -416,3 +416,16 @@ test('Wave 10 Projects V3: centered 2-column institutional workspace hides left 
     /:has\(:is\(\.rwb-rsi,\s*\[data-claw-projects\]\)\)\s+\.navigation-column\s+\.secondary-sidebar/,
   );
 });
+
+test('Dock flyout viewport suppresses double scrollbars and uses ceil height measurement', () => {
+  const shellCss = fs.readFileSync(
+    path.join(ROOT, 'app/research_web/ui_frontend/src/styles/shell.css'),
+    'utf-8',
+  );
+  const railSrc = fs.readFileSync(PRIMARY_RAIL_TSX, 'utf-8');
+  const viewportMatch = shellCss.match(/\.rwb-dock-flyout-viewport\s*\{([^}]*)\}/);
+  assert.ok(viewportMatch, 'shell.css must define .rwb-dock-flyout-viewport');
+  assert.match(viewportMatch[1], /overflow:\s*hidden;/);
+  assert.doesNotMatch(viewportMatch[1], /overflow-y:\s*auto/);
+  assert.match(railSrc, /Math\.ceil\(rectHeight \|\| flyoutBodyRef\.current\.offsetHeight\)/);
+});
