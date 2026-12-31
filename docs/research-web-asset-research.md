@@ -127,3 +127,5 @@ subject/comparison/supporting_evidence角色；比较证券不能偷换为主体
 2026-11-26 列表键盘导航收尾：资产搜索下拉的垂直导航与发现抽屉的 Tab 焦点陷阱改为调用共享工具（`list-keynav.mjs`、`focus-trap.mjs`），键位落点与原实现逐项等价，本模块的业务逻辑、数据与接口未变。
 
 在 F9 速览或公司档案查看行情来源。切换证券后，以新证券的报价或日线元数据为准。
+
+2026-12-31 拼音首字母全量汉字热修复：`app/research_web/asset_directory.py` 保留既有 GB2312 一级字 O(1) 区间查表并内置纯 stdlib 3,028 字扩展首字母表（覆盖全部 3,008 个 GB2312 二级字及实盘 `dim_assets` 中的 GBK/扩展汉字，使 `天孚通信 -> tftx`、`泸州老窖 -> lzlj`、`深圳能源 -> szny`、`天齐锂业 -> tqly`、`协鑫能科 -> xxnk`、`珀莱雅 -> ply`、`睿创微纳 -> rcwn` 等全部准确匹配，同步补齐 `莞`/`晟`/`鹄`/`禅`/`伽`/`茜` 多音字）；回归见 `tests/research_web/test_asset_directory.py`。
