@@ -54,20 +54,26 @@ RUN python -c 'from pathlib import Path; from scripts.setup_web import SetupWebI
     && python -m pip install --no-index --no-deps vendor/cjpy/0.5.2/cjpy-0.5.2-py3-none-any.whl \
     && rm -r app/research_web/ui_frontend \
     && rm -rf /tmp/rwb-build build *.egg-info \
-    && find /opt/rwb/venv -type d -name '__pycache__' -exec rm -rf {} +
+    && find /opt/rwb/venv -type d -name '__pycache__' -exec rm -rf {} + \
+    && find /opt/rwb/venv -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 
 FROM ${PYTHON_IMAGE} AS runtime
 RUN sed -i 's@http://deb.debian.org/@https://deb.debian.org/@g' /etc/apt/sources.list.d/debian.sources \
     && apt-get update && apt-get install -y --no-install-recommends git ca-certificates libstdc++6 libgomp1 \
-    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /tmp/* \
     && groupadd --gid 10001 rwb \
-    && useradd --uid 10001 --gid 10001 --create-home rwb \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin rwb \
     && install -d -m 700 -o rwb -g rwb /data/research-web /state /run/rwb-secrets
 WORKDIR /opt/rwb
-ENV VIRTUAL_ENV=/opt/rwb/venv \
+ENV HOME=/home/rwb \
+    VIRTUAL_ENV=/opt/rwb/venv \
     PATH=/opt/rwb/venv/bin:/usr/local/bin:/usr/bin:/bin \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1 \
+    NODE_ENV=production \
     RWB_DATA_ROOT=/data/research-web \
     RWB_RUNTIME_STATE=/state/runtime \
     RESEARCH_CREDENTIAL_HOME=/run/rwb-secrets/private \
@@ -76,8 +82,11 @@ ENV VIRTUAL_ENV=/opt/rwb/venv \
     PDF_MARKDOWN_DIR=/data/research-web/markdown \
     PDF_RAW_TEXT_DIR=/data/research-web/raw_text \
     RESEARCH_RUN_MODE=web-prod
-LABEL io.research-workbench.runtime="docker"
-LABEL io.research-workbench.model-credentials="aes-gcm-v1"
+LABEL org.opencontainers.image.title="Research Workbench Web" \
+      org.opencontainers.image.description="Multi-stage non-root Research Workbench web runtime" \
+      org.opencontainers.image.vendor="Research Workbench" \
+      io.research-workbench.runtime="docker" \
+      io.research-workbench.model-credentials="aes-gcm-v1"
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-runtime /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 COPY --from=python-builder /opt/rwb/venv /opt/rwb/venv
@@ -102,6 +111,7 @@ import tempfile
 from pathlib import Path
 
 root = Path('/opt/rwb')
+assert os.geteuid() == 10001 and os.getegid() == 10001, (os.geteuid(), os.getegid())
 sys.path.insert(0, str(root))
 with tempfile.TemporaryDirectory() as temporary:
     for key in ('LOG_DIR', 'OBJECT_STORAGE_PATH', 'PDF_MARKDOWN_DIR', 'PDF_RAW_TEXT_DIR'):
@@ -117,5 +127,6 @@ with tempfile.TemporaryDirectory() as temporary:
 PY
 VOLUME ["/data/research-web", "/state", "/run/rwb-secrets"]
 EXPOSE 8088
+STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=3 CMD ["/opt/rwb/venv/bin/python", "/opt/rwb/docker/healthcheck.py"]
 ENTRYPOINT ["/opt/rwb/docker/entrypoint.sh"]
