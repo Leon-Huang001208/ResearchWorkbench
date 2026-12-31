@@ -413,7 +413,13 @@ test('RSI Phase-2 UI: built shell-dist bundles Phase-2 strategy templates and st
     return;
   }
 
-  const bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf8');
+  let bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf8');
+  const chunksDir = path.join(path.dirname(SHELL_DIST_JS), 'chunks');
+  if (fs.existsSync(chunksDir)) {
+    for (const file of fs.readdirSync(chunksDir).sort()) {
+      if (file.endsWith('.js')) bundleJs += '\n' + fs.readFileSync(path.join(chunksDir, file), 'utf8');
+    }
+  }
   const bundleCss = fs.readFileSync(SHELL_DIST_CSS, 'utf8');
 
   assert.match(bundleJs, /PB 分位择时/);
