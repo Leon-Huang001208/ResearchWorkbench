@@ -365,6 +365,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
   const [draftMeta, setDraftMeta] = useState<DraftMeta | null>(null);
   const dispatchActive = useRef<AbortController | null>(null);
   const batchAbort = useRef<AbortController | null>(null);
+  const revisionRef = useRef<number>(0);
   useEffect(() => () => {
     dispatchActive.current?.abort();
     batchAbort.current?.abort();
@@ -395,6 +396,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
   if (!data) return state;
   if ('reason' in data) return <StatusBanner tone="warning">当前草稿的材料或授权已失效。</StatusBanner>;
   const snapshot = data;
+  revisionRef.current = snapshot.revision;
   const usable = usableEntries(snapshot);
   const evidence = usable.find(r => r.action === 'extract' || r.action === 'verify');
   const latestExtract = usable.find(r => r.action === 'extract' && r.result.status !== 'blocked');
@@ -427,10 +429,11 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
       const result = await request<Snapshot>(path, controller.signal, {
         action,
         payload,
-        expected_revision: snapshot.revision,
+        expected_revision: revisionRef.current,
         request_id: crypto.randomUUID(),
       });
       if (current()) {
+        revisionRef.current = result.revision;
         setData(result);
         setMessage(`${actions[action]}请求已记录，请核对结果和缺口。`);
       }

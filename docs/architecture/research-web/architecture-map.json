@@ -359,7 +359,9 @@
         "tests/research_web/test_p3_knowledge_caps_cutover.py",
         "tests/research_web/test_rsi_real_m2a.py",
         "tests/research_web/test_rsi_real_data_and_account.py",
-        "tests/research_web/test_rsi_local_catalog_and_etf_backtest.py"
+        "tests/research_web/test_rsi_local_catalog_and_etf_backtest.py",
+        "tests/research_web/test_rsi_m5_multi_etf.py",
+        "tests/research_web/test_rsi_tech_indicators_ingest.py"
       ]
     },
     {
@@ -8513,6 +8515,13 @@
       "path": "/api/research/research-drafts/{draft_id}/rsi",
       "source": "app/research_web/research_draft_routes.py",
       "declaredPath": "/{draft_id}/rsi",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/{draft_id}/rsi/backtest/compare",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/{draft_id}/rsi/backtest/compare",
       "prefix": "/api/research/research-drafts"
     },
     {
