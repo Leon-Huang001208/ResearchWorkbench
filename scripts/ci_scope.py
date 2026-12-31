@@ -103,8 +103,11 @@ FULL_FORCE_PREFIXES = (
     "research_workbench_entrypoint/",
     "core/",
     "data_layer/",
+    "app/research_web/capabilities/catalog_parts/",
     "app/research_web/capabilities/pack_",
     "app/research_web/datahub/",
+    "app/research_web/datahub/wind_client/",
+    "app/research_web/datahub/zhiqiu_client/",
     "app/research_web/multiuser/gateway_parts/",
     "app/research_web/runtime/",
     "app/research_web/service_manager_parts/",
@@ -409,6 +412,22 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_multiuser_security.py",
         "tests/research_web/test_p1_production_e2e_journeys.py",
     ),
+    "app/research_web/multiuser/collaboration_policy.py": (
+        "tests/research_web/test_multiuser_accounts.py",
+        "tests/research_web/test_multiuser_governance_m2.py",
+        "tests/research_web/test_multiuser_security.py",
+        "tests/research_web/test_p1_production_e2e_journeys.py",
+        "tests/research_web/test_shared_reports_r2d4.py",
+        "tests/research_web/test_team_watchlists_and_groups.py",
+    ),
+    "app/research_web/runtime_telemetry.py": (
+        "tests/research_web/test_api.py",
+        "tests/research_web/test_datahub_catalog.py",
+        "tests/research_web/test_local_store_integration.py",
+        "tests/research_web/test_observability_type_contract.py",
+        "tests/research_web/test_resident.py",
+        "tests/research_web/test_static_delivery.py",
+    ),
     "app/research_web/analytics_routes.py": (
         "tests/research_web/test_event_api.py",
         "tests/research_web/test_p1_production_e2e_journeys.py",
@@ -533,6 +552,28 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
 
 DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
+        "app/research_web/local_store/lake_reader/",
+        (
+            "test_local_store_",
+            "test_v2_lake_dq_and_readthrough.py",
+            "test_datahub_warehouse.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+            "test_windows_fcntl_compat.py",
+        ),
+    ),
+    (
+        "app/research_web/local_store/ingest_parts/",
+        (
+            "test_local_store_",
+            "test_v2_lake_dq_and_readthrough.py",
+            "test_datahub_warehouse.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+            "test_windows_fcntl_compat.py",
+        ),
+    ),
+    (
         "app/research_web/local_store/",
         (
             "test_local_store_",
@@ -637,6 +678,21 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_logic_os_backend.py",
             "test_logic_os_phase2.py",
             "test_model_provider_upgrade.py",
+        ),
+    ),
+    (
+        "app/research_web/logic/storage_parts/",
+        (
+            "test_logic_os_backend.py",
+            "test_logic_os_phase2.py",
+            "test_discovery_routes.py",
+            "test_frameworks.py",
+            "test_dossiers.py",
+            "test_report_phase1_sources.py",
+            "test_report_phase3_automation_delivery.py",
+            "test_v3_pit_cockpit_ui.py",
+            "test_windows_fcntl_compat.py",
+            "test_p1_production_e2e_journeys.py",
         ),
     ),
     (
@@ -795,6 +851,31 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     ("app/research_web/specialists/", ("test_specialist",)),
     (
+        "app/research_web/automation/service_parts/",
+        (
+            "test_automation_",
+            "test_datahub_daily_host.py",
+            "test_datahub_warehouse.py",
+            "test_fingpt_m3_linkages.py",
+            "test_fingpt_v2_m2_charts_and_notify.py",
+            "test_report_phase3_automation_delivery.py",
+            "test_report_workflow_integration.py",
+            "test_research_bots.py",
+            "test_api.py",
+            "test_capabilities_admission.py",
+            "test_discovery.py",
+            "test_discovery_tracking.py",
+            "test_dossier_scans.py",
+            "test_market_phase1_backend.py",
+            "test_market_phase2_backend.py",
+            "test_multiuser_runtime.py",
+            "test_resident_deploy.py",
+            "test_store.py",
+            "test_trial_retirement.py",
+            "test_p1_production_e2e_journeys.py",
+        ),
+    ),
+    (
         "app/research_web/automation/",
         (
             "test_automation_",
@@ -894,6 +975,17 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_claw_projects.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
+        ),
+    ),
+    (
+        "research_engine/ingest/multi_asset_parts/",
+        (
+            "test_mcp_harness_pit_tools.py",
+            "test_rsi_phase2_multi_asset.py",
+            "test_v2_lake_dq_and_readthrough.py",
+            "test_v2_m3_pit_backfill_and_veto.py",
+            "test_v3_commercial_and_bond_lake.py",
+            "test_v3_pit_cockpit_ui.py",
         ),
     ),
     (
@@ -1051,6 +1143,7 @@ def is_supporting_doc(name: str) -> bool:
             "CODE_OF_CONDUCT.md",
             "SECURITY.md",
             "CLA.md",
+            "scripts/README.md",
         }
     ):
         return True
