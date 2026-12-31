@@ -231,7 +231,7 @@ test('R1 workspace source contracts, shell-bridge models, and app.mjs routing ho
   assert.match(appSource, /!button\.closest\?\.\('\[data-rwb-react-fingpt\]'\)/);
 });
 
-test('all ui_frontend TSX components disallow dangerouslySetInnerHTML and LegacyMarkup (except documented workbench fallback)', async () => {
+test('all ui_frontend TSX components disallow dangerouslySetInnerHTML and LegacyMarkup', async () => {
   const path = await import('node:path');
   const url = await import('node:url');
   const rootDir = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '../..');
@@ -254,9 +254,40 @@ test('all ui_frontend TSX components disallow dangerouslySetInnerHTML and Legacy
     const rel = path.relative(rootDir, absPath);
     const src = fs.readFileSync(absPath, 'utf8');
     assert.equal(src.includes('dangerouslySetInnerHTML'), false, `${rel} must not use dangerouslySetInnerHTML`);
-    if (path.basename(absPath) !== 'workbench.tsx') {
-      assert.equal(src.includes('LegacyMarkup'), false, `${rel} must not use LegacyMarkup`);
-    }
+    assert.equal(src.includes('LegacyMarkup'), false, `${rel} must not use LegacyMarkup`);
+  }
+
+  const contextPanelSrc = read('app/research_web/ui_frontend/src/ContextPanel.tsx');
+  assert.equal(/\.innerHTML\b/.test(contextPanelSrc), false, 'ContextPanel.tsx must not use .innerHTML');
+});
+
+test('Wave 3 workbench hover prefetch, token-based skeleton fallback, and Vite chunk slimming contracts', () => {
+  const workbenchSrc = read('app/research_web/ui_frontend/src/workbench.tsx');
+  assert.match(workbenchSrc, /export function prefetchRouteChunk\(/);
+  assert.match(workbenchSrc, /onMouseOver=\{.*prefetchFromEventTarget/);
+  assert.match(workbenchSrc, /onFocus=\{.*prefetchFromEventTarget/);
+  assert.match(workbenchSrc, /onMouseEnter=\{.*prefetchFromEventTarget/);
+  assert.match(workbenchSrc, /data-route-skeleton=/);
+  assert.match(workbenchSrc, /<StateView variant="loading" layout=\{layout\} title="加载工作区" \/>/);
+  assert.equal(workbenchSrc.includes('<svg'), false, 'workbench.tsx must not contain inline <svg>');
+
+  const viteCfg = read('app/research_web/ui_frontend/vite.config.mjs');
+  assert.match(viteCfg, /cssMinify:\s*true/);
+  assert.match(viteCfg, /cssCodeSplit:\s*false/);
+  assert.match(viteCfg, /minifyIdentifiers:\s*true/);
+  for (const chunkName of [
+    'ws-fingpt-panel',
+    'ws-fingpt-composer',
+    'ws-fingpt-terminal',
+    'ws-report-editor',
+    'ws-datahub',
+    'ws-rsi',
+    'ws-simulation',
+    'ws-intel-legacy',
+    'ws-intel-research',
+    'ws-assets-f9',
+  ]) {
+    assert.ok(viteCfg.includes(`'${chunkName}'`), `vite.config.mjs must define split chunk ${chunkName}`);
   }
 });
 

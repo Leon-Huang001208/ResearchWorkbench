@@ -12,16 +12,21 @@ import { transform } from 'esbuild';
 function compactShellEsBundle() {
   return {
     name: 'rwb-compact-shell-es-bundle',
-    async renderChunk(code, chunk) {
-      if (!chunk.fileName.endsWith('.js')) return null;
-      const result = await transform(code, {
-        loader: 'js',
-        target: 'es2022',
-        minifyWhitespace: true,
-        minifySyntax: true,
-        legalComments: 'none',
-      });
-      return { code: result.code, map: null };
+    enforce: 'post',
+    async generateBundle(_options, bundle) {
+      for (const output of Object.values(bundle)) {
+        if (output.type !== 'chunk' || !output.fileName.endsWith('.js')) continue;
+        const result = await transform(output.code, {
+          loader: 'js',
+          target: 'es2022',
+          charset: 'utf8',
+          minifyWhitespace: true,
+          minifySyntax: true,
+          minifyIdentifiers: true,
+          legalComments: 'none',
+        });
+        output.code = result.code;
+      }
     },
   };
 }
@@ -37,15 +42,54 @@ function classifyShellChunk(id) {
     return 'ws-skills';
   }
   if (
-    norm.includes('/src/ReportsWorkspace') ||
     norm.includes('/src/ReportDesk') ||
     norm.includes('/src/report-editor') ||
+    norm.includes('/src/reports/editor/') ||
+    norm.includes('/src/reports/api/')
+  ) {
+    return 'ws-report-editor';
+  }
+  if (
+    norm.includes('/src/ReportsWorkspace') ||
     norm.includes('/src/reports/')
   ) {
     return 'ws-reports';
   }
+  if (
+    norm.includes('/src/FinGPTResearchPanel') ||
+    norm.includes('/src/FinGPTInteractiveChart') ||
+    norm.includes('/src/fingpt/panel/')
+  ) {
+    return 'ws-fingpt-panel';
+  }
+  if (
+    norm.includes('/src/FinGPTRichComposer') ||
+    norm.includes('/src/FinGPTPlanOutlineCard') ||
+    norm.includes('/src/fingpt/FinGPTComposer') ||
+    norm.includes('/src/fingpt/FinGPTCompareCard')
+  ) {
+    return 'ws-fingpt-composer';
+  }
+  if (
+    norm.includes('/src/FinGPTTerminal') ||
+    norm.includes('/src/fingpt/terminal/')
+  ) {
+    return 'ws-fingpt-terminal';
+  }
   if (norm.includes('/src/FinGPT') || norm.includes('/src/fingpt')) {
     return 'ws-fingpt';
+  }
+  if (
+    norm.includes('/src/IntelLegacyViews') ||
+    norm.includes('/src/intel/legacy/')
+  ) {
+    return 'ws-intel-legacy';
+  }
+  if (
+    norm.includes('/src/IntelResearchWorkspace') ||
+    norm.includes('/src/intel/research/')
+  ) {
+    return 'ws-intel-research';
   }
   if (
     norm.includes('/src/Intel') ||
@@ -56,27 +100,41 @@ function classifyShellChunk(id) {
     return 'ws-intel';
   }
   if (
+    norm.includes('/src/AssetF9View') ||
+    norm.includes('/src/asset-f9-')
+  ) {
+    return 'ws-assets-f9';
+  }
+  if (
     norm.includes('/src/Asset') ||
     norm.includes('/src/asset-') ||
     norm.includes('/src/assets/')
   ) {
     return 'ws-assets';
   }
+  if (norm.includes('/src/datahub-center/')) {
+    return 'ws-datahub';
+  }
   if (
     norm.includes('/src/SettingsWorkbench') ||
     norm.includes('/src/ExternalHarnessesSettings') ||
-    norm.includes('/src/settings/') ||
-    norm.includes('/src/datahub-center/')
+    norm.includes('/src/settings/')
   ) {
     return 'ws-settings';
   }
   if (
-    norm.includes('/src/Strategy') ||
-    norm.includes('/src/SimulationWorkspace') ||
-    norm.includes('/src/PitCockpitWorkspace') ||
     norm.includes('/src/rsi/') ||
     norm.includes('/src/ResearchRsi')
   ) {
+    return 'ws-rsi';
+  }
+  if (
+    norm.includes('/src/SimulationWorkspace') ||
+    norm.includes('/src/PitCockpitWorkspace')
+  ) {
+    return 'ws-simulation';
+  }
+  if (norm.includes('/src/Strategy')) {
     return 'ws-strategy';
   }
   if (
