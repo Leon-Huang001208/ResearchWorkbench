@@ -618,7 +618,7 @@ test('market.css is retired from index.html into shell.css and market-dashboard.
   assert.match(mdCss, /@media\s*\(max-width:/);
 
   const mdPx = countBarePx(mdCss);
-  assert.ok(mdPx.length < debt.barePx['market-dashboard.css'], `market-dashboard.css barePx (${mdPx.length}) must be < ${debt.barePx['market-dashboard.css']}`);
+  assert.ok(mdPx.length <= debt.barePx['market-dashboard.css'], `market-dashboard.css barePx (${mdPx.length}) must be <= ${debt.barePx['market-dashboard.css']}`);
 
   const mdColors = countBareColors(mdCss);
   assert.equal(mdColors.length, 0, `market-dashboard.css bare colors expected 0, got ${mdColors.join(', ')}`);

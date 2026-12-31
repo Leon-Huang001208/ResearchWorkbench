@@ -210,6 +210,50 @@ async def local_store_dataset_gaps(
     }
 
 
+@router.get("/data/local-store/datasets/{dataset_id}/preview")
+async def local_store_dataset_preview(
+    dataset_id: str,
+    request: Request,
+    limit: int = Query(default=10),
+) -> Any:
+    """Return a bounded read-only row preview for a `data_catalog`-whitelisted lake table."""
+    clamped_limit = max(1, min(int(limit), 20))
+    reader = _resolve_reader(request)
+    if reader is None or not callable(getattr(reader, "unified_lake_preview_table", None)):
+        return JSONResponse(
+            {"error": {"code": "lake_unavailable", "message": "统一数据湖当前不可用"}},
+            status_code=503,
+        )
+
+    try:
+        preview = await asyncio.to_thread(
+            reader.unified_lake_preview_table,
+            dataset_id,
+            limit=clamped_limit,
+        )
+    except LocalStoreError as exc:
+        log.warning("local_store_preview_error", dataset_id=dataset_id, code=exc.code)
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": exc.message}},
+            status_code=exc.status_code,
+        )
+
+    if preview is not None:
+        return preview
+
+    get_lake_ro = getattr(reader, "_get_lake_ro", None)
+    if callable(get_lake_ro) and await asyncio.to_thread(get_lake_ro) is None:
+        return JSONResponse(
+            {"error": {"code": "lake_unavailable", "message": "统一数据湖当前不可用"}},
+            status_code=503,
+        )
+
+    return JSONResponse(
+        {"error": {"code": "unknown_dataset", "message": "数据集不存在"}},
+        status_code=404,
+    )
+
+
 @router.post("/data/local-store/sync")
 async def trigger_local_store_sync(request: Request) -> Any:
     """Trigger bounded incremental sync to WorkDisk after explicit user action."""

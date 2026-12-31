@@ -279,3 +279,29 @@ def test_scoped_mappings_cover_all_direct_ast_test_importers() -> None:
         for src_path in matching_srcs:
             missing = [test for test in direct_importers(src_path) if test not in matched]
             assert missing == [], f"{prefix} ({src_path}) omitted direct importers: {missing}"
+
+
+@pytest.mark.parametrize(
+    ("src_path", "expected_test"),
+    [
+        ("app/research_web/pit_cockpit_queries.py", "tests/research_web/test_v3_pit_cockpit_ui.py"),
+        (
+            "app/research_web/pit_cockpit_backtest.py",
+            "tests/research_web/test_strategy_workspace_v2.py",
+        ),
+        ("app/research_web/service_lifecycle.py", "tests/research_web/test_api.py"),
+        (
+            "app/research_web/service_capabilities.py",
+            "tests/research_web/test_capabilities_admission.py",
+        ),
+    ],
+)
+def test_split_cockpit_and_service_modules_route_to_scoped(
+    src_path: str, expected_test: str
+) -> None:
+    decision = ci_scope.classify_scope([src_path], "pull_request")
+    assert decision.mode == "scoped"
+    assert decision.lanes == ("primary",)
+    assert expected_test in decision.targeted_tests
+    assert len(decision.targeted_tests) <= ci_scope.MAX_SCOPED_MODULES
+    assert decision.run_js is True

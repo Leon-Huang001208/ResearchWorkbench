@@ -24,12 +24,12 @@ from app.research_web.datahub.connections import (
 )
 from app.research_web.datahub.contracts import BusinessQuery
 from app.research_web.datahub.external_sources import EXTERNAL_SOURCES
+from app.research_web.datahub.ifind_client.exceptions import IFinDAuthError, IFinDRateLimitError
+from app.research_web.datahub.ifind_client.http_client import IFinDHTTPClient
 from app.research_web.datahub.probes import probe_source
 from app.research_web.main import create_app
 from app.research_web.service import ResearchService
 from app.research_web.store import Store
-from data_layer.adapters.ifind.exceptions import IFinDAuthError, IFinDRateLimitError
-from data_layer.adapters.ifind.http_client import IFinDHTTPClient
 
 
 @pytest.fixture(autouse=True)
@@ -63,7 +63,7 @@ class BlockPsycopg2:
         return None
 
 sys.meta_path.insert(0, BlockPsycopg2())
-import data_layer.adapters.ifind.http_client
+import app.research_web.datahub.ifind_client.http_client
 assert "data_layer.adapters.cninfo_adapter" not in sys.modules
 assert "data_layer.adapters.ifind.sdk_client" not in sys.modules
 """

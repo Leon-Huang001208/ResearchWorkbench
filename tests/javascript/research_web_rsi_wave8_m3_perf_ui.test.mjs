@@ -289,7 +289,13 @@ test('Wave 8 M3 Perf UI: built shell-dist bundles performance KPIs, annual table
     return;
   }
 
-  const bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf8');
+  let bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf8');
+  const chunksDir = path.join(path.dirname(SHELL_DIST_JS), 'chunks');
+  if (fs.existsSync(chunksDir)) {
+    for (const file of fs.readdirSync(chunksDir).sort()) {
+      if (file.endsWith('.js')) bundleJs += '\n' + fs.readFileSync(path.join(chunksDir, file), 'utf8');
+    }
+  }
   const bundleCss = fs.readFileSync(SHELL_DIST_CSS, 'utf8');
 
   assert.match(bundleJs, /理论净值走势/);

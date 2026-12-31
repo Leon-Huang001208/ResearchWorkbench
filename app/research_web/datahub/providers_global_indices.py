@@ -21,11 +21,22 @@ import httpx
 from core.observability import get_logger
 
 from ..market_indices import GLOBAL, GLOBAL_INDEXES, global_catalog
+from .provider_http import (
+    RetryPolicy,
+    TimeoutBudget,
+    async_request_with_retry,
+    build_httpx_client_kwargs,
+    sanitize_http_error,
+)
+from .providers import ProviderError
 
 log = get_logger(__name__)
 CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart/"
 MAX_BYTES = 1024 * 1024
 MAX_BARS = 160
+_GLOBAL_INDEX_RETRY_POLICY = RetryPolicy(max_attempts=2, base_delay=0.1, max_delay=0.5)
+_GLOBAL_INDEX_BUDGET_SECONDS = 60.0
+_GLOBAL_INDEX_ATTEMPT_TIMEOUT_SECONDS = 10.0
 TENCENT_BASE = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
 SINA_MACRO_BASE = "https://hq.sinajs.cn/list="
 SINA_MACRO_TAPE_SYMBOLS: tuple[str, ...] = ("hf_CHA50CFD", "fx_susdcnh", "hf_GC", "DINIW")
@@ -281,7 +292,50 @@ def parse_chart(payload, index_id, *, now=None, max_bars=MAX_BARS):
         raise GlobalIndexError("invalid_chart_schema") from exc
 
 
-async def fetch_single_global_index(client, semaphore, index_id):
+def _map_global_index_error(exc: BaseException) -> tuple[str, int | None]:
+    """Map GlobalIndexError / ProviderError / httpx exceptions into stable non-sensitive gap codes."""
+    if isinstance(exc, GlobalIndexError):
+        return exc.code, None
+    if isinstance(exc, ProviderError):
+        code = str(exc)
+        if code == "response_size_limit":
+            return "response_limit", None
+        if code in {"provider_timeout", "deadline"}:
+            return "source_timeout", None
+        if code == "vendor_unreachable":
+            return "source_connection_error", None
+        if code == "redirect_denied":
+            return "redirect_denied", None
+        status_map = {
+            "vendor_auth_failed": 401,
+            "vendor_permission_denied": 403,
+            "vendor_not_found": 404,
+            "vendor_rate_limited": 429,
+        }
+        if code in status_map:
+            return "source_http_error", status_map[code]
+        if code.startswith("http_") and code[5:].isdigit():
+            return "source_http_error", int(code[5:])
+        return "source_unavailable", None
+    if isinstance(exc, httpx.HTTPStatusError):
+        return "source_http_error", exc.response.status_code
+    if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        return "source_timeout", None
+    if isinstance(exc, httpx.ConnectError):
+        return "source_connection_error", None
+    if isinstance(exc, ValueError):
+        return "source_invalid_json", None
+    return "source_unavailable", None
+
+
+async def fetch_single_global_index(
+    client,
+    semaphore,
+    index_id,
+    *,
+    budget: TimeoutBudget | None = None,
+    policy: RetryPolicy | None = None,
+):
     """Fetch one native price index from Tencent across frozen or extended identities."""
     resolved = resolve_global_index_id(index_id) or index_id
     if resolved not in ALL_TENCENT_SYMBOLS:
@@ -290,46 +344,30 @@ async def fetch_single_global_index(client, semaphore, index_id):
     row = empty_row(resolved)
     row["source_symbol"] = symbol
     try:
-        async with (
-            semaphore,
-            client.stream(
+        async with semaphore:
+            response = await async_request_with_retry(
+                client,
                 "GET",
                 TENCENT_BASE,
                 params={"param": symbol + ",day,,,100"},
                 headers={"User-Agent": "Mozilla/5.0 ResearchWorkbench personal reference"},
-            ) as response,
-        ):
-            response.raise_for_status()
-            raw = bytearray()
-            async for chunk in response.aiter_bytes():
-                raw.extend(chunk)
-                if len(raw) > MAX_BYTES:
-                    raise GlobalIndexError("response_limit")
-        row = parse_tencent_chart(json.loads(raw), resolved)
+                policy=policy or _GLOBAL_INDEX_RETRY_POLICY,
+                budget=budget,
+                per_attempt_cap=_GLOBAL_INDEX_ATTEMPT_TIMEOUT_SECONDS,
+                max_bytes=MAX_BYTES,
+            )
+        row = parse_tencent_chart(json.loads(response.content), resolved)
     except asyncio.CancelledError:
         raise
-    except (httpx.HTTPError, GlobalIndexError, ValueError, TypeError) as exc:
-        code = (
-            exc.code
-            if isinstance(exc, GlobalIndexError)
-            else (
-                "source_http_error"
-                if isinstance(exc, httpx.HTTPStatusError)
-                else (
-                    "source_timeout"
-                    if isinstance(exc, httpx.TimeoutException)
-                    else (
-                        "source_connection_error"
-                        if isinstance(exc, httpx.ConnectError)
-                        else (
-                            "source_invalid_json"
-                            if isinstance(exc, ValueError)
-                            else "source_unavailable"
-                        )
-                    )
-                )
-            )
-        )
+    except (
+        ProviderError,
+        httpx.HTTPError,
+        GlobalIndexError,
+        TimeoutError,
+        ValueError,
+        TypeError,
+    ) as exc:
+        code, http_status = _map_global_index_error(exc)
         row["gaps"] = [
             {
                 "code": code,
@@ -337,9 +375,7 @@ async def fetch_single_global_index(client, semaphore, index_id):
                 "source_symbol": symbol,
                 "source_url": TENCENT_BASE,
                 "error_type": type(exc).__name__,
-                "http_status": (
-                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-                ),
+                "http_status": http_status,
             }
         ]
         log.warning("global_index_unavailable", index_id=resolved, code=code)
@@ -351,11 +387,14 @@ async def fetch_extended_global_indices(
     semaphore,
     *,
     index_ids=tuple(EXTENDED_TENCENT_SYMBOLS),
+    budget: TimeoutBudget | None = None,
 ):
     """Fetch extended native price indices (STAR_ALL / sh000680, HXC / us.HXC)."""
     started = datetime.now(UTC).isoformat(timespec="seconds")
     targets = tuple(resolve_global_index_id(item) or item for item in index_ids)
-    rows = await asyncio.gather(*(fetch_single_global_index(client, semaphore, i) for i in targets))
+    rows = await asyncio.gather(
+        *(fetch_single_global_index(client, semaphore, i, budget=budget) for i in targets)
+    )
     complete = all(not row["gaps"] for row in rows)
     return {
         "index_set": "global-extended-v1",
@@ -484,91 +523,40 @@ async def fetch_sina_macro_quotes(
     client,
     *,
     symbols: tuple[str, ...] = SINA_MACRO_TAPE_SYMBOLS,
+    budget: TimeoutBudget | None = None,
 ) -> list[dict]:
     """Bounded async fetch for FTSE A50, Offshore USD/CNH, COMEX Gold, and USD Index (DXY) via Sina."""
     url = SINA_MACRO_BASE + ",".join(symbols)
-    async with client.stream(
-        "GET",
-        url,
-        headers={
-            "Referer": "https://finance.sina.com.cn",
-            "User-Agent": "Mozilla/5.0 ResearchWorkbench personal reference",
-        },
-    ) as response:
-        response.raise_for_status()
-        raw = bytearray()
-        async for chunk in response.aiter_bytes():
-            raw.extend(chunk)
-            if len(raw) > MAX_BYTES:
-                raise GlobalIndexError("response_limit")
-    return parse_sina_macro_quotes(raw.decode("gbk", errors="replace"))
+    try:
+        response = await async_request_with_retry(
+            client,
+            "GET",
+            url,
+            headers={
+                "Referer": "https://finance.sina.com.cn",
+                "User-Agent": "Mozilla/5.0 ResearchWorkbench personal reference",
+            },
+            policy=_GLOBAL_INDEX_RETRY_POLICY,
+            budget=budget,
+            per_attempt_cap=_GLOBAL_INDEX_ATTEMPT_TIMEOUT_SECONDS,
+            max_bytes=MAX_BYTES,
+        )
+    except ProviderError as exc:
+        if str(exc) == "response_size_limit":
+            raise GlobalIndexError("response_limit") from None
+        raise
+    return parse_sina_macro_quotes(response.content.decode("gbk", errors="replace"))
 
 
-async def fetch_global_indices(client, semaphore):
+async def fetch_global_indices(client, semaphore, *, budget: TimeoutBudget | None = None):
     """One bounded Tencent native price-index request per fixed identity."""
     started = datetime.now(UTC).isoformat(timespec="seconds")
-
-    async def one(index_id):
-        symbol = TENCENT_SYMBOLS[index_id]
-        row = empty_row(index_id)
-        row["source_symbol"] = symbol
-        try:
-            async with (
-                semaphore,
-                client.stream(
-                    "GET",
-                    TENCENT_BASE,
-                    params={"param": symbol + ",day,,,100"},
-                    headers={"User-Agent": "Mozilla/5.0 ResearchWorkbench personal reference"},
-                ) as response,
-            ):
-                response.raise_for_status()
-                raw = bytearray()
-                async for chunk in response.aiter_bytes():
-                    raw.extend(chunk)
-                    if len(raw) > MAX_BYTES:
-                        raise GlobalIndexError("response_limit")
-            row = parse_tencent_chart(json.loads(raw), index_id)
-        except asyncio.CancelledError:
-            raise
-        except (httpx.HTTPError, GlobalIndexError, ValueError, TypeError) as exc:
-            code = (
-                exc.code
-                if isinstance(exc, GlobalIndexError)
-                else (
-                    "source_http_error"
-                    if isinstance(exc, httpx.HTTPStatusError)
-                    else (
-                        "source_timeout"
-                        if isinstance(exc, httpx.TimeoutException)
-                        else (
-                            "source_connection_error"
-                            if isinstance(exc, httpx.ConnectError)
-                            else (
-                                "source_invalid_json"
-                                if isinstance(exc, ValueError)
-                                else "source_unavailable"
-                            )
-                        )
-                    )
-                )
-            )
-            row["gaps"] = [
-                {
-                    "code": code,
-                    "provider": "tencent",
-                    "source_symbol": symbol,
-                    "source_url": TENCENT_BASE,
-                    "error_type": type(exc).__name__,
-                    "http_status": (
-                        exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-                    ),
-                }
-            ]
-            log.warning("global_index_unavailable", index_id=index_id, code=code)
-        return row
-
-    rows = await asyncio.gather(*(one(index_id) for index_id in GLOBAL_INDEXES))
+    rows = await asyncio.gather(
+        *(
+            fetch_single_global_index(client, semaphore, index_id, budget=budget)
+            for index_id in GLOBAL_INDEXES
+        )
+    )
     complete = all(not row["gaps"] for row in rows)
     log.info(
         "global_indices_read",
@@ -741,17 +729,20 @@ def parse_tencent_chart(payload, index_id, *, now=None):
 
 async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
     """DataHub BusinessQuery entry for global-v1 nine-index snapshots and bars."""
-    from .providers import ProviderError, Result
+    from .providers import Result
 
     result = Result(provider_id="global_indices", source_url="https://gu.qq.com/")
+    budget = TimeoutBudget(_GLOBAL_INDEX_BUDGET_SECONDS)
+    client_kwargs = build_httpx_client_kwargs(
+        timeout=_GLOBAL_INDEX_ATTEMPT_TIMEOUT_SECONDS,
+        transport=transport,
+        follow_redirects=False,
+        strip_proxy=True,
+    )
+    client_kwargs["timeout"] = httpx.Timeout(_GLOBAL_INDEX_ATTEMPT_TIMEOUT_SECONDS, connect=5)
     try:
-        async with asyncio.timeout(60):
-            async with httpx.AsyncClient(
-                transport=transport,
-                timeout=httpx.Timeout(10, connect=5),
-                follow_redirects=False,
-                trust_env=False,
-            ) as client:
+        async with asyncio.timeout(_GLOBAL_INDEX_BUDGET_SECONDS):
+            async with httpx.AsyncClient(**client_kwargs) as client:
                 if (
                     query.capability == "market_bars"
                     and query.parameters.get("asset_type") == "stock"
@@ -766,7 +757,9 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
                     target = str(query.parameters.get("index") or "").strip().upper()
                     sina_symbols = SINA_MACRO_SYMBOL_MAP.get(target, SINA_MACRO_TAPE_SYMBOLS)
                     result.source_url = SINA_MACRO_BASE + ",".join(sina_symbols)
-                    rows = await fetch_sina_macro_quotes(client, symbols=sina_symbols)
+                    rows = await fetch_sina_macro_quotes(
+                        client, symbols=sina_symbols, budget=budget
+                    )
                     if target:
                         rows = [
                             row for row in rows if str(row.get("index_id") or "").upper() == target
@@ -801,15 +794,17 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
                         client,
                         sem,
                         index_ids=tuple(ALL_TENCENT_SYMBOLS),
+                        budget=budget,
                     )
                 elif resolved_target in EXTENDED_INDEX_IDENTITIES:
                     payload = await fetch_extended_global_indices(
                         client,
                         sem,
                         index_ids=(resolved_target,),
+                        budget=budget,
                     )
                 else:
-                    payload = await fetch_global_indices(client, sem)
+                    payload = await fetch_global_indices(client, sem, budget=budget)
         rows = payload["rows"]
         if query.capability == "market_bars":
             target = query.parameters.get("asset")
@@ -877,7 +872,7 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
     except asyncio.CancelledError:
         raise
     except (ProviderError, TimeoutError, httpx.HTTPError, ValueError) as exc:
-        code = str(exc) if isinstance(exc, ProviderError) else "market_network_error"
+        code = str(exc) if isinstance(exc, ProviderError) else str(sanitize_http_error(exc))
         result.status = "failed"
         result.limitations = [code]
         log.warning("datahub_global_indices_failed", code=code)

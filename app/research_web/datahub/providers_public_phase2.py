@@ -17,9 +17,18 @@ import httpx
 from core.observability import get_logger
 
 from .external_sources import inventory_rows
+from .provider_http import (
+    RetryPolicy,
+    TimeoutBudget,
+    async_request_with_retry,
+    build_httpx_client_kwargs,
+    sanitize_http_error,
+)
 from .providers import MAX_RESPONSE_BYTES, MAX_ROWS, ProviderError, Result
 
 log = get_logger(__name__)
+_PHASE2_RETRY_POLICY = RetryPolicy(max_attempts=2, base_delay=0.1, max_delay=0.5)
+_PHASE2_OPTIONAL_QUOTE_POLICY = RetryPolicy(max_attempts=1, base_delay=0.0, max_delay=0.0)
 
 PHASE2_PUBLIC_SOURCES = frozenset(
     {
@@ -344,35 +353,41 @@ async def _fetch_global_commodity_spot(
     quote_raw: bytes | None = None
     limitations: list[str] = ["public_source_native_fields", "historical_pit_not_verified"]
 
+    budget = TimeoutBudget(REQUEST_TIMEOUT_SECONDS)
+    client_kwargs = build_httpx_client_kwargs(
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        transport=transport,
+        headers=SINA_REFERER_HEADERS,
+        follow_redirects=False,
+        strip_proxy=True,
+    )
     async with (
         asyncio.timeout(REQUEST_TIMEOUT_SECONDS),
-        httpx.AsyncClient(
-            transport=transport,
-            timeout=REQUEST_TIMEOUT_SECONDS,
-            trust_env=False,
-            follow_redirects=False,
-            headers=SINA_REFERER_HEADERS,
-        ) as client,
+        httpx.AsyncClient(**client_kwargs) as client,
     ):
-        daily_resp = await client.get(daily_url, params={"symbol": sina_sym})
-        if daily_resp.is_redirect:
-            raise ProviderError("redirect_denied")
-        if daily_resp.status_code != 200:
-            raise ProviderError(f"http_{daily_resp.status_code}")
+        daily_resp = await async_request_with_retry(
+            client,
+            "GET",
+            daily_url,
+            params={"symbol": sina_sym},
+            policy=_PHASE2_RETRY_POLICY,
+            budget=budget,
+            max_bytes=_MAX_SINA_DAILY_BYTES,
+        )
         daily_raw = daily_resp.content
-        if len(daily_raw) > _MAX_SINA_DAILY_BYTES:
-            raise ProviderError("response_size_limit")
 
         try:
-            q_resp = await client.get(quote_url)
-            if (
-                not q_resp.is_redirect
-                and q_resp.status_code == 200
-                and len(q_resp.content) <= MAX_RESPONSE_BYTES
-            ):
-                quote_raw = q_resp.content
-                quote_info = _parse_sina_hf_quote(quote_raw)
-        except (httpx.HTTPError, TimeoutError, ValueError):
+            q_resp = await async_request_with_retry(
+                client,
+                "GET",
+                quote_url,
+                policy=_PHASE2_OPTIONAL_QUOTE_POLICY,
+                budget=budget,
+                max_bytes=MAX_RESPONSE_BYTES,
+            )
+            quote_raw = q_resp.content
+            quote_info = _parse_sina_hf_quote(quote_raw)
+        except (ProviderError, httpx.HTTPError, TimeoutError, ValueError):
             limitations.append("realtime_quote_unavailable")
 
     raw_items = _parse_sina_daily_jsonp(daily_raw)
@@ -691,24 +706,28 @@ async def fetch(
         validate_public_https_url(url)
         result.source_url = url
 
+        budget = TimeoutBudget(REQUEST_TIMEOUT_SECONDS)
+        client_kwargs = build_httpx_client_kwargs(
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            transport=transport,
+            headers=headers,
+            follow_redirects=False,
+            strip_proxy=True,
+        )
         async with (
             asyncio.timeout(REQUEST_TIMEOUT_SECONDS),
-            httpx.AsyncClient(
-                transport=transport,
-                timeout=REQUEST_TIMEOUT_SECONDS,
-                trust_env=False,
-                follow_redirects=False,
-                headers=headers,
-            ) as client,
+            httpx.AsyncClient(**client_kwargs) as client,
         ):
-            response = await client.get(url, params=query_params)
-            if response.is_redirect:
-                raise ProviderError("redirect_denied")
-            if response.status_code != 200:
-                raise ProviderError(f"http_{response.status_code}")
+            response = await async_request_with_retry(
+                client,
+                "GET",
+                url,
+                params=query_params,
+                policy=_PHASE2_RETRY_POLICY,
+                budget=budget,
+                max_bytes=MAX_RESPONSE_BYTES,
+            )
             raw = response.content
-            if len(raw) > MAX_RESPONSE_BYTES:
-                raise ProviderError("response_size_limit")
 
         result.raw = [raw]
         result.raw_bytes = len(raw)
@@ -776,7 +795,15 @@ async def fetch(
         log.info("phase2_public_query_cancelled", source=source)
         raise
     except (ProviderError, httpx.HTTPError, TimeoutError, ValueError, TypeError) as exc:
-        code = str(exc) if isinstance(exc, ProviderError) else "public_source_request_failed"
+        code = (
+            str(exc)
+            if isinstance(exc, ProviderError)
+            else (
+                str(sanitize_http_error(exc))
+                if isinstance(exc, (httpx.HTTPError, TimeoutError))
+                else "public_source_request_failed"
+            )
+        )
         result.status = "failed"
         result.limitations.append(code)
         log.warning(

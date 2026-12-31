@@ -2099,3 +2099,131 @@ def test_resident_local_data_read_persists_plist_runtime_and_cli(
     assert p_default.local_data_read is None
     assert p_on.local_data_read is True
     assert p_off.local_data_read is False
+
+
+def test_shell_node_modules_cache_reuses_matching_lock_isolates_cache_and_falls_back(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    node_version = "v24.19.0"
+
+    def _make_slot(name: str, lock_body: str) -> Path:
+        slot = tmp_path / name
+        ui = slot / "app" / "research_web" / "ui_frontend"
+        ui.mkdir(parents=True)
+        (ui / "package.json").write_text('{"name":"shell-ui"}\n', encoding="utf-8")
+        (ui / "package-lock.json").write_text(lock_body, encoding="utf-8")
+        return slot
+
+    class _StubShellInstaller:
+        def __init__(
+            self,
+            slot: Path,
+            *,
+            mutate_workspace_nm: bool = False,
+            fail_first_build_if_cached: bool = False,
+        ) -> None:
+            self.slot = slot
+            self.mutate_workspace_nm = mutate_workspace_nm
+            self.fail_first_build_if_cached = fail_first_build_if_cached
+            self.ci_calls = 0
+            self.build_calls = 0
+            self.seen_markers: list[str] = []
+
+        def _run_checked(
+            self,
+            command: list[str],
+            *,
+            cwd: Path,
+            failure_code: str,
+            timeout: int,
+            environment: dict[str, str] | None = None,
+        ) -> None:
+            del timeout, environment
+            if failure_code == "shell_dependency_install_failed":
+                self.ci_calls += 1
+                nm = cwd / "node_modules" / "demo-pkg"
+                nm.mkdir(parents=True, exist_ok=True)
+                (nm / "marker.txt").write_text(f"fresh-install-{self.ci_calls}", encoding="utf-8")
+                return
+            if failure_code == "shell_frontend_build_failed":
+                self.build_calls += 1
+                marker_path = cwd / "node_modules" / "demo-pkg" / "marker.txt"
+                marker = marker_path.read_text(encoding="utf-8")
+                self.seen_markers.append(marker)
+                if self.fail_first_build_if_cached and marker == "corrupted-cache":
+                    raise RuntimeError("shell_frontend_build_failed")
+                if self.mutate_workspace_nm:
+                    marker_path.write_text("workspace-mutated", encoding="utf-8")
+                return
+            raise AssertionError(f"unexpected failure_code={failure_code}")
+
+        def build_shell_assets(self) -> None:
+            source = self.slot / "app" / "research_web" / "ui_frontend"
+            workspace = self.slot / ".tmp-shell-ws"
+            workspace.mkdir(parents=True, exist_ok=True)
+            for name in ("package.json", "package-lock.json"):
+                (workspace / name).write_bytes((source / name).read_bytes())
+            self._run_checked(
+                ["node", "npm-cli.js", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+                cwd=workspace,
+                failure_code="shell_dependency_install_failed",
+                timeout=240,
+            )
+            self._run_checked(
+                ["node", "npm-cli.js", "--ignore-scripts", "run", "build"],
+                cwd=workspace,
+                failure_code="shell_frontend_build_failed",
+                timeout=180,
+            )
+
+    lock_v1 = '{"lockfileVersion": 3, "version": "1.0.0"}\n'
+    lock_v2 = '{"lockfileVersion": 3, "version": "2.0.0"}\n'
+    lock_v1_sha = hashlib.sha256(lock_v1.encode("utf-8")).hexdigest()
+    lock_v2_sha = hashlib.sha256(lock_v2.encode("utf-8")).hexdigest()
+
+    # 1. Cold miss: runs npm ci and populates isolated cache keyed by package-lock.json SHA-256
+    slot1 = _make_slot("slot-1", lock_v1)
+    inst1 = _StubShellInstaller(slot1)
+    reused1 = deploy._build_shell_assets_with_cache(home, slot1, inst1, node_version=node_version)
+    assert reused1 is False
+    assert inst1.ci_calls == 1 and inst1.build_calls == 1
+    cache_v1 = home / "runtime" / deploy.SHELL_NODE_MODULES_CACHE_DIR / lock_v1_sha
+    assert (cache_v1 / "node_modules" / "demo-pkg" / "marker.txt").read_text(
+        encoding="utf-8"
+    ) == "fresh-install-1"
+
+    # 2. Warm hit: skips npm ci, copies into workspace, and workspace mutation NEVER mutates shared cache
+    slot2 = _make_slot("slot-2", lock_v1)
+    inst2 = _StubShellInstaller(slot2, mutate_workspace_nm=True)
+    reused2 = deploy._build_shell_assets_with_cache(home, slot2, inst2, node_version=node_version)
+    assert reused2 is True
+    assert inst2.ci_calls == 0 and inst2.build_calls == 1
+    assert inst2.seen_markers == ["fresh-install-1"]
+    assert (cache_v1 / "node_modules" / "demo-pkg" / "marker.txt").read_text(
+        encoding="utf-8"
+    ) == "fresh-install-1"
+
+    # 3. Lockfile hash mismatch: misses v1 cache, runs npm ci, stores under v2 SHA-256
+    slot3 = _make_slot("slot-3", lock_v2)
+    inst3 = _StubShellInstaller(slot3)
+    reused3 = deploy._build_shell_assets_with_cache(home, slot3, inst3, node_version=node_version)
+    assert reused3 is False
+    assert inst3.ci_calls == 1 and inst3.build_calls == 1
+    cache_v2 = home / "runtime" / deploy.SHELL_NODE_MODULES_CACHE_DIR / lock_v2_sha
+    assert (cache_v2 / "node_modules" / "demo-pkg" / "marker.txt").is_file()
+
+    # 4. Corrupt cached node_modules causing build failure -> invalidates cache and falls back cleanly to npm ci
+    (cache_v1 / "node_modules" / "demo-pkg" / "marker.txt").write_text(
+        "corrupted-cache", encoding="utf-8"
+    )
+    slot4 = _make_slot("slot-4", lock_v1)
+    inst4 = _StubShellInstaller(slot4, fail_first_build_if_cached=True)
+    reused4 = deploy._build_shell_assets_with_cache(home, slot4, inst4, node_version=node_version)
+    assert reused4 is False
+    assert inst4.ci_calls == 1 and inst4.build_calls == 2
+    assert inst4.seen_markers == ["corrupted-cache", "fresh-install-1"]
+    assert (cache_v1 / "node_modules" / "demo-pkg" / "marker.txt").read_text(
+        encoding="utf-8"
+    ) == "fresh-install-1"

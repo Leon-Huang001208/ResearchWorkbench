@@ -8,6 +8,17 @@ import {
 
 const root = new URL('../../', import.meta.url);
 const read = (relPath) => fs.readFileSync(new URL(relPath, root), 'utf8');
+const readSkillsBundle = () => {
+  const skillsDir = new URL('app/research_web/ui_frontend/src/skills/', root);
+  const subFiles = fs.existsSync(skillsDir)
+    ? fs
+        .readdirSync(skillsDir)
+        .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))
+        .sort()
+        .map((f) => fs.readFileSync(new URL(f, skillsDir), 'utf8'))
+    : [];
+  return [read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx'), ...subFiles].join('\n');
+};
 
 function sampleCatalog() {
   return {
@@ -431,7 +442,7 @@ test('skill categories keep names and counts, favorites stay identifiable withou
 });
 
 test('SkillsWorkspace.tsx, ReportsWorkspace.tsx, and phase3-skills-reports.css satisfy Phase 3 security, leaf host, and token contracts', () => {
-  const skillsSrc = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
+  const skillsSrc = readSkillsBundle();
   const reportsSrc = read('app/research_web/ui_frontend/src/ReportsWorkspace.tsx');
   const reportsBundleSrc = [
     reportsSrc,
@@ -653,7 +664,7 @@ test('Gate 2 Shard 3 / Challenger repairs: route priority, MCP remote/artifacts,
   assert.equal(repModel.detail.runs[0].evidenceSummary.subagents[0].name, 'DataCollector');
 
   // 4. TSX source contracts for repaired Domain 3 surfaces
-  const skillsSrc = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
+  const skillsSrc = readSkillsBundle();
   const reportsSrc = [
     read('app/research_web/ui_frontend/src/ReportsWorkspace.tsx'),
     read('app/research_web/ui_frontend/src/ReportNavShell.tsx'),

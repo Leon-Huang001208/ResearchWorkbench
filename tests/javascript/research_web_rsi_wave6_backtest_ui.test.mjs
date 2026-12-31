@@ -285,7 +285,13 @@ test('Wave 6 M5 pure Chinese attribution labels, decision label formatting & UI 
 
 test('Wave 6 M5 built shell-dist bundles interactive equity chart, KPI strip & compact config bar', () => {
   if (process.env.RWB_REQUIRE_SHELL_DIST === '1' || fs.existsSync(SHELL_DIST_JS)) {
-    const js = fs.readFileSync(SHELL_DIST_JS, 'utf-8');
+    let js = fs.readFileSync(SHELL_DIST_JS, 'utf-8');
+    const chunksDir = path.join(path.dirname(SHELL_DIST_JS), 'chunks');
+    if (fs.existsSync(chunksDir)) {
+      for (const file of fs.readdirSync(chunksDir).sort()) {
+        if (file.endsWith('.js')) js += '\n' + fs.readFileSync(path.join(chunksDir, file), 'utf-8');
+      }
+    }
     const css = fs.readFileSync(SHELL_DIST_CSS, 'utf-8');
     assert.match(js, /净值走势对照/);
     assert.match(js, /归一化净值（基准 = 1\.00）/);

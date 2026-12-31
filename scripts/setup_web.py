@@ -29,10 +29,10 @@ if __package__ in {None, ""}:
 from app.research_web import RUNTIME_CONTRACT
 from app.research_web.shell_assets import (
     SHELL_ASSET_PATH,
-    SHELL_BUNDLE_FILES,
     SHELL_FRONTEND,
     SHELL_MANIFEST,
     shell_build_manifest,
+    shell_bundle_files,
     shell_source_files,
 )
 
@@ -982,8 +982,7 @@ class SetupWebInstaller:
                 failure_code="shell_frontend_build_failed",
             )
             try:
-                if {path.name for path in assets.iterdir()} != set(SHELL_BUNDLE_FILES):
-                    raise ValueError("shell_build_asset_set_invalid")
+                shell_bundle_files(assets, allow_manifest=False)
                 manifest = shell_build_manifest(workspace, assets)
                 if manifest != shell_build_manifest(source, assets):
                     raise ValueError("shell_source_changed")

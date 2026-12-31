@@ -1454,3 +1454,8 @@ Store 按账号在 `research_drafts` 下保存 `items` 和 `requests`。旧索�
 `event.kind=signal` 由服务端按 UTC 观察月确定策略月。真实运行使用上一个已结束的 UTC 月，样例首期对应获批快照末月。`signal.observation_month` 和 `signal.period` 分列这两个日期，`signal_window` 保存当期滚动窗口。缺数据时记录 `blocked` 和缺口，不产生信号事件。同月补齐后使用新的 `request_id` 重新核验并对账。不同月份使用不同的 `event_id`，过期信号不能发起新委托。
 
 `missing_periods`、`missing_days` 和 `missing_events` 分别记录遗漏的策略月、未完成对账的天数和缺少的必经事件。账户凭据缺失导致的 `blocked` 记录会保留首次中断时间。即使随后对账一致，该次运行也不能通过持续观察。结束时冻结观察区间，后到回执只用于善后。`sample_complete` 仅适用于样例，不能据此推断 `observation_complete`。
+
+## Wave 2 只读数据目录与本地湖预览端点（2026-12-31）
+
+- `GET /api/research/data/registry`（`app/research_web/datahub/routes.py`）：无密钥只读端点，返回 `core.asset_registry` 的资产家族 SSOT 摘要与核心基准指数目录（`benchmark_indices`），用于前端与诊断工具对齐权威资产注册表。
+- `GET /api/research/data/local-store/datasets/{dataset_id}/preview`（`app/research_web/local_store/routes.py`）：受限只读端点，支持 `limit`（默认 `10`，硬钳位 `1..20`），仅允许查询经 `data_catalog` 白名单登记的统一数据湖数据表样本行；数据湖不可用时返回 `503 lake_unavailable`，未登记数据集返回 `404 unknown_dataset`。

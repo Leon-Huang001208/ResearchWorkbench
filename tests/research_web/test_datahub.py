@@ -1645,3 +1645,217 @@ def test_datahub_conforms_to_host_protocol(hub_module, tmp_path: Path) -> None:
 
     hub = hub_module.DataHub(Store(tmp_path))
     assert isinstance(hub, DataHubHostProtocol)
+
+
+def test_data_registry_readonly_route_returns_ssot_summary_and_benchmarks() -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.research_web.datahub.routes import router as datahub_router
+    from core.asset_registry import CORE_BENCHMARK_INDICES, registry_summary
+
+    app = FastAPI()
+    app.include_router(datahub_router)
+    client = TestClient(app)
+
+    resp = client.get("/api/research/data/registry")
+    assert resp.status_code == 200
+    body = resp.json()
+    expected = registry_summary()
+    assert body["schema"] == expected["schema"]
+    assert body["asset_families_count"] == expected["asset_families_count"]
+    assert body["core_benchmark_indices_count"] == len(CORE_BENCHMARK_INDICES)
+    assert body["asset_families"] == expected["asset_families"]
+    assert len(body["benchmark_indices"]) == len(CORE_BENCHMARK_INDICES)
+    symbols = {item["symbol"] for item in body["benchmark_indices"]}
+    assert {"000300.SH", "SP500.GI", "HSI.HI"} <= symbols
+    # Ensure pure read-only response contains no secret or credential fields.
+    serialized = json.dumps(body, ensure_ascii=False).lower()
+    for forbidden in ("password", "api_key", "secret", "refresh_token", "rwb_pat_"):
+        assert forbidden not in serialized
+
+
+def test_bridge_protocol_envelopes_errors_and_proxy_helpers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.research_web.datahub import bridge_protocol as bp
+
+    # 1. Loopback endpoint validation
+    ep = bp.parse_loopback_endpoint("http://127.0.0.1:8088/", "Host.Local", "user-1")
+    assert ep is not None
+    assert ep.base_url == "http://127.0.0.1:8088"
+    assert ep.host == "host.local"
+    assert ep.port == 8088
+    assert ep.user_id == "user-1"
+    assert bp.parse_loopback_endpoint("https://127.0.0.1:8088", "h", "u") is None
+    assert bp.parse_loopback_endpoint("http://10.0.0.1:8088", "h", "u") is None
+    assert bp.parse_loopback_endpoint("http://127.0.0.1:8088/extra", "h", "u") is None
+
+    # 2. Query envelope build & validate round-trip
+    q_env = bp.build_query_envelope(
+        capability="market_bars",
+        source="akshare",
+        parameters={"asset": "600519.SH"},
+        job_id="job-1",
+    )
+    assert q_env["protocol"] == bp.BRIDGE_PROTOCOL_VERSION
+    assert q_env["job_id"] == "job-1"
+    validated_q = bp.validate_query_envelope(q_env)
+    assert validated_q["capability"] == "market_bars"
+    assert validated_q["source"] == "akshare"
+    assert validated_q["parameters"] == {"asset": "600519.SH"}
+
+    with pytest.raises(bp.BridgeProtocolError) as bad_q:
+        bp.build_query_envelope(capability="INVALID CAP", source="akshare")
+    assert bad_q.value.code == "invalid_bridge_query"
+    assert bad_q.value.status_code == 400
+
+    # 3. Result envelope build, validation, row limit & status enforcement
+    r_env = bp.build_result_envelope(
+        rows=[{"date": "2026-12-18", "close": 1500.0}],
+        provider_id="akshare",
+        source_url="bridge://akshare/market_bars",
+        job_id="job-1",
+    )
+    assert r_env["ok"] is True
+    decoded = bp.validate_result_envelope(
+        r_env, default_source="akshare", default_capability="market_bars"
+    )
+    assert decoded["status"] == "complete"
+    assert decoded["provider_total"] == 1
+    assert decoded["metadata"]["via_local_data_bridge"] is True
+    assert "close" in decoded["fields"]
+
+    with pytest.raises(bp.BridgeProtocolError) as row_err:
+        bp.validate_result_envelope({"rows": [{"x": 1}, {"x": 2}]}, max_rows=1)
+    assert row_err.value.code == "row_limit"
+    assert row_err.value.status_code == 413
+
+    with pytest.raises(bp.BridgeProtocolError) as status_err:
+        bp.validate_result_envelope({"rows": [], "status": "snapshot"}, allow_snapshot=False)
+    assert status_err.value.code == "local_data_bridge_invalid_response"
+    assert status_err.value.status_code == 502
+
+    # 4. Sanitized error envelope & secret redaction
+    err_env = bp.make_error_envelope(
+        "local_data_bridge_timeout",
+        job_id="job-2",
+        detail="Authorization: Bearer super_secret_token_9999 and rwb_pat_abcdef123456",
+    )
+    assert err_env["ok"] is False
+    assert err_env["error"]["code"] == "local_data_bridge_timeout"
+    assert err_env["error"]["status"] == 504
+    assert "super_secret_token_9999" not in err_env["error"]["detail"]
+    assert "rwb_pat_abcdef123456" not in err_env["error"]["detail"]
+    assert "[REDACTED]" in err_env["error"]["detail"]
+
+    assert (
+        bp.extract_error_code_from_payload({"error": {"code": "local_data_bridge_offline"}})
+        == "local_data_bridge_offline"
+    )
+    assert (
+        bp.extract_error_code_from_payload({"error": {"code": "raw secret / leak!"}})
+        == "local_data_bridge_error"
+    )
+
+    # 5. Client metadata validators & status normalization
+    assert bp.validate_client_id("mac-mini-01") == "mac-mini-01"
+    assert bp.validate_sources(["wind", "akshare", "wind"]) == ("wind", "akshare")
+    assert bp.validate_platform("Darwin") == "darwin"
+    assert bp.validate_mode("Standalone") == "standalone"
+    assert bp.validate_device_role(None) == "data"
+    assert bp.parse_version_tuple("2.6") == (2, 6, 0)
+    assert bp.normalize_bridge_status(None)["connected"] is False
+
+    # 6. Proxy stripping & client kwargs helpers
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:7890")
+    stripped = bp.strip_bridge_proxy_env({"HTTP_PROXY": "http://127.0.0.1:7890", "KEEP": "1"})
+    assert stripped == {"KEEP": "1"}
+    with bp.bridge_no_proxy_env():
+        assert "HTTP_PROXY" not in os.environ
+    assert os.environ["HTTP_PROXY"] == "http://127.0.0.1:7890"
+    kwargs = bp.build_bridge_httpx_kwargs(timeout=5.0, strip_proxy=True)
+    assert kwargs["trust_env"] is False
+    assert kwargs["follow_redirects"] is False
+    opener = bp.build_bridge_urllib_opener(strip_proxy=True)
+    assert opener is not None
+
+
+@pytest.mark.asyncio
+async def test_phase2_and_global_indices_use_provider_http_retry_and_sanitize() -> None:
+    from app.research_web.datahub import providers_global_indices, providers_public_phase2
+    from app.research_web.datahub.contracts import BusinessQuery
+
+    # 1. providers_public_phase2 retries transient 503 via provider_http and succeeds
+    phase2_calls = 0
+
+    def phase2_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal phase2_calls
+        phase2_calls += 1
+        if phase2_calls == 1:
+            return httpx.Response(503, text="upstream busy")
+        return httpx.Response(200, json=[{"question": "Retry worked?"}])
+
+    res = await providers_public_phase2.fetch(
+        BusinessQuery(
+            capability="industry_alt_data",
+            source="ext_polymarket",
+            parameters={"dataset": "markets", "limit": 5},
+        ),
+        transport=httpx.MockTransport(phase2_handler),
+    )
+    assert res.status == "snapshot"
+    assert phase2_calls == 2
+    assert res.rows[0]["question"] == "Retry worked?"
+
+    # 2. providers_public_phase2 denies redirects cleanly
+    redir_res = await providers_public_phase2.fetch(
+        BusinessQuery(
+            capability="industry_alt_data",
+            source="ext_polymarket",
+            parameters={"dataset": "markets", "limit": 5},
+        ),
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(302, headers={"Location": "https://evil.example/"})
+        ),
+    )
+    assert redir_res.status == "failed"
+    assert "redirect_denied" in redir_res.limitations
+
+    # 3. providers_global_indices retries transient 503 via provider_http and succeeds
+    gi_calls = 0
+
+    def gi_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal gi_calls
+        gi_calls += 1
+        if gi_calls == 1:
+            return httpx.Response(503, text="transient")
+        sym = req.url.params["param"].split(",")[0]
+        qt = [""] * 33
+        qt[2:5] = [sym[2:], "1250.0", "1200.0"]
+        qt[30] = "20261218150000"
+        qt[31:33] = ["50.0", "4.17"]
+        bars = [
+            [
+                (date(2026, 11, 20) + timedelta(days=i)).isoformat(),
+                "1200",
+                "1200",
+                "1260",
+                "1190",
+                "100",
+            ]
+            for i in range(22)
+        ]
+        return httpx.Response(200, json={"code": 0, "data": {sym: {"qt": {sym: qt}, "day": bars}}})
+
+    gi_res = await providers_global_indices.fetch(
+        BusinessQuery(
+            capability="index_data",
+            source="global_indices",
+            parameters={"index": "STAR_ALL"},
+        ),
+        transport=httpx.MockTransport(gi_handler),
+    )
+    assert gi_calls == 2
+    assert gi_res.status == "complete"
+    assert gi_res.rows[0]["index_id"] == "STAR_ALL"

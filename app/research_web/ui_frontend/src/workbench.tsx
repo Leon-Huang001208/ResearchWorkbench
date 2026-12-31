@@ -1,47 +1,35 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { Field, GlassCard, Select } from './components';
+import { Field, GlassCard, Select, StateView } from './components';
 import { ContextPanel, type ContextPanelProps } from './ContextPanel';
 import { applyStartupDefaultHome } from './device-prefs';
 import { PrimaryRail, type PrimaryRailProps } from './PrimaryRail';
 import { SecondarySidebar, type SecondarySidebarProps } from './SecondarySidebar';
-import { AssetWorkspace } from './AssetWorkspace';
-import { AccountHistoryWorkspace } from './AccountHistoryWorkspace';
 import { FinGPTWorkspace } from './FinGPTWorkspace';
 import { HarnessBridgeWidget } from './HarnessBridgeWidget';
-import { IntelWorkspace } from './IntelWorkspace';
-import { LogicWorkspace, type LogicWorkspaceProps } from './LogicWorkspace';
-import { MarketWorkspace } from './MarketWorkspace';
-import { OperationsWorkspace } from './OperationsWorkspace';
 import { OverlaysHost } from './OverlaysHost';
-import { ProgressWorkspace } from './ProgressWorkspace';
-import { DeliveryCenter } from './DeliveryCenter';
-import { ReportsWorkspace } from './ReportsWorkspace';
-import { TodayWorkspace, type TodayWorkspaceProps } from './TodayWorkspace';
-import { TopicsWorkspace, type TopicsWorkspaceProps } from './TopicsWorkspace';
-import { SettingsWorkbench, type SettingsWorkbenchProps } from './SettingsWorkbench';
-import {
-  SimulationWorkspace,
-  type SimulationWorkspaceComponentProps,
-} from './SimulationWorkspace';
-import {
-  StrategyMacroWorkspace,
-  type StrategyMacroWorkspaceProps,
-} from './StrategyMacroWorkspace';
-import {
-  StrategyFrameworksWorkspace,
-  type StrategyFrameworksWorkspaceProps,
-} from './StrategyFrameworksWorkspace';
-import {
-  StrategyJournalWorkspace,
-  type StrategyJournalWorkspaceProps,
-} from './StrategyJournalWorkspace';
-import {
-  StrategyEtfSimWorkspace,
-  type StrategyEtfSimWorkspaceProps,
-} from './StrategyEtfSimWorkspace';
-import { SkillsWorkspace, type SkillsWorkspaceComponentProps } from './SkillsWorkspace';
+import type { DeliveryCenter } from './DeliveryCenter';
+import type { LogicWorkspaceProps } from './LogicWorkspace';
+import type { TodayWorkspaceProps } from './TodayWorkspace';
+import type { TopicsWorkspaceProps } from './TopicsWorkspace';
+import type { SettingsWorkbenchProps } from './SettingsWorkbench';
+import type { SimulationWorkspaceComponentProps } from './SimulationWorkspace';
+import type { StrategyMacroWorkspaceProps } from './StrategyMacroWorkspace';
+import type { StrategyFrameworksWorkspaceProps } from './StrategyFrameworksWorkspace';
+import type { StrategyJournalWorkspaceProps } from './StrategyJournalWorkspace';
+import type { StrategyEtfSimWorkspaceProps } from './StrategyEtfSimWorkspace';
+import type { SkillsWorkspaceComponentProps } from './SkillsWorkspace';
 import type {
   AccountHistoryWorkspaceProps,
   AssetWorkspaceProps,
@@ -56,34 +44,172 @@ import type {
 } from './workspace-types';
 import { Topbar, type SearchResultsModel, type TopbarProps } from './Topbar';
 
-// Render-boundary memo wrappers: shell_assets.py enforces a strict 3-file allowlist
-// (shell.js, shell.css, THIRD_PARTY_LICENSES.md + build.json), so dynamic Vite JS chunks
-// cannot be emitted. These memo boundaries isolate heavy workspaces from frequent topbar
-// and shell chrome updates (e.g. paintTopbar search/status ticks).
+// Route-level lazy loading + render-boundary memo wrappers: shell_assets.py validates
+// SHA-256-pinned `chunks/*.js` alongside `shell.js`/`shell.css`, so heavy workspaces are
+// split into dedicated route chunks and isolated from frequent topbar/chrome updates.
 const MemoTopbar = memo(Topbar);
 const MemoPrimaryRail = memo(PrimaryRail);
 const MemoSecondarySidebar = memo(SecondarySidebar);
 const MemoContextPanel = memo(ContextPanel);
 const MemoOverlaysHost = memo(OverlaysHost);
 const MemoHarnessBridgeWidget = memo(HarnessBridgeWidget);
-const MemoSettingsWorkbench = memo(SettingsWorkbench);
-const MemoMarketWorkspace = memo(MarketWorkspace);
-const MemoAssetWorkspace = memo(AssetWorkspace);
-const MemoIntelWorkspace = memo(IntelWorkspace);
-const MemoLogicWorkspace = memo(LogicWorkspace);
-const MemoStrategyMacroWorkspace = memo(StrategyMacroWorkspace);
-const MemoStrategyFrameworksWorkspace = memo(StrategyFrameworksWorkspace);
-const MemoStrategyJournalWorkspace = memo(StrategyJournalWorkspace);
-const MemoStrategyEtfSimWorkspace = memo(StrategyEtfSimWorkspace);
-const MemoSimulationWorkspace = memo(SimulationWorkspace);
-const MemoSkillsWorkspace = memo(SkillsWorkspace);
-const MemoDeliveryCenter = memo(DeliveryCenter);
-const MemoReportsWorkspace = memo(ReportsWorkspace);
-const MemoTopicsWorkspace = memo(TopicsWorkspace);
-const MemoOperationsWorkspace = memo(OperationsWorkspace);
-const MemoProgressWorkspace = memo(ProgressWorkspace);
-const MemoAccountHistoryWorkspace = memo(AccountHistoryWorkspace);
-const MemoTodayWorkspace = memo(TodayWorkspace);
+
+type LazyWorkspaceEntry<C extends ComponentType<any>> = {
+  Component: C;
+  isResolved: () => boolean;
+  preload: () => Promise<unknown>;
+  subscribe: (listener: () => void) => () => void;
+};
+
+function createLazyWorkspace<C extends ComponentType<any>>(
+  loader: () => Promise<{ default: C }>,
+): LazyWorkspaceEntry<C> {
+  let resolved: C | null = null;
+  let inflight: Promise<{ default: C }> | null = null;
+  const listeners = new Set<() => void>();
+  const load = () => {
+    if (!inflight) {
+      inflight = loader().then((mod) => {
+        resolved = memo(mod.default) as unknown as C;
+        for (const notify of [...listeners]) {
+          try {
+            notify();
+          } catch {
+            /* ignore listener errors after host teardown */
+          }
+        }
+        listeners.clear();
+        return mod;
+      });
+    }
+    return inflight;
+  };
+  const LazyInner = lazy(load);
+  function LazyWorkspaceBoundary(props: Record<string, unknown>) {
+    if (resolved) {
+      const Comp = resolved as ComponentType<Record<string, unknown>>;
+      return <Comp {...props} />;
+    }
+    const Inner = LazyInner as unknown as ComponentType<Record<string, unknown>>;
+    return <Inner {...props} />;
+  }
+  return {
+    Component: LazyWorkspaceBoundary as unknown as C,
+    isResolved: () => resolved !== null,
+    preload: load,
+    subscribe(listener: () => void) {
+      if (resolved) return () => {};
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+const LazySettingsWorkbench = createLazyWorkspace(() =>
+  import('./SettingsWorkbench').then((m) => ({ default: m.SettingsWorkbench })),
+);
+const LazyMarketWorkspace = createLazyWorkspace(() =>
+  import('./MarketWorkspace').then((m) => ({ default: m.MarketWorkspace })),
+);
+const LazyAssetWorkspace = createLazyWorkspace(() =>
+  import('./AssetWorkspace').then((m) => ({ default: m.AssetWorkspace })),
+);
+const LazyIntelWorkspace = createLazyWorkspace(() =>
+  import('./IntelWorkspace').then((m) => ({ default: m.IntelWorkspace })),
+);
+const LazyLogicWorkspace = createLazyWorkspace(() =>
+  import('./LogicWorkspace').then((m) => ({ default: m.LogicWorkspace })),
+);
+const LazyStrategyMacroWorkspace = createLazyWorkspace(() =>
+  import('./StrategyMacroWorkspace').then((m) => ({ default: m.StrategyMacroWorkspace })),
+);
+const LazyStrategyFrameworksWorkspace = createLazyWorkspace(() =>
+  import('./StrategyFrameworksWorkspace').then((m) => ({ default: m.StrategyFrameworksWorkspace })),
+);
+const LazyStrategyJournalWorkspace = createLazyWorkspace(() =>
+  import('./StrategyJournalWorkspace').then((m) => ({ default: m.StrategyJournalWorkspace })),
+);
+const LazyStrategyEtfSimWorkspace = createLazyWorkspace(() =>
+  import('./StrategyEtfSimWorkspace').then((m) => ({ default: m.StrategyEtfSimWorkspace })),
+);
+const LazySimulationWorkspace = createLazyWorkspace(() =>
+  import('./SimulationWorkspace').then((m) => ({ default: m.SimulationWorkspace })),
+);
+const LazySkillsWorkspace = createLazyWorkspace(() =>
+  import('./SkillsWorkspace').then((m) => ({ default: m.SkillsWorkspace })),
+);
+const LazyDeliveryCenter = createLazyWorkspace(() =>
+  import('./DeliveryCenter').then((m) => ({ default: m.DeliveryCenter })),
+);
+const LazyReportsWorkspace = createLazyWorkspace(() =>
+  import('./ReportsWorkspace').then((m) => ({ default: m.ReportsWorkspace })),
+);
+// Warm the Reports route boundary handle after module load (ws-reports is already a
+// dedicated verified chunk in shell-dist/chunks/) so short-flush cold renders commit
+// ReportDesk's initial periods fetch without an extra suspend-fallback tick.
+void LazyReportsWorkspace.preload();
+const LazyTopicsWorkspace = createLazyWorkspace(() =>
+  import('./TopicsWorkspace').then((m) => ({ default: m.TopicsWorkspace })),
+);
+const LazyOperationsWorkspace = createLazyWorkspace(() =>
+  import('./OperationsWorkspace').then((m) => ({ default: m.OperationsWorkspace })),
+);
+const LazyProgressWorkspace = createLazyWorkspace(() =>
+  import('./ProgressWorkspace').then((m) => ({ default: m.ProgressWorkspace })),
+);
+const LazyAccountHistoryWorkspace = createLazyWorkspace(() =>
+  import('./AccountHistoryWorkspace').then((m) => ({ default: m.AccountHistoryWorkspace })),
+);
+const LazyTodayWorkspace = createLazyWorkspace(() =>
+  import('./TodayWorkspace').then((m) => ({ default: m.TodayWorkspace })),
+);
+
+const MemoSettingsWorkbench = LazySettingsWorkbench.Component;
+const MemoMarketWorkspace = LazyMarketWorkspace.Component;
+const MemoAssetWorkspace = LazyAssetWorkspace.Component;
+const MemoIntelWorkspace = LazyIntelWorkspace.Component;
+const MemoLogicWorkspace = LazyLogicWorkspace.Component;
+const MemoStrategyMacroWorkspace = LazyStrategyMacroWorkspace.Component;
+const MemoStrategyFrameworksWorkspace = LazyStrategyFrameworksWorkspace.Component;
+const MemoStrategyJournalWorkspace = LazyStrategyJournalWorkspace.Component;
+const MemoStrategyEtfSimWorkspace = LazyStrategyEtfSimWorkspace.Component;
+const MemoSimulationWorkspace = LazySimulationWorkspace.Component;
+const MemoSkillsWorkspace = LazySkillsWorkspace.Component;
+const MemoDeliveryCenter = LazyDeliveryCenter.Component;
+const MemoReportsWorkspace = LazyReportsWorkspace.Component;
+const MemoTopicsWorkspace = LazyTopicsWorkspace.Component;
+const MemoOperationsWorkspace = LazyOperationsWorkspace.Component;
+const MemoProgressWorkspace = LazyProgressWorkspace.Component;
+const MemoAccountHistoryWorkspace = LazyAccountHistoryWorkspace.Component;
+const MemoTodayWorkspace = LazyTodayWorkspace.Component;
+
+function LazyRouteHost({
+  entry,
+  render,
+}: {
+  entry: LazyWorkspaceEntry<any> | null;
+  render: () => ReactNode;
+}) {
+  const [, setTick] = useState(0);
+  useLayoutEffect(() => {
+    if (!entry || entry.isResolved()) return;
+    return entry.subscribe(() => {
+      try {
+        flushSync(() => setTick((tick) => tick + 1));
+        flushSync(() => {});
+      } catch {
+        /* ignore if host DOM was torn down before chunk resolved */
+      }
+    });
+  }, [entry]);
+  return <Suspense fallback={<WorkspaceRouteFallback />}>{render()}</Suspense>;
+}
+
+function WorkspaceRouteFallback() {
+  return <StateView variant="loading" layout="cards" title="加载工作区" />;
+}
 
 const EMPTY_NOTICES: WorkspaceNotice[] = [];
 
@@ -451,7 +577,7 @@ function Workbench({
     terminalTabs: ['references'], selectedTab: 'references', panelHtml: '', showLauncher: !fingpt?.sessionId,
   } : null);
   const hideLeft = researchHistory && !historyMobile && historyCollapsed;
-  const nonSettingsMain = useMemo(() => (reactFinGPT && fingpt ? (
+  const renderNonSettingsMain = () => (reactFinGPT && fingpt ? (
     <div className="page-content" key="rwb-fingpt-page">
       <FinGPTWorkspace {...fingpt} historyDrawer={historyDrawer} workNotesOpen={contextProps?.selectedTab === 'workNotes'} referenceHost={referenceHost} requestedResearchTab={requestedResearchTab} researchSpaceOpen={topbarProps.contextOpen} notices={mergeWorkspaceNotices(notices, fingpt.notices)} />
     </div>
@@ -542,13 +668,52 @@ function Workbench({
       ref={content}
       key={preserveFinGPT ? 'rwb-native-fingpt' : 'rwb-legacy-page'}
     />
-  )), [
+  ));
+  const nonSettingsMain = useMemo(renderNonSettingsMain, [
     reactFinGPT, fingpt, historyDrawer, contextProps?.selectedTab, referenceHost,
     requestedResearchTab, topbarProps.contextOpen, notices, market, assets, intel,
     logic, strategyMacro, strategyFrameworks, strategyJournal, strategyEtf,
     simulation, skills, delivery, reports, topics, operations, progress,
     accountHistory, isTodayView, today, rail.account?.username, preserveFinGPT,
   ]);
+
+  const activeMainLazyEntry: LazyWorkspaceEntry<any> | null = reactFinGPT
+    ? null
+    : market
+      ? LazyMarketWorkspace
+      : assets
+        ? LazyAssetWorkspace
+        : intel
+          ? LazyIntelWorkspace
+          : logic
+            ? LazyLogicWorkspace
+            : strategyMacro
+              ? LazyStrategyMacroWorkspace
+              : strategyFrameworks
+                ? LazyStrategyFrameworksWorkspace
+                : strategyJournal
+                  ? LazyStrategyJournalWorkspace
+                  : strategyEtf
+                    ? LazyStrategyEtfSimWorkspace
+                    : simulation
+                      ? LazySimulationWorkspace
+                      : skills
+                        ? LazySkillsWorkspace
+                        : delivery
+                          ? LazyDeliveryCenter
+                          : reports
+                            ? LazyReportsWorkspace
+                            : topics
+                              ? LazyTopicsWorkspace
+                              : operations
+                                ? LazyOperationsWorkspace
+                                : progress
+                                  ? LazyProgressWorkspace
+                                  : accountHistory
+                                    ? LazyAccountHistoryWorkspace
+                                    : isTodayView
+                                      ? LazyTodayWorkspace
+                                      : null;
 
   const lastBackgroundRef = useRef<{
     className: string;
@@ -625,11 +790,19 @@ function Workbench({
           ) : null}
         </div>
         <main id="main" tabIndex={-1}>
-          {settings ? (lastBackgroundRef.current?.main ?? null) : nonSettingsMain}
+          <LazyRouteHost
+            entry={settings ? null : activeMainLazyEntry}
+            render={() =>
+              settings ? (lastBackgroundRef.current?.main ?? null) : renderNonSettingsMain()
+            }
+          />
           {settings ? (
             <div className="page-content rwb-settings-modal-host" key="rwb-settings-page">
               {noticesHtml ? <LegacyMarkup markup={noticesHtml} /> : null}
-              <MemoSettingsWorkbench {...settings} />
+              <LazyRouteHost
+                entry={LazySettingsWorkbench}
+                render={() => <MemoSettingsWorkbench {...settings} />}
+              />
             </div>
           ) : null}
         </main>

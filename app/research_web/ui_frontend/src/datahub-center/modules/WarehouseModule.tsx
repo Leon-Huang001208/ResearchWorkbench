@@ -1,11 +1,55 @@
-import { memo } from 'react';
-import { Badge, CopyableCode, StateView, StatusBanner } from '../../components';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { Badge, Button, CopyableCode, StateView, StatusBanner } from '../../components';
+import { ShellIcon } from '../../icons';
 import { formatBytesCompact } from '../model';
 import type { LocalStoreStatusData, WarehouseStatusData } from '../types';
+
+export interface WarehouseDatasetPreviewData {
+  dataset_id: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  total_count: number;
+  sampled_count: number;
+}
 
 export interface WarehouseModuleProps {
   warehouse: WarehouseStatusData | null;
   localStore: LocalStoreStatusData | null;
+  fetcher?: typeof fetch;
+}
+
+const PREVIEW_ROW_LIMIT = 10;
+
+function formatPreviewCellValue(val: unknown): { text: string; isNum: boolean } {
+  if (val === null || val === undefined || val === '') {
+    return { text: '--', isNum: false };
+  }
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return { text: '--', isNum: true };
+    return { text: String(val), isNum: true };
+  }
+  if (typeof val === 'boolean') {
+    return { text: val ? 'true' : 'false', isNum: false };
+  }
+  if (typeof val === 'object') {
+    try {
+      return { text: JSON.stringify(val), isNum: false };
+    } catch {
+      return { text: String(val), isNum: false };
+    }
+  }
+  return { text: String(val), isNum: false };
+}
+
+function isPreviewColumnNumeric(col: string, rows: Record<string, unknown>[]): boolean {
+  let seen = 0;
+  for (const row of rows) {
+    const val = row?.[col];
+    if (val === null || val === undefined || val === '') continue;
+    seen += 1;
+    if (typeof val !== 'number') return false;
+  }
+  return seen > 0;
 }
 
 const COMPACT_CATEGORY_LABELS: Record<string, string> = {
@@ -58,7 +102,7 @@ function formatCompactSource(source: string): string {
   return source.replace(/^unified_lake\//i, 'lake/');
 }
 
-function WarehouseModuleImpl({ warehouse, localStore }: WarehouseModuleProps) {
+function WarehouseModuleImpl({ warehouse, localStore, fetcher }: WarehouseModuleProps) {
   const datasets = localStore?.datasets || [];
   const watermarks = localStore?.watermarks || [];
   const disk = localStore?.disk_usage || {};
@@ -70,6 +114,117 @@ function WarehouseModuleImpl({ warehouse, localStore }: WarehouseModuleProps) {
     : [];
 
   const isUnifiedLake = localStore?.storage_backend === 'option_a_unified_lake';
+
+  const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(null);
+  const [previewData, setPreviewData] = useState<WarehouseDatasetPreviewData | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const loadPreview = useCallback(
+    async (datasetId: string) => {
+      abortRef.current?.abort();
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      abortRef.current = controller;
+
+      const resolvedFetch =
+        fetcher || (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null);
+      if (!resolvedFetch) {
+        setPreviewData(null);
+        setPreviewLoading(false);
+        setPreviewError('当前环境不支持样本预览请求。');
+        return;
+      }
+
+      setPreviewLoading(true);
+      setPreviewError(null);
+      try {
+        const url = `/api/research/data/local-store/datasets/${encodeURIComponent(datasetId)}/preview?limit=${PREVIEW_ROW_LIMIT}`;
+        const res = await resolvedFetch(url, {
+          method: 'GET',
+          signal: controller?.signal,
+        });
+        if (controller?.signal.aborted) return;
+        let body: Record<string, unknown> | null = null;
+        try {
+          body = (await res.json()) as Record<string, unknown>;
+        } catch {
+          body = null;
+        }
+        if (controller?.signal.aborted) return;
+        if (!res.ok) {
+          const errObj = body && typeof body.error === 'object' && body.error ? (body.error as Record<string, unknown>) : null;
+          const code = typeof errObj?.code === 'string' ? errObj.code : '';
+          const msg = typeof errObj?.message === 'string' ? errObj.message : '';
+          if (res.status === 404 || code === 'unknown_dataset') {
+            setPreviewError(msg || `数据集 ${datasetId} 未在目录中注册或尚无落库表。`);
+          } else if (res.status === 503 || code === 'lake_unavailable') {
+            setPreviewError(msg || '本地数据湖暂不可用，请确认存储卷挂载后再试。');
+          } else {
+            setPreviewError(msg || `预览接口返回异常（HTTP ${res.status}）。`);
+          }
+          setPreviewData(null);
+          return;
+        }
+        const columns = Array.isArray(body?.columns)
+          ? body.columns.map((c) => String(c))
+          : [];
+        const rows = Array.isArray(body?.rows)
+          ? (body.rows as Record<string, unknown>[]).slice(0, PREVIEW_ROW_LIMIT)
+          : [];
+        const totalCount = typeof body?.total_count === 'number' ? body.total_count : rows.length;
+        const sampledCount = typeof body?.sampled_count === 'number' ? body.sampled_count : rows.length;
+        setPreviewData({
+          dataset_id: typeof body?.dataset_id === 'string' ? body.dataset_id : datasetId,
+          columns,
+          rows,
+          total_count: totalCount,
+          sampled_count: sampledCount,
+        });
+      } catch (err) {
+        if (controller?.signal.aborted) return;
+        if (err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError') return;
+        setPreviewData(null);
+        setPreviewError('样本预览接口暂不可用，请稍后重试。');
+      } finally {
+        if (!controller?.signal.aborted) {
+          setPreviewLoading(false);
+        }
+      }
+    },
+    [fetcher],
+  );
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const handleToggleDatasetPreview = useCallback(
+    (datasetId: string) => {
+      if (selectedDatasetId === datasetId) {
+        abortRef.current?.abort();
+        setSelectedDatasetId(null);
+        setPreviewData(null);
+        setPreviewError(null);
+        setPreviewLoading(false);
+        return;
+      }
+      setSelectedDatasetId(datasetId);
+      setPreviewData(null);
+      void loadPreview(datasetId);
+    },
+    [loadPreview, selectedDatasetId],
+  );
+
+  const handleClosePreview = useCallback(() => {
+    abortRef.current?.abort();
+    setSelectedDatasetId(null);
+    setPreviewData(null);
+    setPreviewError(null);
+    setPreviewLoading(false);
+  }, []);
 
   const watermarkMap = new Map<
     string,
@@ -327,10 +482,29 @@ function WarehouseModuleImpl({ warehouse, localStore }: WarehouseModuleProps) {
                   const rangeText =
                     wm && (wm.start !== '--' || wm.end !== '--') ? `${wm.start} ~ ${wm.end}` : '--';
                   const countText = wm && wm.count > 0 ? wm.count.toLocaleString() : '--';
+                  const isSelected = selectedDatasetId === ds.dataset_id;
                   return (
-                    <tr key={ds.dataset_id} data-warehouse-dataset={ds.dataset_id}>
-                      <td className="rwb-dhc-mono rwb-dhc-ellipsis" data-tooltip={ds.dataset_id}>
-                        {ds.dataset_id}
+                    <tr
+                      key={ds.dataset_id}
+                      className={`rwb-dhc-wh-row-clickable${isSelected ? ' is-selected' : ''}`}
+                      data-warehouse-dataset={ds.dataset_id}
+                      aria-expanded={isSelected}
+                      tabIndex={0}
+                      onClick={() => handleToggleDatasetPreview(ds.dataset_id)}
+                      onKeyDown={(ev) => {
+                        if (ev.key === 'Enter' || ev.key === ' ') {
+                          ev.preventDefault();
+                          handleToggleDatasetPreview(ds.dataset_id);
+                        }
+                      }}
+                    >
+                      <td className="rwb-dhc-mono rwb-dhc-ellipsis" data-tooltip={`${ds.dataset_id}（点击查看前 10 行抽样预览）`}>
+                        <span className="rwb-dhc-wh-id-cell">
+                          <span className="rwb-dhc-wh-id-chevron" aria-hidden="true">
+                            <ShellIcon name={isSelected ? 'chevronDown' : 'chevronRight'} />
+                          </span>
+                          <span className="rwb-dhc-ellipsis">{ds.dataset_id}</span>
+                        </span>
                       </td>
                       <td className="rwb-dhc-wh-spec-cell" data-tooltip={rawSpec}>
                         <span className="rwb-dhc-wh-tag">{formatCompactCategory(ds.category)}</span>
@@ -375,6 +549,99 @@ function WarehouseModuleImpl({ warehouse, localStore }: WarehouseModuleProps) {
             </table>
           </div>
         )}
+
+        {selectedDatasetId ? (
+          <section
+            className="rwb-dhc-wh-preview"
+            data-warehouse-preview-drawer=""
+            data-warehouse-preview-dataset={selectedDatasetId}
+            aria-label={`数据集 ${selectedDatasetId} 样本预览`}
+          >
+            <div className="rwb-dhc-wh-preview-head">
+              <div className="rwb-dhc-wh-preview-title">
+                <span className="rwb-dhc-mono">{selectedDatasetId}</span>
+                <Badge tone="neutral" size="sm">
+                  只读样本
+                </Badge>
+                {previewData ? (
+                  <span className="rwb-dhc-section-meta rwb-dhc-num" data-warehouse-preview-meta="">
+                    抽样 {previewData.sampled_count} / 总计 {previewData.total_count.toLocaleString()} 行
+                  </span>
+                ) : null}
+              </div>
+              <div className="rwb-dhc-wh-preview-actions">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-warehouse-preview-close=""
+                  onClick={handleClosePreview}
+                >
+                  关闭
+                </Button>
+              </div>
+            </div>
+
+            {previewLoading && !previewData ? (
+              <StateView variant="loading" layout="table" title="正在加载前 10 行抽样预览" />
+            ) : previewError ? (
+              <StatusBanner tone="warning" title="样本预览暂不可用">
+                <span data-warehouse-preview-error="">{previewError}</span>
+              </StatusBanner>
+            ) : previewData && previewData.rows.length > 0 && previewData.columns.length > 0 ? (
+              <div
+                className="rwb-dhc-table-scroll"
+                role="region"
+                tabIndex={0}
+                aria-label={`${selectedDatasetId} 样本数据表格`}
+              >
+                <table
+                  className="rwb-dhc-table rwb-dhc-wh-preview-table"
+                  data-warehouse-preview-table=""
+                >
+                  <thead>
+                    <tr>
+                      {previewData.columns.map((col) => {
+                        const isNumCol = isPreviewColumnNumeric(col, previewData.rows);
+                        return (
+                          <th
+                            key={col}
+                            scope="col"
+                            className={isNumCol ? 'is-num' : undefined}
+                            data-tooltip={col}
+                          >
+                            {col}
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {previewData.rows.map((row, rowIdx) => (
+                      <tr key={`${selectedDatasetId}-row-${rowIdx}`} data-warehouse-preview-row={rowIdx}>
+                        {previewData.columns.map((col) => {
+                          const cell = formatPreviewCellValue(row?.[col]);
+                          return (
+                            <td
+                              key={col}
+                              className={cell.isNum ? 'is-num' : undefined}
+                              data-tooltip={cell.text !== '--' ? cell.text : undefined}
+                            >
+                              {cell.text}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <StateView variant="empty" title="该数据集暂无可预览样本行">
+                表结构已注册，但当前尚未写入记录。
+              </StateView>
+            )}
+          </section>
+        ) : null}
       </section>
     </div>
   );

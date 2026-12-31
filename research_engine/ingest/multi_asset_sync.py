@@ -38,10 +38,9 @@ from research_engine.ingest.backfill_macro_industry_pit import (
     _derive_spread_and_futures_series,
 )
 from research_engine.ingest.lake_store import (
+    LakeIngestRun,
     connect_research,
     ensure_databases,
-    lake_write_lock,
-    update_watermark,
     upsert_many,
     utc_now_iso,
 )
@@ -448,203 +447,237 @@ def backfill_a_share_gap_dates(
     stocks_done = 0
     errors: list[str] = []
 
+    run = LakeIngestRun(
+        "a_share_gap_backfill",
+        mode="backfill",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+        detail={"missing_dates": dates_list},
+    )
+
     def _flush(bar_buf: list[tuple[Any, ...]], factor_buf: list[tuple[Any, ...]]) -> None:
         nonlocal total_bars, total_factors
         if not bar_buf and not factor_buf:
             return
-        with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
+        b_written = 0
+        f_written = 0
+        with run.write_transaction() as conn:
             if bar_buf:
-                total_bars += upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_buf)
+                b_written = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_buf)
+                total_bars += b_written
             if factor_buf:
-                total_factors += upsert_many(
-                    conn, "adjustment_factors", ADJ_FACTOR_COLS, factor_buf
-                )
+                f_written = upsert_many(conn, "adjustment_factors", ADJ_FACTOR_COLS, factor_buf)
+                total_factors += f_written
+        if b_written > 0:
+            b_dates = [str(r[1])[:10] for r in bar_buf if r[1]]
+            run.add_rows(
+                "bars_daily_raw",
+                written=b_written,
+                read=len(bar_buf),
+                min_date=min(b_dates) if b_dates else start_date,
+                max_date=max(b_dates) if b_dates else end_date,
+            )
+        if f_written > 0:
+            f_dates = [str(r[1])[:10] for r in factor_buf if r[1]]
+            run.add_rows(
+                "adjustment_factors",
+                written=f_written,
+                read=len(factor_buf),
+                min_date=min(f_dates) if f_dates else start_date,
+                max_date=max(f_dates) if f_dates else end_date,
+            )
         bar_buf.clear()
         factor_buf.clear()
 
     bar_buf: list[tuple[Any, ...]] = []
     factor_buf: list[tuple[Any, ...]] = []
 
-    if sh_sz_syms:
-        if bs_fetcher is not None:
-            for sym in sh_sz_syms:
-                try:
-                    b_rows, f_rows = bs_fetcher(sym, start_date, end_date, include_adjust_factors)
-                    bar_buf.extend(r for r in b_rows if str(r[1])[:10] in target_set)
-                    factor_buf.extend(f_rows)
-                    stocks_done += 1
-                except Exception as exc:  # noqa: BLE001
-                    errors.append(f"{sym}:{type(exc).__name__}")
-                if len(bar_buf) >= batch_size * max(1, len(target_set)):
-                    _flush(bar_buf, factor_buf)
-        else:
-            import baostock as bs
-
-            prev_timeout = socket.getdefaulttimeout()
-            socket.setdefaulttimeout(15.0)
-            try:
-                lg = bs.login()
-                if getattr(lg, "error_code", "1") != "0":
-                    errors.append(f"baostock_login:{getattr(lg, 'error_msg', 'failed')}")
-                else:
+    with run:
+        if sh_sz_syms:
+            if bs_fetcher is not None:
+                for sym in sh_sz_syms:
                     try:
-                        # Query factor start slightly before start_date to catch ex-div steps cleanly
-                        af_start = (date.fromisoformat(start_date) - timedelta(days=5)).isoformat()
-                        for idx, sym in enumerate(sh_sz_syms, 1):
-                            bs_code = to_bs_code(sym)
-                            if not bs_code:
-                                continue
-                            if idx > 1 and idx % 500 == 0:
-                                _baostock_reconnect(bs)
-                            for attempt in range(2):
-                                try:
-                                    rs = bs.query_history_k_data_plus(
-                                        bs_code,
-                                        "date,code,open,high,low,close,preclose,volume,amount,turn,pctChg,peTTM,pbMRQ,psTTM,isST",
-                                        start_date=start_date,
-                                        end_date=end_date,
-                                        frequency="d",
-                                        adjustflag="3",
-                                    )
-                                    if getattr(rs, "error_code", "1") != "0" and attempt == 0:
-                                        _baostock_reconnect(bs)
-                                        continue
-                                    while rs.error_code == "0" and rs.next():
-                                        rec = dict(zip(rs.fields, rs.get_row_data()))
-                                        dt = str(rec.get("date") or "")[:10]
-                                        if dt not in target_set:
-                                            continue
-                                        o, h, lo, c = (
-                                            _f(rec.get("open")),
-                                            _f(rec.get("high")),
-                                            _f(rec.get("low")),
-                                            _f(rec.get("close")),
-                                        )
-                                        vol = _f(rec.get("volume"))
-                                        amt = _f(rec.get("amount"))
-                                        if (
-                                            o is None
-                                            or h is None
-                                            or lo is None
-                                            or c is None
-                                            or c <= 0
-                                        ):
-                                            continue
-                                        if (vol is None or vol <= 0) and (amt is None or amt <= 0):
-                                            continue
-                                        bar_buf.append(
-                                            (
-                                                sym,
-                                                dt,
-                                                "stock",
-                                                o,
-                                                max(h, o, c),
-                                                min(lo, o, c),
-                                                c,
-                                                _f(rec.get("preclose")),
-                                                vol,
-                                                amt,
-                                                _f(rec.get("turn")),
-                                                _f(rec.get("pctChg")),
-                                                _f(rec.get("peTTM")),
-                                                _f(rec.get("pbMRQ")),
-                                                _f(rec.get("psTTM")),
-                                                int(_f(rec.get("isST")) or 0),
-                                                dt,
-                                                "vendor_native",
-                                                "baostock_gap_backfill",
-                                                None,
-                                            )
-                                        )
-                                    if include_adjust_factors:
-                                        rs_af = bs.query_adjust_factor(
-                                            code=bs_code,
-                                            start_date=af_start,
+                        b_rows, f_rows = bs_fetcher(
+                            sym, start_date, end_date, include_adjust_factors
+                        )
+                        bar_buf.extend(r for r in b_rows if str(r[1])[:10] in target_set)
+                        factor_buf.extend(f_rows)
+                        stocks_done += 1
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(f"{sym}:{type(exc).__name__}")
+                    if len(bar_buf) >= batch_size * max(1, len(target_set)):
+                        _flush(bar_buf, factor_buf)
+            else:
+                import baostock as bs
+
+                prev_timeout = socket.getdefaulttimeout()
+                socket.setdefaulttimeout(15.0)
+                try:
+                    lg = bs.login()
+                    if getattr(lg, "error_code", "1") != "0":
+                        errors.append(f"baostock_login:{getattr(lg, 'error_msg', 'failed')}")
+                    else:
+                        try:
+                            # Query factor start slightly before start_date to catch ex-div steps cleanly
+                            af_start = (
+                                date.fromisoformat(start_date) - timedelta(days=5)
+                            ).isoformat()
+                            for idx, sym in enumerate(sh_sz_syms, 1):
+                                bs_code = to_bs_code(sym)
+                                if not bs_code:
+                                    continue
+                                if idx > 1 and idx % 500 == 0:
+                                    _baostock_reconnect(bs)
+                                for attempt in range(2):
+                                    try:
+                                        rs = bs.query_history_k_data_plus(
+                                            bs_code,
+                                            "date,code,open,high,low,close,preclose,volume,amount,turn,pctChg,peTTM,pbMRQ,psTTM,isST",
+                                            start_date=start_date,
                                             end_date=end_date,
+                                            frequency="d",
+                                            adjustflag="3",
                                         )
-                                        while rs_af.error_code == "0" and rs_af.next():
-                                            af_rec = rs_af.get_row_data()
-                                            if len(af_rec) < 3:
+                                        if getattr(rs, "error_code", "1") != "0" and attempt == 0:
+                                            _baostock_reconnect(bs)
+                                            continue
+                                        while rs.error_code == "0" and rs.next():
+                                            rec = dict(zip(rs.fields, rs.get_row_data()))
+                                            dt = str(rec.get("date") or "")[:10]
+                                            if dt not in target_set:
                                                 continue
-                                            af_dt = str(af_rec[1] or "")[:10]
-                                            fore_af = _f(af_rec[2])
-                                            back_af = _f(af_rec[3]) if len(af_rec) > 3 else None
-                                            if not af_dt or fore_af is None or fore_af <= 0:
-                                                continue
-                                            cum_af = (
-                                                back_af
-                                                if (back_af is not None and back_af > 0)
-                                                else fore_af
+                                            o, h, lo, c = (
+                                                _f(rec.get("open")),
+                                                _f(rec.get("high")),
+                                                _f(rec.get("low")),
+                                                _f(rec.get("close")),
                                             )
-                                            factor_buf.append(
+                                            vol = _f(rec.get("volume"))
+                                            amt = _f(rec.get("amount"))
+                                            if (
+                                                o is None
+                                                or h is None
+                                                or lo is None
+                                                or c is None
+                                                or c <= 0
+                                            ):
+                                                continue
+                                            if (vol is None or vol <= 0) and (
+                                                amt is None or amt <= 0
+                                            ):
+                                                continue
+                                            bar_buf.append(
                                                 (
                                                     sym,
-                                                    af_dt,
-                                                    fore_af,
-                                                    cum_af,
-                                                    af_dt,
-                                                    None,
-                                                    None,
-                                                    None,
-                                                    "baostock_fore_v1",
-                                                    af_dt,
+                                                    dt,
+                                                    "stock",
+                                                    o,
+                                                    max(h, o, c),
+                                                    min(lo, o, c),
+                                                    c,
+                                                    _f(rec.get("preclose")),
+                                                    vol,
+                                                    amt,
+                                                    _f(rec.get("turn")),
+                                                    _f(rec.get("pctChg")),
+                                                    _f(rec.get("peTTM")),
+                                                    _f(rec.get("pbMRQ")),
+                                                    _f(rec.get("psTTM")),
+                                                    int(_f(rec.get("isST")) or 0),
+                                                    dt,
                                                     "vendor_native",
-                                                    "baostock",
+                                                    "baostock_gap_backfill",
                                                     None,
                                                 )
                                             )
-                                    stocks_done += 1
-                                    break
-                                except (TimeoutError, OSError) as exc:
-                                    if attempt == 0:
-                                        log.warning(
-                                            "baostock_socket_retry sym=%s error=%s", sym, exc
-                                        )
-                                        _baostock_reconnect(bs)
-                                        continue
-                                    errors.append(f"{sym}:{type(exc).__name__}")
-                                except Exception as exc:  # noqa: BLE001
-                                    errors.append(f"{sym}:{type(exc).__name__}")
-                                    break
-                            if idx % max(1, int(batch_size)) == 0:
-                                _flush(bar_buf, factor_buf)
-                    finally:
-                        try:
-                            bs.logout()
-                        except Exception as exc:  # noqa: BLE001
-                            log.debug("baostock_logout_ignored error=%s", exc)
-            finally:
-                socket.setdefaulttimeout(prev_timeout)
+                                        if include_adjust_factors:
+                                            rs_af = bs.query_adjust_factor(
+                                                code=bs_code,
+                                                start_date=af_start,
+                                                end_date=end_date,
+                                            )
+                                            while rs_af.error_code == "0" and rs_af.next():
+                                                af_rec = rs_af.get_row_data()
+                                                if len(af_rec) < 3:
+                                                    continue
+                                                af_dt = str(af_rec[1] or "")[:10]
+                                                fore_af = _f(af_rec[2])
+                                                back_af = _f(af_rec[3]) if len(af_rec) > 3 else None
+                                                if not af_dt or fore_af is None or fore_af <= 0:
+                                                    continue
+                                                cum_af = (
+                                                    back_af
+                                                    if (back_af is not None and back_af > 0)
+                                                    else fore_af
+                                                )
+                                                factor_buf.append(
+                                                    (
+                                                        sym,
+                                                        af_dt,
+                                                        fore_af,
+                                                        cum_af,
+                                                        af_dt,
+                                                        None,
+                                                        None,
+                                                        None,
+                                                        "baostock_fore_v1",
+                                                        af_dt,
+                                                        "vendor_native",
+                                                        "baostock",
+                                                        None,
+                                                    )
+                                                )
+                                        stocks_done += 1
+                                        break
+                                    except (TimeoutError, OSError) as exc:
+                                        if attempt == 0:
+                                            log.warning(
+                                                "baostock_socket_retry sym=%s error=%s", sym, exc
+                                            )
+                                            _baostock_reconnect(bs)
+                                            continue
+                                        errors.append(f"{sym}:{type(exc).__name__}")
+                                    except Exception as exc:  # noqa: BLE001
+                                        errors.append(f"{sym}:{type(exc).__name__}")
+                                        break
+                                if idx % max(1, int(batch_size)) == 0:
+                                    _flush(bar_buf, factor_buf)
+                        finally:
+                            try:
+                                bs.logout()
+                            except Exception as exc:  # noqa: BLE001
+                                log.debug("baostock_logout_ignored error=%s", exc)
+                finally:
+                    socket.setdefaulttimeout(prev_timeout)
 
-    if bj_syms:
-        bj_fn = bj_fetcher or _fetch_bj_bars_tencent
-        for idx, sym in enumerate(bj_syms, 1):
-            try:
-                rows = bj_fn(sym, start_date, end_date)
-                bar_buf.extend(r for r in rows if str(r[1])[:10] in target_set)
-                stocks_done += 1
-            except Exception as exc:  # noqa: BLE001
-                errors.append(f"{sym}:{type(exc).__name__}")
-            if idx % max(1, int(batch_size)) == 0:
-                _flush(bar_buf, factor_buf)
-            if bj_fetcher is None:
-                time.sleep(0.02)
+        if bj_syms:
+            bj_fn = bj_fetcher or _fetch_bj_bars_tencent
+            for idx, sym in enumerate(bj_syms, 1):
+                try:
+                    rows = bj_fn(sym, start_date, end_date)
+                    bar_buf.extend(r for r in rows if str(r[1])[:10] in target_set)
+                    stocks_done += 1
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(f"{sym}:{type(exc).__name__}")
+                if idx % max(1, int(batch_size)) == 0:
+                    _flush(bar_buf, factor_buf)
+                if bj_fetcher is None:
+                    time.sleep(0.02)
 
-    _flush(bar_buf, factor_buf)
+        _flush(bar_buf, factor_buf)
 
-    if total_bars > 0 or total_factors > 0:
-        with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
-            if total_bars > 0:
-                update_watermark(
-                    conn, "bars_daily_raw:a_share_gap_backfill", end_date, total_bars, "ok"
-                )
-            if total_factors > 0:
-                update_watermark(
-                    conn, "adjustment_factors:a_share_daily", end_date, total_factors, "ok"
-                )
+        if total_bars > 0:
+            run.set_watermark("bars_daily_raw:a_share_gap_backfill", end_date, total_bars, "ok")
+        if total_factors > 0:
+            run.set_watermark("adjustment_factors:a_share_daily", end_date, total_factors, "ok")
+        run.set_status("succeeded" if (total_bars > 0 or total_factors > 0) else "empty")
+        run.set_detail("stocks_processed", stocks_done)
+        run.set_detail("error_count", len(errors))
 
     return {
         "status": "succeeded" if (total_bars > 0 or total_factors > 0) else "empty",
+        "run_id": run.run_id,
         "missing_dates": dates_list,
         "bars_written": total_bars,
         "factors_written": total_factors,
@@ -701,104 +734,133 @@ def sync_recent_adjustment_factors(
     written = 0
     errors: list[str] = []
 
+    run = LakeIngestRun(
+        "recent_adjustment_factors",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+        detail={"window": f"{start_date}..{end_date}"},
+    )
+
     def _flush() -> None:
         nonlocal written
         if not buf:
             return
-        with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
-            written += upsert_many(conn, "adjustment_factors", ADJ_FACTOR_COLS, buf)
+        with run.write_transaction() as conn:
+            batch_w = upsert_many(conn, "adjustment_factors", ADJ_FACTOR_COLS, buf)
+        written += batch_w
+        if batch_w > 0:
+            af_dates = [str(r[1])[:10] for r in buf if r[1]]
+            run.add_rows(
+                "adjustment_factors",
+                written=batch_w,
+                read=len(buf),
+                min_date=min(af_dates) if af_dates else start_date,
+                max_date=max(af_dates) if af_dates else end_date,
+            )
         buf.clear()
 
-    if factor_fetcher is not None:
-        for idx, sym in enumerate(symbols, 1):
-            try:
-                buf.extend(factor_fetcher(sym, start_date, end_date))
-            except Exception as exc:  # noqa: BLE001
-                errors.append(f"{sym}:{type(exc).__name__}")
-            if idx % max(1, int(batch_size)) == 0:
-                _flush()
-    else:
-        import baostock as bs
-
-        prev_timeout = socket.getdefaulttimeout()
-        socket.setdefaulttimeout(15.0)
-        try:
-            lg = bs.login()
-            if getattr(lg, "error_code", "1") != "0":
-                return {
-                    "status": "failed",
-                    "error": f"baostock_login:{getattr(lg, 'error_msg', 'failed')}",
-                    "factors_written": 0,
-                }
-            try:
-                for idx, sym in enumerate(symbols, 1):
-                    bs_code = to_bs_code(sym)
-                    if not bs_code:
-                        continue
-                    if idx > 1 and idx % 500 == 0:
-                        _baostock_reconnect(bs)
-                    for attempt in range(2):
-                        try:
-                            rs_af = bs.query_adjust_factor(
-                                code=bs_code, start_date=start_date, end_date=end_date
-                            )
-                            if getattr(rs_af, "error_code", "1") != "0" and attempt == 0:
-                                _baostock_reconnect(bs)
-                                continue
-                            while rs_af.error_code == "0" and rs_af.next():
-                                rec = rs_af.get_row_data()
-                                if len(rec) < 3:
-                                    continue
-                                af_dt = str(rec[1] or "")[:10]
-                                fore_af = _f(rec[2])
-                                back_af = _f(rec[3]) if len(rec) > 3 else None
-                                if not af_dt or fore_af is None or fore_af <= 0:
-                                    continue
-                                cum_af = (
-                                    back_af if (back_af is not None and back_af > 0) else fore_af
-                                )
-                                buf.append(
-                                    (
-                                        sym,
-                                        af_dt,
-                                        fore_af,
-                                        cum_af,
-                                        af_dt,
-                                        None,
-                                        None,
-                                        None,
-                                        "baostock_fore_v1",
-                                        af_dt,
-                                        "vendor_native",
-                                        "baostock",
-                                        None,
-                                    )
-                                )
-                            break
-                        except (TimeoutError, OSError) as exc:
-                            if attempt == 0:
-                                _baostock_reconnect(bs)
-                                continue
-                            errors.append(f"{sym}:{type(exc).__name__}")
-                        except Exception as exc:  # noqa: BLE001
-                            errors.append(f"{sym}:{type(exc).__name__}")
-                            break
-                    if idx % max(1, int(batch_size)) == 0:
-                        _flush()
-            finally:
+    with run:
+        if factor_fetcher is not None:
+            for idx, sym in enumerate(symbols, 1):
                 try:
-                    bs.logout()
+                    buf.extend(factor_fetcher(sym, start_date, end_date))
                 except Exception as exc:  # noqa: BLE001
-                    log.debug("baostock_logout_ignored error=%s", exc)
-        finally:
-            socket.setdefaulttimeout(prev_timeout)
+                    errors.append(f"{sym}:{type(exc).__name__}")
+                if idx % max(1, int(batch_size)) == 0:
+                    _flush()
+        else:
+            import baostock as bs
 
-    _flush()
-    with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
-        update_watermark(conn, "adjustment_factors:a_share_daily", end_date, written, "ok")
+            prev_timeout = socket.getdefaulttimeout()
+            socket.setdefaulttimeout(15.0)
+            try:
+                lg = bs.login()
+                if getattr(lg, "error_code", "1") != "0":
+                    err_msg = f"baostock_login:{getattr(lg, 'error_msg', 'failed')}"
+                    run.set_status("failed")
+                    run.set_detail("error", err_msg)
+                    return {
+                        "status": "failed",
+                        "run_id": run.run_id,
+                        "error": err_msg,
+                        "factors_written": 0,
+                    }
+                try:
+                    for idx, sym in enumerate(symbols, 1):
+                        bs_code = to_bs_code(sym)
+                        if not bs_code:
+                            continue
+                        if idx > 1 and idx % 500 == 0:
+                            _baostock_reconnect(bs)
+                        for attempt in range(2):
+                            try:
+                                rs_af = bs.query_adjust_factor(
+                                    code=bs_code, start_date=start_date, end_date=end_date
+                                )
+                                if getattr(rs_af, "error_code", "1") != "0" and attempt == 0:
+                                    _baostock_reconnect(bs)
+                                    continue
+                                while rs_af.error_code == "0" and rs_af.next():
+                                    rec = rs_af.get_row_data()
+                                    if len(rec) < 3:
+                                        continue
+                                    af_dt = str(rec[1] or "")[:10]
+                                    fore_af = _f(rec[2])
+                                    back_af = _f(rec[3]) if len(rec) > 3 else None
+                                    if not af_dt or fore_af is None or fore_af <= 0:
+                                        continue
+                                    cum_af = (
+                                        back_af
+                                        if (back_af is not None and back_af > 0)
+                                        else fore_af
+                                    )
+                                    buf.append(
+                                        (
+                                            sym,
+                                            af_dt,
+                                            fore_af,
+                                            cum_af,
+                                            af_dt,
+                                            None,
+                                            None,
+                                            None,
+                                            "baostock_fore_v1",
+                                            af_dt,
+                                            "vendor_native",
+                                            "baostock",
+                                            None,
+                                        )
+                                    )
+                                break
+                            except (TimeoutError, OSError) as exc:
+                                if attempt == 0:
+                                    _baostock_reconnect(bs)
+                                    continue
+                                errors.append(f"{sym}:{type(exc).__name__}")
+                            except Exception as exc:  # noqa: BLE001
+                                errors.append(f"{sym}:{type(exc).__name__}")
+                                break
+                        if idx % max(1, int(batch_size)) == 0:
+                            _flush()
+                finally:
+                    try:
+                        bs.logout()
+                    except Exception as exc:  # noqa: BLE001
+                        log.debug("baostock_logout_ignored error=%s", exc)
+            finally:
+                socket.setdefaulttimeout(prev_timeout)
+
+        _flush()
+        run.set_watermark("adjustment_factors:a_share_daily", end_date, written, "ok")
+        run.set_status("succeeded")
+        run.set_detail("stocks_checked", len(symbols))
+        run.set_detail("error_count", len(errors))
 
     return {
         "status": "succeeded",
+        "run_id": run.run_id,
         "window": f"{start_date}..{end_date}",
         "stocks_checked": len(symbols),
         "factors_written": written,
@@ -1008,50 +1070,88 @@ def sync_futures_and_spot_incremental(
     written_deriv = 0
     written_spot = 0
     written_macro = 0
-    with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
-        if dim_rows:
-            written_dim = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
-        if deriv_rows:
-            written_deriv = upsert_many(conn, "derivatives_daily_raw", DERIV_COLS, deriv_rows)
-            if latest_fut_date:
-                update_watermark(
+    with LakeIngestRun(
+        "futures_and_spot_daily",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+    ) as run:
+        with run.write_transaction() as conn:
+            if dim_rows:
+                written_dim = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
+            if deriv_rows:
+                written_deriv = upsert_many(conn, "derivatives_daily_raw", DERIV_COLS, deriv_rows)
+            if spot_rows:
+                written_spot = upsert_many(
+                    conn, "commodity_spot_fundamentals_pit", SPOT_COLS, spot_rows
+                )
+            # Re-derive futures->spot/macro mirrors so `commodity_spot_fundamentals_pit` stays in sync
+            d_macro, d_spot = _derive_spread_and_futures_series(conn, ref_today)
+            if d_macro:
+                written_macro = upsert_many(
                     conn,
+                    "macro_series_pit",
+                    MACRO_COLS,
+                    [tuple(r.get(c) for c in MACRO_COLS) for r in d_macro],
+                )
+            if d_spot:
+                written_spot += upsert_many(
+                    conn,
+                    "commodity_spot_fundamentals_pit",
+                    SPOT_COLS,
+                    [tuple(r.get(c) for c in SPOT_COLS) for r in d_spot],
+                )
+        if written_dim > 0:
+            run.add_rows("dim_assets", written=written_dim, read=len(dim_rows), max_date=today_str)
+        if written_deriv > 0:
+            d_dates = [str(r[2])[:10] for r in deriv_rows if r[2]]
+            run.add_rows(
+                "derivatives_daily_raw",
+                written=written_deriv,
+                read=len(deriv_rows),
+                min_date=min(d_dates) if d_dates else latest_fut_date,
+                max_date=max(d_dates) if d_dates else latest_fut_date,
+            )
+            if latest_fut_date:
+                run.set_watermark(
                     "derivatives_daily_raw:domestic_futures_main",
                     latest_fut_date,
                     written_deriv,
                     "ok",
                 )
-        if spot_rows:
-            written_spot = upsert_many(
-                conn, "commodity_spot_fundamentals_pit", SPOT_COLS, spot_rows
-            )
-        # Re-derive futures->spot/macro mirrors so `commodity_spot_fundamentals_pit` stays in sync
-        d_macro, d_spot = _derive_spread_and_futures_series(conn, ref_today)
-        if d_macro:
-            written_macro = upsert_many(
-                conn,
-                "macro_series_pit",
-                MACRO_COLS,
-                [tuple(r.get(c) for c in MACRO_COLS) for r in d_macro],
-            )
-        if d_spot:
-            written_spot += upsert_many(
-                conn,
-                "commodity_spot_fundamentals_pit",
-                SPOT_COLS,
-                [tuple(r.get(c) for c in SPOT_COLS) for r in d_spot],
-            )
         if written_spot > 0:
-            update_watermark(
-                conn,
+            s_dates = [str(r[1])[:10] for r in spot_rows if r[1]]
+            run.add_rows(
+                "commodity_spot_fundamentals_pit",
+                written=written_spot,
+                read=len(spot_rows) + len(d_spot),
+                min_date=min(s_dates) if s_dates else (latest_fut_date or today_str),
+                max_date=max(s_dates) if s_dates else (latest_fut_date or today_str),
+            )
+            run.set_watermark(
                 "commodity_spot_fundamentals_pit:daily_spot",
                 latest_fut_date or today_str,
                 written_spot,
                 "ok",
             )
+        if written_macro > 0:
+            m_dates = [
+                str(r.get("business_date") or "")[:10] for r in d_macro if r.get("business_date")
+            ]
+            run.add_rows(
+                "macro_series_pit",
+                written=written_macro,
+                read=len(d_macro),
+                min_date=min(m_dates) if m_dates else today_str,
+                max_date=max(m_dates) if m_dates else today_str,
+            )
+        run.set_status("succeeded" if (written_deriv or written_spot) else "empty")
+        run.set_detail("error_count", len(errors))
 
     return {
         "status": "succeeded" if (written_deriv or written_spot) else "empty",
+        "run_id": run.run_id,
         "dim_assets_upserted": written_dim,
         "derivatives_rows_written": written_deriv,
         "spot_rows_written": written_spot,
@@ -1192,22 +1292,53 @@ def sync_global_commodities_incremental(
 
     written_bars = 0
     written_spot = 0
-    with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
-        if dim_rows:
-            upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
-        if bar_rows:
-            written_bars = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_rows)
-        if spot_rows:
-            written_spot = upsert_many(
-                conn, "commodity_spot_fundamentals_pit", SPOT_COLS, spot_rows
+    with LakeIngestRun(
+        "global_commodities_daily",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+    ) as run:
+        written_dim = 0
+        with run.write_transaction() as conn:
+            if dim_rows:
+                written_dim = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
+            if bar_rows:
+                written_bars = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_rows)
+            if spot_rows:
+                written_spot = upsert_many(
+                    conn, "commodity_spot_fundamentals_pit", SPOT_COLS, spot_rows
+                )
+        if written_dim > 0:
+            run.add_rows("dim_assets", written=written_dim, read=len(dim_rows), max_date=today_str)
+        if written_bars > 0:
+            b_dates = [str(r[1])[:10] for r in bar_rows if r[1]]
+            run.add_rows(
+                "bars_daily_raw",
+                written=written_bars,
+                read=len(bar_rows),
+                min_date=min(b_dates) if b_dates else latest_date,
+                max_date=max(b_dates) if b_dates else latest_date,
             )
-        if latest_date and written_bars > 0:
-            update_watermark(
-                conn, "bars_daily_raw:global_commodities", latest_date, written_bars, "ok"
+            if latest_date:
+                run.set_watermark(
+                    "bars_daily_raw:global_commodities", latest_date, written_bars, "ok"
+                )
+        if written_spot > 0:
+            s_dates = [str(r[1])[:10] for r in spot_rows if r[1]]
+            run.add_rows(
+                "commodity_spot_fundamentals_pit",
+                written=written_spot,
+                read=len(spot_rows),
+                min_date=min(s_dates) if s_dates else latest_date,
+                max_date=max(s_dates) if s_dates else latest_date,
             )
+        run.set_status("succeeded" if written_bars > 0 else "empty")
+        run.set_detail("error_count", len(errors))
 
     return {
         "status": "succeeded" if written_bars > 0 else "empty",
+        "run_id": run.run_id,
         "bars_written": written_bars,
         "spot_rows_written": written_spot,
         "latest_date": latest_date,
@@ -1390,18 +1521,47 @@ def sync_all_etfs_and_fund_nav_incremental(
 
     written_bars = 0
     written_funds = 0
-    with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
-        if dim_rows:
-            upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
-        if bar_rows:
-            written_bars = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_rows)
-            update_watermark(conn, "bars_daily_raw:all_etf_daily", eff_date, written_bars, "ok")
-        if fund_rows:
-            written_funds = upsert_many(conn, "fund_records_pit", FUND_RECORD_COLS, fund_rows)
-            update_watermark(conn, "fund_records_pit:etf_nav_daily", eff_date, written_funds, "ok")
+    with LakeIngestRun(
+        "all_etfs_and_fund_nav_daily",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+    ) as run:
+        written_dim = 0
+        with run.write_transaction() as conn:
+            if dim_rows:
+                written_dim = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
+            if bar_rows:
+                written_bars = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_rows)
+            if fund_rows:
+                written_funds = upsert_many(conn, "fund_records_pit", FUND_RECORD_COLS, fund_rows)
+        if written_dim > 0:
+            run.add_rows("dim_assets", written=written_dim, read=len(dim_rows), max_date=eff_date)
+        if written_bars > 0:
+            run.add_rows(
+                "bars_daily_raw",
+                written=written_bars,
+                read=len(bar_rows),
+                min_date=eff_date,
+                max_date=eff_date,
+            )
+            run.set_watermark("bars_daily_raw:all_etf_daily", eff_date, written_bars, "ok")
+        if written_funds > 0:
+            run.add_rows(
+                "fund_records_pit",
+                written=written_funds,
+                read=len(fund_rows),
+                min_date=eff_date,
+                max_date=eff_date,
+            )
+            run.set_watermark("fund_records_pit:etf_nav_daily", eff_date, written_funds, "ok")
+        run.set_status("succeeded" if (written_bars or written_funds) else "empty")
+        run.set_detail("error_count", len(errors))
 
     return {
         "status": "succeeded" if (written_bars or written_funds) else "empty",
+        "run_id": run.run_id,
         "trade_date": eff_date,
         "etf_dim_upserted": len(dim_rows),
         "etf_bars_written": written_bars,
@@ -1550,17 +1710,36 @@ def sync_convertible_bonds_incremental(
         )
 
     written = 0
-    with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
-        if dim_rows:
-            upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
-        if bond_rows:
-            written = upsert_many(conn, "bond_daily_raw", BOND_COLS, bond_rows)
-            update_watermark(
-                conn, "bond_daily_raw:convertible_bonds_daily", eff_date, written, "ok"
+    with LakeIngestRun(
+        "convertible_bonds_daily",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+    ) as run:
+        written_dim = 0
+        with run.write_transaction() as conn:
+            if dim_rows:
+                written_dim = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
+            if bond_rows:
+                written = upsert_many(conn, "bond_daily_raw", BOND_COLS, bond_rows)
+        if written_dim > 0:
+            run.add_rows("dim_assets", written=written_dim, read=len(dim_rows), max_date=eff_date)
+        if written > 0:
+            run.add_rows(
+                "bond_daily_raw",
+                written=written,
+                read=len(bond_rows),
+                min_date=eff_date,
+                max_date=eff_date,
             )
+            run.set_watermark("bond_daily_raw:convertible_bonds_daily", eff_date, written, "ok")
+        run.set_status("succeeded" if written > 0 else "empty")
+        run.set_detail("error_count", len(errors))
 
     return {
         "status": "succeeded" if written > 0 else "empty",
+        "run_id": run.run_id,
         "trade_date": eff_date,
         "cb_dim_upserted": len(dim_rows),
         "cb_bars_written": written,
@@ -1645,13 +1824,29 @@ def sync_overseas_equity_universe(
             counts[asset_type] += 1
 
     written = 0
-    if dim_rows:
-        with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
-            written = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
-            update_watermark(conn, "dim_assets:overseas_equities", today_str, written, "ok")
+    with LakeIngestRun(
+        "overseas_equity_universe",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+    ) as run:
+        if dim_rows:
+            with run.write_transaction() as conn:
+                written = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
+            if written > 0:
+                run.add_rows(
+                    "dim_assets",
+                    written=written,
+                    read=len(dim_rows),
+                    max_date=today_str,
+                )
+            run.set_watermark("dim_assets:overseas_equities", today_str, written, "ok")
+        run.set_status("succeeded" if written > 0 else "empty")
 
     return {
         "status": "succeeded" if written > 0 else "empty",
+        "run_id": run.run_id,
         "written": written,
         **counts,
     }
@@ -1711,11 +1906,13 @@ def sync_full_market_hk_us_daily(
     errors: list[str] = []
     hk_written = 0
     us_written = 0
+    hk_bars: list[tuple[Any, ...]] = []
+    hk_dims: list[tuple[Any, ...]] = []
+    us_bars: list[tuple[Any, ...]] = []
+    us_dims: list[tuple[Any, ...]] = []
 
     if "HK" in mkt_set:
         hk_fn = hk_page_fetcher or _default_sina_hk_page
-        hk_bars: list[tuple[Any, ...]] = []
-        hk_dims: list[tuple[Any, ...]] = []
         seen_hk: set[str] = set()
         for page in range(1, max(1, int(max_hk_pages)) + 1):
             try:
@@ -1806,24 +2003,8 @@ def sync_full_market_hk_us_daily(
             if hk_page_fetcher is None and page_sleep_seconds > 0:
                 time.sleep(page_sleep_seconds)
 
-        if hk_bars or hk_dims:
-            with (
-                lake_write_lock(lake_root),
-                connect_research(db_path=db_path, readonly=False) as conn,
-            ):
-                if hk_dims:
-                    upsert_many(conn, "dim_assets", DIM_ASSET_COLS, hk_dims)
-                if hk_bars:
-                    hk_written = upsert_many(conn, "bars_daily_raw", BAR_COLS, hk_bars)
-                    max_hk_dt = max(str(r[1]) for r in hk_bars)
-                    update_watermark(
-                        conn, "bars_daily_raw:hk_stock_daily", max_hk_dt, hk_written, "ok"
-                    )
-
     if "US" in mkt_set:
         us_fn = us_page_fetcher or _default_sina_us_page
-        us_bars: list[tuple[Any, ...]] = []
-        us_dims: list[tuple[Any, ...]] = []
         seen_us: set[str] = set()
         total_reported = 0
         for page in range(1, max(1, int(max_us_pages)) + 1):
@@ -1917,21 +2098,65 @@ def sync_full_market_hk_us_daily(
             if us_page_fetcher is None and page_sleep_seconds > 0:
                 time.sleep(page_sleep_seconds)
 
+    with LakeIngestRun(
+        "hk_us_full_market_daily",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+        detail={"markets": sorted(mkt_set)},
+    ) as run:
+        if hk_bars or hk_dims:
+            hk_dim_w = 0
+            with run.write_transaction() as conn:
+                if hk_dims:
+                    hk_dim_w = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, hk_dims)
+                if hk_bars:
+                    hk_written = upsert_many(conn, "bars_daily_raw", BAR_COLS, hk_bars)
+            if hk_dim_w > 0:
+                run.add_rows(
+                    "dim_assets", written=hk_dim_w, read=len(hk_dims), max_date=eff_hk_date
+                )
+            if hk_written > 0:
+                hk_dates = [str(r[1])[:10] for r in hk_bars if r[1]]
+                max_hk_dt = max(hk_dates) if hk_dates else eff_hk_date
+                run.add_rows(
+                    "bars_daily_raw",
+                    written=hk_written,
+                    read=len(hk_bars),
+                    min_date=min(hk_dates) if hk_dates else eff_hk_date,
+                    max_date=max_hk_dt,
+                )
+                run.set_watermark("bars_daily_raw:hk_stock_daily", max_hk_dt, hk_written, "ok")
+
         if us_bars or us_dims:
-            with (
-                lake_write_lock(lake_root),
-                connect_research(db_path=db_path, readonly=False) as conn,
-            ):
+            us_dim_w = 0
+            with run.write_transaction() as conn:
                 if us_dims:
-                    upsert_many(conn, "dim_assets", DIM_ASSET_COLS, us_dims)
+                    us_dim_w = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, us_dims)
                 if us_bars:
                     us_written = upsert_many(conn, "bars_daily_raw", BAR_COLS, us_bars)
-                    update_watermark(
-                        conn, "bars_daily_raw:us_stock_daily", eff_us_date, us_written, "ok"
-                    )
+            if us_dim_w > 0:
+                run.add_rows(
+                    "dim_assets", written=us_dim_w, read=len(us_dims), max_date=eff_us_date
+                )
+            if us_written > 0:
+                us_dates = [str(r[1])[:10] for r in us_bars if r[1]]
+                run.add_rows(
+                    "bars_daily_raw",
+                    written=us_written,
+                    read=len(us_bars),
+                    min_date=min(us_dates) if us_dates else eff_us_date,
+                    max_date=max(us_dates) if us_dates else eff_us_date,
+                )
+                run.set_watermark("bars_daily_raw:us_stock_daily", eff_us_date, us_written, "ok")
+
+        run.set_status("succeeded" if (hk_written > 0 or us_written > 0) else "empty")
+        run.set_detail("error_count", len(errors))
 
     return {
         "status": "succeeded" if (hk_written > 0 or us_written > 0) else "empty",
+        "run_id": run.run_id,
         "hk_trade_date": eff_hk_date,
         "us_trade_date": eff_us_date,
         "hk_stocks_written": hk_written,
@@ -2023,12 +2248,32 @@ def backfill_overseas_equity_history(
             time.sleep(0.05)
 
     written = 0
-    if bar_rows:
-        with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
-            written = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_rows)
+    with LakeIngestRun(
+        "overseas_equity_history_backfill",
+        mode="backfill",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+        detail={"symbols_requested": len(symbols)},
+    ) as run:
+        if bar_rows:
+            with run.write_transaction() as conn:
+                written = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_rows)
+            if written > 0:
+                b_dates = [str(r[1])[:10] for r in bar_rows if r[1]]
+                run.add_rows(
+                    "bars_daily_raw",
+                    written=written,
+                    read=len(bar_rows),
+                    min_date=min(b_dates) if b_dates else None,
+                    max_date=max(b_dates) if b_dates else None,
+                )
+        run.set_status("succeeded" if written > 0 else "empty")
+        run.set_detail("error_count", len(errors))
 
     return {
         "status": "succeeded" if written > 0 else "empty",
+        "run_id": run.run_id,
         "symbols_requested": len(symbols),
         "bars_written": written,
         "errors": errors[:15],
@@ -2070,56 +2315,90 @@ def run_post_close_multi_asset_incremental(
         }
 
     stages: dict[str, Any] = {}
-    if include_a_share_gap_backfill:
-        try:
-            stages["a_share_gap_backfill"] = backfill_a_share_gap_dates(
-                db_path=db_path,
-                lake_root=lake_root,
-                include_adjust_factors=include_adjust_factors,
-                max_stocks=max_gap_backfill_stocks,
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.warning("post_close_a_share_gap_backfill_failed error=%s", exc)
-            stages["a_share_gap_backfill"] = {"status": "failed_isolated", "error": str(exc)}
+    with LakeIngestRun(
+        "post_close_multi_asset",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+        refresh_catalog=False,
+    ) as run:
+        if include_a_share_gap_backfill:
+            try:
+                stages["a_share_gap_backfill"] = backfill_a_share_gap_dates(
+                    db_path=db_path,
+                    lake_root=lake_root,
+                    include_adjust_factors=include_adjust_factors,
+                    max_stocks=max_gap_backfill_stocks,
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("post_close_a_share_gap_backfill_failed error=%s", exc)
+                stages["a_share_gap_backfill"] = {"status": "failed_isolated", "error": str(exc)}
 
-    if include_futures_and_spot:
-        try:
-            stages["futures_and_spot"] = sync_futures_and_spot_incremental(
-                db_path=db_path, lake_root=lake_root
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.warning("post_close_futures_spot_failed error=%s", exc)
-            stages["futures_and_spot"] = {"status": "failed_isolated", "error": str(exc)}
+        if include_futures_and_spot:
+            try:
+                stages["futures_and_spot"] = sync_futures_and_spot_incremental(
+                    db_path=db_path, lake_root=lake_root
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("post_close_futures_spot_failed error=%s", exc)
+                stages["futures_and_spot"] = {"status": "failed_isolated", "error": str(exc)}
 
-    if include_global_commodities:
-        try:
-            stages["global_commodities"] = sync_global_commodities_incremental(
-                db_path=db_path, lake_root=lake_root
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.warning("post_close_global_commodities_failed error=%s", exc)
-            stages["global_commodities"] = {"status": "failed_isolated", "error": str(exc)}
+        if include_global_commodities:
+            try:
+                stages["global_commodities"] = sync_global_commodities_incremental(
+                    db_path=db_path, lake_root=lake_root
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("post_close_global_commodities_failed error=%s", exc)
+                stages["global_commodities"] = {"status": "failed_isolated", "error": str(exc)}
 
-    if include_all_etfs:
-        try:
-            stages["all_etfs_and_nav"] = sync_all_etfs_and_fund_nav_incremental(
-                db_path=db_path, lake_root=lake_root, trade_date=trade_date
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.warning("post_close_all_etfs_failed error=%s", exc)
-            stages["all_etfs_and_nav"] = {"status": "failed_isolated", "error": str(exc)}
+        if include_all_etfs:
+            try:
+                stages["all_etfs_and_nav"] = sync_all_etfs_and_fund_nav_incremental(
+                    db_path=db_path, lake_root=lake_root, trade_date=trade_date
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("post_close_all_etfs_failed error=%s", exc)
+                stages["all_etfs_and_nav"] = {"status": "failed_isolated", "error": str(exc)}
 
-    if include_convertible_bonds:
-        try:
-            stages["convertible_bonds"] = sync_convertible_bonds_incremental(
-                db_path=db_path, lake_root=lake_root, trade_date=trade_date
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.warning("post_close_cb_failed error=%s", exc)
-            stages["convertible_bonds"] = {"status": "failed_isolated", "error": str(exc)}
+        if include_convertible_bonds:
+            try:
+                stages["convertible_bonds"] = sync_convertible_bonds_incremental(
+                    db_path=db_path, lake_root=lake_root, trade_date=trade_date
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("post_close_cb_failed error=%s", exc)
+                stages["convertible_bonds"] = {"status": "failed_isolated", "error": str(exc)}
+
+        total_stage_rows = 0
+        failed_stages = 0
+        for st in stages.values():
+            if not isinstance(st, dict):
+                continue
+            if str(st.get("status") or "").startswith("failed"):
+                failed_stages += 1
+            for k in (
+                "bars_written",
+                "factors_written",
+                "derivatives_rows_written",
+                "spot_rows_written",
+                "derived_macro_rows_written",
+                "etf_bars_written",
+                "fund_nav_rows_written",
+                "cb_bars_written",
+            ):
+                total_stage_rows += int(st.get(k) or 0)
+        if total_stage_rows > 0:
+            run.add_rows(written=total_stage_rows, read=total_stage_rows)
+        run.set_status("partial" if failed_stages else "succeeded")
+        run.set_detail(
+            "stages", {k: v.get("status") for k, v in stages.items() if isinstance(v, dict)}
+        )
 
     return {
         "status": "succeeded",
+        "run_id": run.run_id,
         "stages": stages,
         "elapsed_seconds": round(time.monotonic() - t0, 2),
         "executed_at": utc_now_iso(),
@@ -2149,34 +2428,66 @@ def run_pre_market_overseas_incremental(
     stages: dict[str, Any] = {}
     from .index_universe_sync import sync_global_indices_daily_incremental
 
-    for name, fn in (
-        (
-            "global_indices_daily",
-            lambda: sync_global_indices_daily_incremental(db_path=db_path, lake_root=lake_root),
-        ),
-        (
-            "global_commodities",
-            lambda: sync_global_commodities_incremental(db_path=db_path, lake_root=lake_root),
-        ),
-        (
-            "overseas_universe",
-            lambda: sync_overseas_equity_universe(
-                db_path=db_path, lake_root=lake_root, research_web_root=research_web_root
+    with LakeIngestRun(
+        "pre_market_overseas",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+        refresh_catalog=False,
+    ) as run:
+        for name, fn in (
+            (
+                "global_indices_daily",
+                lambda: sync_global_indices_daily_incremental(db_path=db_path, lake_root=lake_root),
             ),
-        ),
-        (
-            "hk_us_full_market_daily",
-            lambda: sync_full_market_hk_us_daily(db_path=db_path, lake_root=lake_root),
-        ),
-    ):
-        try:
-            stages[name] = fn()
-        except Exception as exc:  # noqa: BLE001
-            log.warning("pre_market_stage_failed stage=%s error=%s", name, exc)
-            stages[name] = {"status": "failed_isolated", "error": str(exc)}
+            (
+                "global_commodities",
+                lambda: sync_global_commodities_incremental(db_path=db_path, lake_root=lake_root),
+            ),
+            (
+                "overseas_universe",
+                lambda: sync_overseas_equity_universe(
+                    db_path=db_path, lake_root=lake_root, research_web_root=research_web_root
+                ),
+            ),
+            (
+                "hk_us_full_market_daily",
+                lambda: sync_full_market_hk_us_daily(db_path=db_path, lake_root=lake_root),
+            ),
+        ):
+            try:
+                stages[name] = fn()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("pre_market_stage_failed stage=%s error=%s", name, exc)
+                stages[name] = {"status": "failed_isolated", "error": str(exc)}
+
+        total_stage_rows = 0
+        failed_stages = 0
+        for st in stages.values():
+            if not isinstance(st, dict):
+                continue
+            if str(st.get("status") or "").startswith("failed"):
+                failed_stages += 1
+            for k in (
+                "rows_written",
+                "bars_written",
+                "spot_rows_written",
+                "written",
+                "hk_stocks_written",
+                "us_stocks_written",
+            ):
+                total_stage_rows += int(st.get(k) or 0)
+        if total_stage_rows > 0:
+            run.add_rows(written=total_stage_rows, read=total_stage_rows)
+        run.set_status("partial" if failed_stages else "succeeded")
+        run.set_detail(
+            "stages", {k: v.get("status") for k, v in stages.items() if isinstance(v, dict)}
+        )
 
     return {
         "status": "succeeded",
+        "run_id": run.run_id,
         "stages": stages,
         "elapsed_seconds": round(time.monotonic() - t0, 2),
         "executed_at": utc_now_iso(),

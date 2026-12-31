@@ -52,6 +52,9 @@ RELEASE_META_FILE = ".rwb-release.json"
 DEPLOY_JOURNAL_FILE = "deploy-journal.json"
 SERVICE_CONFIG_FILE = "service.json"
 ENVIRONMENT_MARKER = ".rwb-web-environment.json"
+SHELL_NODE_MODULES_CACHE_DIR = "shell-node-modules-cache"
+SHELL_NODE_MODULES_CACHE_META = ".rwb-cache-meta.json"
+DEFAULT_KEEP_NODE_MODULES_CACHES = 3
 OPENBB_PYTHON_ENV = "RWB_OPENBB_PYTHON"
 LOCAL_DATA_READ_ENV = "RWB_LOCAL_DATA_READ_ENABLED"
 CJPY_VERSION = RUNTIME_CONTRACT.cjpy_version
@@ -319,6 +322,257 @@ def _copy_dir_fast(src: Path, dst: Path) -> None:
         if dst.exists() or dst.is_symlink():
             shutil.rmtree(dst, ignore_errors=True)
     shutil.copytree(src, dst, symlinks=True)
+
+
+def _plain_file_sha256(path: Path) -> str | None:
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        return None
+    try:
+        return _sha256_file(path)
+    except OSError:
+        return None
+
+
+def _shell_node_modules_cache_root(home: Path) -> Path:
+    runtime_dir = home / "runtime"
+    private_root(runtime_dir)
+    cache_root = runtime_dir / SHELL_NODE_MODULES_CACHE_DIR
+    private_root(cache_root)
+    return cache_root
+
+
+def _shell_node_modules_cache_valid(
+    cache_entry: Path, *, lock_sha256: str, node_version: str
+) -> bool:
+    try:
+        entry_info = cache_entry.lstat()
+        if stat.S_ISLNK(entry_info.st_mode) or not stat.S_ISDIR(entry_info.st_mode):
+            return False
+        nm_dir = cache_entry / "node_modules"
+        nm_info = nm_dir.lstat()
+        if stat.S_ISLNK(nm_info.st_mode) or not stat.S_ISDIR(nm_info.st_mode):
+            return False
+        meta = _read_private_json(cache_entry / SHELL_NODE_MODULES_CACHE_META)
+    except (OSError, UpdateBlocked):
+        return False
+    return (
+        meta.get("schema_version") == 1
+        and meta.get("package_lock_sha256") == lock_sha256
+        and meta.get("node_version") == node_version
+    )
+
+
+def _prune_shell_node_modules_caches(
+    cache_root: Path,
+    *,
+    keep_entry: Path,
+    keep: int = DEFAULT_KEEP_NODE_MODULES_CACHES,
+) -> None:
+    try:
+        entries = sorted(
+            (
+                p
+                for p in cache_root.iterdir()
+                if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")
+            ),
+            key=lambda p: p.stat().st_mtime_ns,
+            reverse=True,
+        )
+    except OSError:
+        return
+    kept: set[Path] = {keep_entry.resolve()}
+    for entry in entries:
+        if len(kept) >= max(keep, 1):
+            break
+        kept.add(entry.resolve())
+    for entry in entries:
+        if entry.resolve() not in kept:
+            shutil.rmtree(entry, ignore_errors=True)
+
+
+def _store_shell_node_modules_cache(
+    cache_root: Path,
+    workspace_node_modules: Path,
+    *,
+    lock_sha256: str,
+    node_version: str,
+) -> None:
+    staging: Path | None = None
+    try:
+        nm_info = workspace_node_modules.lstat()
+        if stat.S_ISLNK(nm_info.st_mode) or not stat.S_ISDIR(nm_info.st_mode):
+            return
+        target = cache_root / lock_sha256
+        if _shell_node_modules_cache_valid(
+            target, lock_sha256=lock_sha256, node_version=node_version
+        ):
+            _prune_shell_node_modules_caches(cache_root, keep_entry=target)
+            return
+        staging = cache_root / f".tmp-{lock_sha256[:12]}-{uuid4().hex}"
+        staging.mkdir(mode=0o700)
+        _copy_dir_fast(workspace_node_modules, staging / "node_modules")
+        _atomic_json(
+            staging / SHELL_NODE_MODULES_CACHE_META,
+            {
+                "schema_version": 1,
+                "package_lock_sha256": lock_sha256,
+                "node_version": node_version,
+                "created_at": datetime.now(UTC).isoformat(),
+            },
+        )
+        if target.exists() or target.is_symlink():
+            if target.is_symlink() or target.is_file():
+                target.unlink(missing_ok=True)
+            else:
+                shutil.rmtree(target, ignore_errors=True)
+        try:
+            os.replace(staging, target)
+            staging = None
+        except OSError:
+            if not _shell_node_modules_cache_valid(
+                target, lock_sha256=lock_sha256, node_version=node_version
+            ):
+                raise
+        _prune_shell_node_modules_caches(cache_root, keep_entry=target)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(
+            "resident_shell_node_modules_cache_store_failed lock_sha256=%s error=%s",
+            lock_sha256[:12],
+            type(exc).__name__,
+        )
+    finally:
+        if staging is not None and (staging.exists() or staging.is_symlink()):
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def _build_shell_assets_with_cache(
+    home: Path,
+    slot_resolved: Path,
+    installer: Any,
+    *,
+    node_version: str,
+) -> bool:
+    """Build shell assets while reusing an isolated node_modules cache keyed by package-lock.json SHA-256."""
+    if not hasattr(installer, "build_shell_assets"):
+        return False
+    orig_run_checked = getattr(installer, "_run_checked", None)
+    lock_file = slot_resolved / "app" / "research_web" / "ui_frontend" / "package-lock.json"
+    lock_sha256 = _plain_file_sha256(lock_file)
+    if not callable(orig_run_checked) or not lock_sha256:
+        installer.build_shell_assets()
+        return False
+
+    cache_root = _shell_node_modules_cache_root(home)
+    cache_entry = cache_root / lock_sha256
+    state: dict[str, Any] = {"reused": False, "ci_call": None}
+
+    def _cached_run_checked(
+        command: list[str],
+        *,
+        cwd: Path,
+        failure_code: str,
+        timeout: int,
+        environment: dict[str, str] | None = None,
+    ) -> None:
+        workspace = Path(cwd)
+        if failure_code == "shell_dependency_install_failed" and "ci" in command:
+            state["ci_call"] = (command, workspace, failure_code, timeout, environment)
+            workspace_lock_sha = _plain_file_sha256(workspace / "package-lock.json")
+            if workspace_lock_sha == lock_sha256 and _shell_node_modules_cache_valid(
+                cache_entry, lock_sha256=lock_sha256, node_version=node_version
+            ):
+                target_nm = workspace / "node_modules"
+                try:
+                    _copy_dir_fast(cache_entry / "node_modules", target_nm)
+                    state["reused"] = True
+                    log.info(
+                        "resident_shell_node_modules_cache_hit lock_sha256=%s",
+                        lock_sha256[:12],
+                    )
+                    return
+                except Exception as exc:  # noqa: BLE001
+                    shutil.rmtree(target_nm, ignore_errors=True)
+                    log.warning(
+                        "resident_shell_node_modules_cache_copy_failed lock_sha256=%s error=%s",
+                        lock_sha256[:12],
+                        type(exc).__name__,
+                    )
+            orig_run_checked(
+                command,
+                cwd=workspace,
+                failure_code=failure_code,
+                timeout=timeout,
+                environment=environment,
+            )
+            _store_shell_node_modules_cache(
+                cache_root,
+                workspace / "node_modules",
+                lock_sha256=lock_sha256,
+                node_version=node_version,
+            )
+            return
+
+        if failure_code == "shell_frontend_build_failed":
+            try:
+                orig_run_checked(
+                    command,
+                    cwd=workspace,
+                    failure_code=failure_code,
+                    timeout=timeout,
+                    environment=environment,
+                )
+                return
+            except RuntimeError:
+                if not state["reused"] or state["ci_call"] is None:
+                    raise
+                log.warning(
+                    "resident_shell_node_modules_cache_build_fallback lock_sha256=%s",
+                    lock_sha256[:12],
+                )
+                state["reused"] = False
+                shutil.rmtree(workspace / "node_modules", ignore_errors=True)
+                shutil.rmtree(cache_entry, ignore_errors=True)
+                ci_cmd, ci_cwd, ci_fail, ci_timeout, ci_env = state["ci_call"]
+                orig_run_checked(
+                    ci_cmd,
+                    cwd=ci_cwd,
+                    failure_code=ci_fail,
+                    timeout=ci_timeout,
+                    environment=ci_env,
+                )
+                _store_shell_node_modules_cache(
+                    cache_root,
+                    ci_cwd / "node_modules",
+                    lock_sha256=lock_sha256,
+                    node_version=node_version,
+                )
+                orig_run_checked(
+                    command,
+                    cwd=workspace,
+                    failure_code=failure_code,
+                    timeout=timeout,
+                    environment=environment,
+                )
+                return
+
+        orig_run_checked(
+            command,
+            cwd=workspace,
+            failure_code=failure_code,
+            timeout=timeout,
+            environment=environment,
+        )
+
+    installer._run_checked = _cached_run_checked
+    try:
+        installer.build_shell_assets()
+    finally:
+        installer._run_checked = orig_run_checked
+    return bool(state["reused"])
 
 
 def _rewrite_venv_paths(old_venv: Path, new_venv: Path, new_slot: Path) -> None:
@@ -1888,10 +2142,17 @@ def deploy(
                 except (OSError, UpdateBlocked):
                     can_fast_reuse = False
 
-            def _prepare_node_assets() -> None:
-                if hasattr(installer, "build_shell_assets"):
-                    installer.build_shell_assets()
+            node_ver_for_cache = _command_version(node_bin) or "v24.0.0"
+
+            def _prepare_node_assets() -> bool:
+                reused = _build_shell_assets_with_cache(
+                    home,
+                    slot_resolved,
+                    installer,
+                    node_version=node_ver_for_cache,
+                )
                 installer.install_ai_news_dependencies()
+                return reused
 
             prepared_env_py: Path | None = None
             preinstalled_py_state: dict[str, str] | None = None
@@ -1910,7 +2171,7 @@ def deploy(
                     return env_py_local, None
 
                 env_future = None if can_fast_reuse else pool.submit(_prepare_and_install_python)
-                node_future.result()
+                shell_node_modules_reused = bool(node_future.result())
                 if env_future is not None:
                     prepared_env_py, preinstalled_py_state = env_future.result()
 
@@ -2235,6 +2496,7 @@ def deploy(
                 "current": str(slot_resolved),
                 "previous": str(old_slot) if old_slot and old_slot != slot_resolved else None,
                 "venv_reused": venv_reused,
+                "shell_node_modules_reused": shell_node_modules_reused,
                 "install_mode": install_mode,
                 "pruned": pruned,
             },

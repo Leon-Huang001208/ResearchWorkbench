@@ -8,8 +8,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import Any, Literal
 
 from core.contracts.documents_v1 import DocType, SourceReliabilityLevel, SourceType
 
@@ -29,8 +30,8 @@ class SourceSpec:
     # 连接器派发
     connector_class: str = ""  # 完全限定导入路径，如 "connectors.document.cls.CLSDocumentConnector"
     adapter_class: str = ""  # 旧字段名，兼容历史调用；新来源请使用 connector_class
-    adapter_kwargs: Dict[str, Any] = field(default_factory=dict)
-    connector_dataset: Optional[str] = None
+    adapter_kwargs: dict[str, Any] = field(default_factory=dict)
+    connector_dataset: str | None = None
     pipeline_kind: Literal["document", "market"] = "document"
 
     # 调度配置
@@ -40,7 +41,7 @@ class SourceSpec:
     backfill_interval_hours: int = 24
     deep_backfill_enabled: bool = False
     days_per_crawl: int = 1
-    max_docs: Optional[int] = None
+    max_docs: int | None = None
 
     # 文档分类
     doc_type: DocType = DocType.NEWS
@@ -48,13 +49,13 @@ class SourceSpec:
 
     # 深度回补系列 — 同一系列的来源共享深度回补逻辑
     # None = 无深度回补, "cls" = 财联社, "cnstock" = 中国证券网, "zq" = 知丘
-    backfill_family: Optional[str] = None
+    backfill_family: str | None = None
 
     # 检索权重 (供 retrieval.py 使用)
     retrieval_weight: float = 1.0
 
     # 多源降级路由 — 同一 fallback_group 内按 fallback_priority 升序尝试
-    fallback_group: Optional[str] = None
+    fallback_group: str | None = None
     fallback_priority: int = 100
 
     def __post_init__(self) -> None:
@@ -70,8 +71,8 @@ class SourceSpec:
 # 注册表
 # ---------------------------------------------------------------------------
 
-_registry: Dict[SourceType, SourceSpec] = {}
-_on_register_hooks: List[Callable[[SourceSpec], None]] = []
+_registry: dict[SourceType, SourceSpec] = {}
+_on_register_hooks: list[Callable[[SourceSpec], None]] = []
 
 
 def register(spec: SourceSpec) -> None:
@@ -93,34 +94,29 @@ def on_register(hook: Callable[[SourceSpec], None]) -> Callable[[SourceSpec], No
 
 
 def _ensure_discovered() -> None:
-    """如果注册表为空，触发数据源自动发现。"""
-    if _registry:
-        return
-    try:
-        import data_sources  # noqa: F401
-    except ImportError:
-        pass
+    """保留兼容钩子：legacy data_sources/ 包已退役，不再隐式导入顶层历史注册模块。"""
+    return
 
 
-def get(source_type: SourceType) -> Optional[SourceSpec]:
+def get(source_type: SourceType) -> SourceSpec | None:
     """获取单个来源的 spec。"""
     _ensure_discovered()
     return _registry.get(source_type)
 
 
-def get_all() -> List[SourceSpec]:
+def get_all() -> list[SourceSpec]:
     """获取所有已注册来源 (不含顺序保证)。"""
     _ensure_discovered()
     return list(_registry.values())
 
 
-def get_enabled() -> List[SourceSpec]:
+def get_enabled() -> list[SourceSpec]:
     """获取所有 enabled=True 的来源。"""
     _ensure_discovered()
     return [s for s in _registry.values() if s.enabled]
 
 
-def get_by_family(family: str) -> List[SourceSpec]:
+def get_by_family(family: str) -> list[SourceSpec]:
     """获取属于同一 backfill_family 的所有来源。"""
     _ensure_discovered()
     return [s for s in _registry.values() if s.backfill_family == family]
@@ -153,15 +149,15 @@ def reliability_to_tier(reliability: SourceReliabilityLevel) -> str:
     return mapping.get(reliability, "tier_d")
 
 
-def spec_to_tier(spec: "SourceSpec") -> str:
+def spec_to_tier(spec: SourceSpec) -> str:
     """从 SourceSpec.reliability 推导来源分级（tier_a/b/c/d 字符串）。"""
     return reliability_to_tier(spec.reliability)
 
 
-def get_fallback_groups() -> Dict[str, List[SourceSpec]]:
+def get_fallback_groups() -> dict[str, list[SourceSpec]]:
     """获取按优先级排序的多源降级组。"""
     _ensure_discovered()
-    groups: Dict[str, List[SourceSpec]] = {}
+    groups: dict[str, list[SourceSpec]] = {}
     for spec in _registry.values():
         if spec.fallback_group is None:
             continue
