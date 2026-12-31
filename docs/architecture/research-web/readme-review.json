@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "RSI 600-Question Batch B 集成（Pillars 6-8 + Q1–Q600 实时追溯矩阵：深度投研中心 + 组合决策中心 + 个人手册与独立盲评考场 + 600问总览）：1) 在 `app/research_web/main_parts/routers.py` 挂接 `rsi_deep_research`（7 接口）、`rsi_portfolio`（12 接口，严格 `live_execution_enabled=False`）、`rsi_personal_exam`（20 接口）与 `rsi_matrix`（2 只读接口）共 41 条纯标准库、严格账号隔离的 FastAPI 路由，并补全 `api_parameter_docs.py` 15 项参数说明；2) 在 `ResearchRsi.tsx`（极简纯文字下划线 11 项子视图，不新增左栏 Dock 项）通过 `React.lazy` + `Suspense` 与 4 份独立 Vite 分包（`ws-rsi600-deep` 37.0 KiB、`ws-rsi600-portfolio` 37.5 KiB、`ws-rsi600-personal` 36.6 KiB、`ws-rsi600-matrix` 13.5 KiB，全站全部 49 份 JS 分包严格 <190 KiB，CSS 零裸 px / 零裸色值 `barePx=0/0`、`bareColor=0/0`）挂载 4 套 V3 极简工作台；3) 新增跨模块集成测试 `test_rsi600_batch_b_integration.py` 并同步文档中心（975 操作 / 1052 参数）、API Atlas、Python 文件索引、架构映射与 5 项离线测试分片（398→403）。",
-  "reason": "Batch B 仅在既有 `策略研究`（RSI）工作区及 `/api/research/rsi-*` 路由家族下增量落地四套研究工作台与后端服务，未改变公开一键安装入口、默认端口、鉴权模型、左栏 Dock 结构或根 README 对外使用方式。"
+  "summary": "总览（#/overview）实时 2D/3D 架构与数据流指挥台落地（全局今日总览统一更名为总览，保留 #/today 别名兼容）：1) 新增只读自省模块 `app/research_web/architecture_topology.py`，通过 `main_parts/routers.py` 挂载 6 个 `/api/research/operations/architecture-*` 只读端点（19 模块实时拓扑、单模块内部 3–4 层钻取、全中文架构演进与改动文件、沙箱只读源码/日志预览及实时业务多跳 SSE 流），通过 `main_parts/middleware.py` 观察非轮询业务请求，并拆分核心源异常与可选扩展源降噪；2) 在 `ArchitectureFlowWorkspace.tsx`、`Architecture3DCanvas.tsx`、`architecture-topology-model.ts`、`architecture-flow.css` 与 `TodayWorkspace.tsx` 落地 2D/3D 全对等架构指挥台（1:1 加载骨架、左栏去重态势、多跳接力脉冲与统一时间轴回放、大/小模块双入口详情抽屉、FinGPT `queuePrompt` 预填、菱形门控悬停/弹窗、暗/亮双主题零雾化 0/0 令牌合规）；3) 同步架构映射、文档、Python 文件索引与离线测试分片（403→404）。",
+  "reason": "本次仅在既有总览路由（#/overview，保留 #/today 兼容）与 `/api/research/operations/*` 只读观测命名空间下增强实时架构可视化与运行态势能力，未改变公开一键安装入口、默认端口、鉴权模型、外部依赖或根 README 对外使用方式。"
 }

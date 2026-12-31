@@ -1,5 +1,7 @@
 # GitHub Actions 免费额度治理
 
+> **2027-01-01 总览架构测试**：登记 `test_architecture_topology.py`（403→404）。
+
 > **2026-12-31 RSI W1–11 & 600Q Batch A/B**：登记 20 项 `test_rsi_*.py` 及 10 项 `test_rsi600_*.py`（389→403），不改拓扑或时限。
 
 > **2026-12-27 DataHub 契约与 RSI 分片登记**：登记 `test_datahub_contract_policy_matrix.py`、`test_datahub_rsi.py`、`test_datahub_rsi_routes.py`（364→367），不改工作流拓扑或时限。

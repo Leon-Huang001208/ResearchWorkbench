@@ -929,7 +929,8 @@
     {
       "id": "operations",
       "sources": [
-        "app/research_web/operations.py"
+        "app/research_web/operations.py",
+        "app/research_web/architecture_topology.py"
       ],
       "documents": [
         "docs/research-web-operations.md",
@@ -941,7 +942,9 @@
       ],
       "tests": [
         "tests/research_web/test_workbench_operations.py",
-        "tests/javascript/research_web_workbench.test.mjs"
+        "tests/research_web/test_architecture_topology.py",
+        "tests/javascript/research_web_workbench.test.mjs",
+        "tests/javascript/research_web_architecture_flow.test.mjs"
       ]
     },
     {
@@ -6638,6 +6641,48 @@
       "path": "/api/research/operations/datahub",
       "source": "app/research_web/operations.py",
       "declaredPath": "/datahub",
+      "prefix": "/api/research/operations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/operations/architecture-topology",
+      "source": "app/research_web/architecture_topology.py",
+      "declaredPath": "/architecture-topology",
+      "prefix": "/api/research/operations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/operations/architecture-topology/module/{node_id}",
+      "source": "app/research_web/architecture_topology.py",
+      "declaredPath": "/architecture-topology/module/{node_id}",
+      "prefix": "/api/research/operations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/operations/architecture-topology/history",
+      "source": "app/research_web/architecture_topology.py",
+      "declaredPath": "/architecture-topology/history",
+      "prefix": "/api/research/operations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/operations/architecture-topology/code-peek",
+      "source": "app/research_web/architecture_topology.py",
+      "declaredPath": "/architecture-topology/code-peek",
+      "prefix": "/api/research/operations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/operations/architecture-flow/recent",
+      "source": "app/research_web/architecture_topology.py",
+      "declaredPath": "/architecture-flow/recent",
+      "prefix": "/api/research/operations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/operations/architecture-flow/stream",
+      "source": "app/research_web/architecture_topology.py",
+      "declaredPath": "/architecture-flow/stream",
       "prefix": "/api/research/operations"
     },
     {

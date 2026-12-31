@@ -35,6 +35,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_ak_native_binding.py",
     "tests/research_web/test_api.py",
     "tests/research_web/test_api_parameter_docs.py",
+    "tests/research_web/test_architecture_topology.py",
     "tests/research_web/test_asset_chip_inputs.py",
     "tests/research_web/test_asset_directory.py",
     "tests/research_web/test_asset_history.py",
