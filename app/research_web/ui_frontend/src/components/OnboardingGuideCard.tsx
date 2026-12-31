@@ -67,12 +67,25 @@ export interface OnboardingGuideCardProps {
   className?: string;
 }
 
-function readStoredDismissed(storageKey?: string): boolean {
+export const DEFAULT_ONBOARDING_STORAGE_KEY = 'rwb.wave6.onboarding.dismissed.v1';
+
+export function readOnboardingDismissed(storageKey?: string): boolean {
   if (!storageKey || typeof window === 'undefined') return false;
   try {
     return window.localStorage?.getItem(storageKey) === '1';
   } catch {
     return false;
+  }
+}
+
+export function resetOnboardingDismissed(
+  storageKey: string = DEFAULT_ONBOARDING_STORAGE_KEY,
+): void {
+  if (!storageKey || typeof window === 'undefined') return;
+  try {
+    window.localStorage?.removeItem(storageKey);
+  } catch {
+    /* ignore storage errors */
   }
 }
 
@@ -87,7 +100,7 @@ export function OnboardingGuideCard({
   className,
 }: OnboardingGuideCardProps) {
   const [internalDismissed, setInternalDismissed] = useState<boolean>(() =>
-    readStoredDismissed(storageKey),
+    readOnboardingDismissed(storageKey),
   );
   const isDismissed = controlledDismissed !== undefined ? controlledDismissed : internalDismissed;
 

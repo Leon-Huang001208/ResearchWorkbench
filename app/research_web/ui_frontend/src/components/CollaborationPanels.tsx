@@ -8,9 +8,11 @@ import {
   Select,
   StateView,
   StatusBanner,
+  Tabs,
   notifyToast,
 } from '../components';
 import { ShellIcon } from '../icons';
+import { showUndoToast } from './UndoToastHost';
 import '../styles/wave5-collab-ux.css';
 
 /* ============================================================================
@@ -767,5 +769,211 @@ export function McpConfigCopyCard({
         配置仅引用环境变量占位符（不导出原始主密钥或个人访问令牌明文），请在本地 Shell 或系统凭据库注入只读令牌。
       </p>
     </section>
+  );
+}
+
+/* ============================================================================
+ * 7. CollaborationCenterDrawer (shell-mounted drawer uniting Wave 5 collab panels)
+ * ============================================================================ */
+
+export const COLLAB_DRAWER_EVENT = 'rwb:open-collab-drawer';
+
+export type CollaborationDrawerTab = 'access' | 'recycle' | 'mcp';
+
+export interface CollaborationCenterDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  currentRole?: string | null;
+  accountName?: string | null;
+  offline?: boolean;
+  localLakeReady?: boolean;
+  endpointUrl?: string;
+  initialTab?: CollaborationDrawerTab;
+  recycleItems?: readonly SoftDeletedItem[];
+  onRestoreItem?: (item: SoftDeletedItem) => void;
+  onPurgeItem?: (item: SoftDeletedItem) => void;
+  offboardTargets?: readonly OffboardAccountOption[];
+  onConfirmOffboard?: (payload: OffboardUserPayload) => void | Promise<void>;
+  conflictState?: {
+    resourceName?: string;
+    currentVersion: number;
+    expectedVersion: number;
+    serverUpdatedBy?: string;
+    serverUpdatedAt?: string;
+    onOverwrite: () => void;
+    onSaveCopy: () => void;
+    onReload?: () => void;
+    onDismiss?: () => void;
+  } | null;
+}
+
+export function CollaborationCenterDrawer({
+  open,
+  onClose,
+  currentRole = 'owner',
+  accountName,
+  offline = false,
+  localLakeReady = true,
+  endpointUrl,
+  initialTab = 'access',
+  recycleItems = [],
+  onRestoreItem,
+  onPurgeItem,
+  offboardTargets = [],
+  onConfirmOffboard,
+  conflictState = null,
+}: CollaborationCenterDrawerProps) {
+  const [activeTab, setActiveTab] = useState<CollaborationDrawerTab>(initialTab);
+  const [localRecycle, setLocalRecycle] = useState<SoftDeletedItem[]>(() => [...recycleItems]);
+  const [offboardOpen, setOffboardOpen] = useState(false);
+
+  useEffect(() => {
+    setLocalRecycle([...recycleItems]);
+  }, [recycleItems]);
+
+  useEffect(() => {
+    if (open) setActiveTab(initialTab);
+  }, [open, initialTab]);
+
+  const canonicalRole = normalizeWorkspaceRole(currentRole);
+  const canManage = canonicalRole === 'owner';
+
+  const handleRestore = (item: SoftDeletedItem) => {
+    if (onRestoreItem) {
+      onRestoreItem(item);
+      return;
+    }
+    setLocalRecycle((prev) => prev.filter((row) => row.id !== item.id));
+    showUndoToast({
+      message: `已恢复「${item.title}」`,
+      detail: item.kind,
+      actionLabel: '放回回收站',
+      onUndo: () => {
+        setLocalRecycle((prev) => (prev.some((row) => row.id === item.id) ? prev : [item, ...prev]));
+      },
+    });
+  };
+
+  const handlePurge = (item: SoftDeletedItem) => {
+    if (onPurgeItem) {
+      onPurgeItem(item);
+      return;
+    }
+    setLocalRecycle((prev) => prev.filter((row) => row.id !== item.id));
+    showUndoToast({
+      message: `已移除「${item.title}」`,
+      detail: '5 秒内可撤销清理',
+      onUndo: () => {
+        setLocalRecycle((prev) => (prev.some((row) => row.id === item.id) ? prev : [item, ...prev]));
+      },
+    });
+  };
+
+  const tabItems = [
+    {
+      value: 'access',
+      label: '角色与协作',
+      panel: (
+        <div className="rwb-collab-section" data-collab-panel="access">
+          <div className="rwb-collab-role-row">
+            <div className="rwb-collab-role-copy">
+              <span className="rwb-collab-role-title">
+                {accountName ? `当前账号：${accountName}` : '当前工作区身份'}
+              </span>
+              <span className="rwb-collab-role-sub">
+                多用户 RBAC 权限隔离与乐观锁版本冲突保护已启用
+              </span>
+            </div>
+            <RoleBadge role={canonicalRole} />
+          </div>
+
+          {conflictState ? (
+            <VersionConflictBanner {...conflictState} />
+          ) : null}
+
+          {offline ? (
+            <OfflineReadOnlyBanner offline={true} localLakeReady={localLakeReady} />
+          ) : null}
+
+          {canManage && offboardTargets.length >= 2 && onConfirmOffboard ? (
+            <div className="rwb-collab-action-row">
+              <span className="rwb-collab-role-sub">管理员成员交接与停用工作流</span>
+              <Button
+                variant="secondary"
+                size="sm"
+                data-collab-open-offboard="true"
+                onClick={() => setOffboardOpen(true)}
+              >
+                <ShellIcon name="user" className="ui-icon" />
+                <span>成员离职交接</span>
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      value: 'recycle',
+      label: '回收站',
+      badge: localRecycle.length > 0 ? String(localRecycle.length) : undefined,
+      panel: (
+        <div className="rwb-collab-section" data-collab-panel="recycle">
+          <SoftDeleteRecycleBin
+            items={localRecycle}
+            canManage={canManage}
+            onRestore={handleRestore}
+            onPurge={canManage ? handlePurge : undefined}
+          />
+        </div>
+      ),
+    },
+    {
+      value: 'mcp',
+      label: '只读 MCP',
+      panel: (
+        <div className="rwb-collab-section" data-collab-panel="mcp">
+          <McpConfigCopyCard endpointUrl={endpointUrl} />
+        </div>
+      ),
+    },
+  ];
+
+  if (!open) return null;
+
+  return (
+    <>
+      <GlassModal
+        title="协作与连接中心"
+        open={open}
+        onClose={onClose}
+        drawer={true}
+        size="md"
+        className="rwb-collab-drawer"
+        headerActions={<RoleBadge role={canonicalRole} />}
+      >
+        <div className="rwb-collab-drawer-body" data-collab-drawer-body="true">
+          <Tabs
+            label="协作与连接模块"
+            items={tabItems}
+            value={activeTab}
+            onChange={(next) => setActiveTab(next as CollaborationDrawerTab)}
+            gliding={true}
+          />
+        </div>
+      </GlassModal>
+
+      {offboardTargets.length >= 2 && onConfirmOffboard ? (
+        <OffboardUserModal
+          open={offboardOpen}
+          onClose={() => setOffboardOpen(false)}
+          targetUser={offboardTargets[0] || null}
+          successors={offboardTargets}
+          onConfirmOffboard={async (payload) => {
+            await onConfirmOffboard(payload);
+            setOffboardOpen(false);
+          }}
+        />
+      ) : null}
+    </>
   );
 }

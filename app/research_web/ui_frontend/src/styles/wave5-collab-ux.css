@@ -690,16 +690,241 @@
   color: var(--muted);
 }
 
+/* === 5. Wave 6 Live Shell UX Chrome, ErrorBoundary & Typography Utilities === */
+.rwb-tabular-nums,
+.rwb-metric-num,
+.rwb-kpi-value,
+[data-metric-num='true'] {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: 'tnum' 1, 'lnum' 1;
+}
+
+.rwb-num-cell {
+  text-align: end;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums lining-nums;
+  white-space: nowrap;
+}
+
+.rwb-metric-up {
+  color: var(--color-up);
+}
+
+.rwb-metric-down {
+  color: var(--color-down);
+}
+
+.rwb-metric-flat {
+  color: var(--muted);
+}
+
+.rwb-cmdk-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-shell-offline-host,
+.rwb-onboarding-host {
+  padding-inline: var(--rwb-page-pad-x, var(--space-6));
+  padding-block-start: var(--space-3);
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.rwb-shell-offline-host:empty,
+.rwb-onboarding-host:empty {
+  display: none;
+  padding: 0;
+}
+
+.rwb-shell-ux-dock {
+  position: fixed;
+  inset-inline-end: var(--space-4);
+  inset-block-end: var(--space-10);
+  z-index: var(--z-sticky);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  background: var(--glass-overlay);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--glass-shadow);
+}
+
+.rwb-shell-ux-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-block-size: var(--space-7);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--glass-motion-fast, var(--duration-fast)) var(--glass-ease, var(--ease-standard)),
+    color var(--glass-motion-fast, var(--duration-fast)) var(--glass-ease, var(--ease-standard)),
+    transform var(--glass-motion-fast, var(--duration-fast)) var(--glass-ease, var(--ease-standard));
+}
+
+.rwb-shell-ux-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-shell-ux-btn:active {
+  transform: scale(0.96);
+}
+
+.rwb-shell-ux-btn .ui-icon {
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
+}
+
+.rwb-collab-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.rwb-collab-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-block-start: var(--space-2);
+  min-inline-size: 0;
+}
+
+.rwb-collab-role-row,
+.rwb-collab-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+  padding: var(--space-2-5) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.rwb-collab-role-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-inline-size: 0;
+}
+
+.rwb-collab-role-title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-collab-role-sub {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-workspace-error-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rwb-workspace-error-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-warning);
+  flex-shrink: 0;
+}
+
+.rwb-workspace-error-icon .ui-icon {
+  inline-size: var(--space-4);
+  block-size: var(--space-4);
+}
+
+.rwb-workspace-error-request-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-workspace-error-request-label {
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.rwb-workspace-error-request-code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
 /* === Responsive & Accessibility === */
 @media (max-width: 48rem) {
   .rwb-onboarding-actions-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .rwb-shell-offline-host,
+  .rwb-onboarding-host {
+    padding-inline: var(--space-4);
+  }
+}
+
+/* Mobile 390x844 drawer & overflow safeguards */
+@media (max-width: 26rem) {
+  .rwb-cmdk-dialog,
+  .rwb-collab-drawer {
+    max-inline-size: calc(100vw - var(--space-4));
+  }
+
+  .rwb-undo-toast-host {
+    inline-size: calc(100vw - var(--space-6));
+    max-inline-size: calc(100vw - var(--space-6));
+  }
+
+  .rwb-undo-toast {
+    min-inline-size: 0;
+    inline-size: 100%;
+    max-inline-size: 100%;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .rwb-recycle-row,
+  .rwb-offboard-summary {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .rwb-cmdk-footer {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1-5);
+  }
+
+  .rwb-shell-ux-dock {
+    inset-inline-end: var(--space-3);
+    inset-block-end: var(--space-9);
+  }
 }
 
 @media (pointer: coarse) {
   .rwb-cmdk-item,
-  .rwb-cmdk-filter-btn {
+  .rwb-cmdk-filter-btn,
+  .rwb-shell-ux-btn {
     min-block-size: var(--space-10);
   }
 }
@@ -708,7 +933,8 @@
   .rwb-cmdk-filter-btn,
   .rwb-cmdk-item,
   .rwb-onboarding-starter,
-  .rwb-undo-toast {
+  .rwb-undo-toast,
+  .rwb-shell-ux-btn {
     transition: none;
   }
 }
@@ -716,6 +942,25 @@
 :root[data-motion='reduced'] .rwb-cmdk-filter-btn,
 :root[data-motion='reduced'] .rwb-cmdk-item,
 :root[data-motion='reduced'] .rwb-onboarding-starter,
-:root[data-motion='reduced'] .rwb-undo-toast {
+:root[data-motion='reduced'] .rwb-undo-toast,
+:root[data-motion='reduced'] .rwb-shell-ux-btn {
   transition: none;
+}
+
+@media print {
+  .rwb-shell-ux-dock,
+  .rwb-undo-toast-host,
+  .rwb-onboarding-host,
+  .rwb-onboarding-card,
+  .rwb-shell-offline-host,
+  .rwb-collab-drawer {
+    display: none !important;
+  }
+
+  .rwb-recycle-row,
+  .rwb-mcp-copy-card,
+  .rwb-collab-role-row {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 }
