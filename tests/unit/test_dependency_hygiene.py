@@ -14,8 +14,11 @@ def test_repo_dependency_hygiene_audit_surfaces_known_findings() -> None:
     assert report["schemaVersion"] == 1
     assert report["declaredCounts"]["pyprojectBase"] >= 20
     assert report["declaredCounts"]["webIn"] >= 10
-    # After Auth 2 cleanup, zero truly dead declared dependencies remain
-    assert report["zeroImportDeclared"] == []
+    # Only retired-legacy base dependencies awaiting authorized pyproject.toml cleanup
+    # may appear in zeroImportDeclared; no active dependency may regress here.
+    retired_pending_dep_cleanup = {"backtrader", "langgraph", "vectorbt"}
+    assert set(report["zeroImportDeclared"]).issubset(retired_pending_dep_cleanup)
+    assert retired_pending_dep_cleanup.issubset(set(report["zeroImportDeclared"]))
     # Implicit runtime/build dependencies are explicitly classified rather than misreported
     for implicit_dep in ("appscript", "hatchling", "python-multipart", "urllib3"):
         assert implicit_dep in report["implicitRuntimeOrBuildDeps"]
