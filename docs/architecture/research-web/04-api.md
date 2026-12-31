@@ -1463,3 +1463,5 @@ Store 按账号在 `research_drafts` 下保存 `items` 和 `requests`。旧索�
 - `GET /api/research/data/local-store/datasets/{dataset_id}/preview`（`app/research_web/local_store/routes.py`）：受限只读端点，支持 `limit`（默认 `10`，硬钳位 `1..20`），仅允许查询经 `data_catalog` 白名单登记的统一数据湖数据表样本行；数据湖不可用时返回 `503 lake_unavailable`，未登记数据集返回 `404 unknown_dataset`。
 
 > **2026-12-31 Swarm Wave 3**：将 `multiuser/gateway.py` 拆分为 `multiuser/gateway_parts/` 子模块（路由清单 103 项 1:1 映射至各子模块），不新增、删减或变更任何公开或内部 HTTP 路由、鉴权或隔离边界。
+
+> **2026-12-31 Swarm Wave 4**：在 `multiuser/team_handoff_routes.py` 既有 `/api/server/team-handoff` 路由前缀下新增 5 项团队协作治理端点：`PUT /projects/{team_id}/{project_id}/roles/{user_id}`（项目角色管理）、`DELETE /projects/{team_id}/{project_id}/items/{kind}/{object_id}`（软删除）、`POST /projects/{team_id}/{project_id}/items/{kind}/{object_id}/restore`（恢复）、`GET /projects/{team_id}/{project_id}/deleted`（回收站列表）与 `GET /projects/{team_id}/{project_id}/audit`（审计日志）；同步接入请求追踪 ID、静态/API ETag/304 与 SSE 心跳（主 FastAPI OpenAPI 仍为 871 项操作，新增 5 项已同步至独立网关 API 清单与 Atlas）。

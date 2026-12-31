@@ -1517,3 +1517,5 @@ FinGPT 显式切换时的旧聊天封存资源由既有 Store 清理只读目录
 团队项目交接复用 Python 标准库 SQLite。接入时由 Host 提供受保护的共享文件和可信项目目录，安装过程不迁移账号库。
 
 > **2026-12-31 Swarm Wave 3**：新增 `shell-dist/chunks/*.js` 不可变缓存头与依赖卫生清零（退役零引用旧依赖），保持单进程 8088 入口、安装脚本、锁文件与安全边界不变。
+
+> **2026-12-31 Swarm Wave 4**：将 `resident/deploy.py` 拆分为 `_deploy_{config,env,ops,process}.py`、加固常驻部署 Git 克隆与 Dockerfile 瘦身，并新增 `runtime_telemetry.py` 请求追踪与 ETag/304 交付；保持单进程 8088 入口、安装脚本与锁文件边界不变。

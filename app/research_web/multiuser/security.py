@@ -129,6 +129,183 @@ STATIC_ASSET_PREFIXES: tuple[str, ...] = (
     "/favicon.ico",
 )
 
+RateLimitTier = Literal["auth", "export", "ai", "default"]
+
+DEFAULT_TIER_RATE_LIMITS: dict[RateLimitTier, tuple[int, float]] = {
+    "auth": (15, 60.0),
+    "export": (20, 60.0),
+    "ai": (30, 60.0),
+    "default": (120, 60.0),
+}
+
+_AUTH_TIER_PREFIXES: tuple[str, ...] = (
+    "/api/server/login",
+    "/api/server/logout",
+    "/api/server/me/password",
+    "/api/server/me/mcp-tokens",
+    "/oauth/",
+    "/authorize",
+    "/token",
+)
+_EXPORT_TIER_MARKERS: tuple[str, ...] = (
+    "/export",
+    "/download",
+    "/api/research/export",
+)
+_AI_TIER_PREFIXES: tuple[str, ...] = (
+    "/api/research/fingpt/",
+    "/api/research/ai-news/",
+    "/api/research/aihot/",
+    "/api/research/sessions/",
+    "/api/research/qa/",
+)
+
+
+def classify_rate_limit_tier(path: str) -> RateLimitTier:
+    """Classify an HTTP request path into one of the four rate-limit tiers."""
+    normalized = (path or "/").split("?", 1)[0].strip().lower()
+    if any(normalized == prefix or normalized.startswith(prefix) for prefix in _AUTH_TIER_PREFIXES):
+        return "auth"
+    if any(marker in normalized for marker in _EXPORT_TIER_MARKERS):
+        return "export"
+    if any(normalized.startswith(prefix) for prefix in _AI_TIER_PREFIXES):
+        return "ai"
+    return "default"
+
+
+class TieredSlidingWindowLimiter:
+    """Bounded-memory per-(ip, user, tier) sliding-window rate limiter."""
+
+    def __init__(
+        self,
+        tier_limits: dict[str, tuple[int, float]] | None = None,
+        *,
+        max_tracked_keys: int = 10000,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        merged: dict[str, tuple[int, float]] = {
+            str(k): v for k, v in DEFAULT_TIER_RATE_LIMITS.items()
+        }
+        if tier_limits:
+            for tier_name, (limit_val, window_val) in tier_limits.items():
+                merged[str(tier_name).strip().lower()] = (
+                    max(1, int(limit_val)),
+                    max(1.0, float(window_val)),
+                )
+        self._tier_limits = merged
+        self._max_tracked_keys = max(16, int(max_tracked_keys))
+        self._now = clock or time.monotonic
+        self._lock = threading.Lock()
+        self._windows: dict[tuple[str, str, str], deque[float]] = {}
+
+    def _resolve_rule(
+        self, tier: str, limit: int | None, window_seconds: float | None
+    ) -> tuple[str, int, float]:
+        norm_tier = tier.strip().lower() if isinstance(tier, str) else "default"
+        if norm_tier not in self._tier_limits:
+            norm_tier = "default"
+        base_limit, base_window = self._tier_limits[norm_tier]
+        eff_limit = max(1, int(limit)) if limit is not None else base_limit
+        eff_window = max(1.0, float(window_seconds)) if window_seconds is not None else base_window
+        return norm_tier, eff_limit, eff_window
+
+    @staticmethod
+    def _key(client_ip: str, user_id: str | None, tier: str) -> tuple[str, str, str]:
+        ip_part = (_valid_ip_text(client_ip) or client_ip.strip() or "unknown")[:64]
+        user_part = (
+            user_id.strip()[:128] if isinstance(user_id, str) and user_id.strip() else "anon"
+        )
+        return (ip_part, user_part, tier)
+
+    def _evict_if_full(self) -> None:
+        if len(self._windows) >= self._max_tracked_keys:
+            drop = max(1, self._max_tracked_keys // 10)
+            for key in list(self._windows.keys())[:drop]:
+                self._windows.pop(key, None)
+
+    def check(
+        self,
+        client_ip: str,
+        user_id: str | None,
+        tier: RateLimitTier = "default",
+        *,
+        limit: int | None = None,
+        window_seconds: float | None = None,
+    ) -> ShieldDecision:
+        """Consume one slot in the ``(ip, user, tier)`` sliding window or return HTTP 429."""
+        norm_tier, max_requests, window = self._resolve_rule(tier, limit, window_seconds)
+        key = self._key(client_ip, user_id, norm_tier)
+        now = self._now()
+        cutoff = now - window
+        with self._lock:
+            hits = self._windows.get(key)
+            if hits is None:
+                self._evict_if_full()
+                hits = deque()
+                self._windows[key] = hits
+            while hits and hits[0] <= cutoff:
+                hits.popleft()
+            if len(hits) >= max_requests:
+                retry_after = max(1, int(window - (now - hits[0]) + 0.999))
+                return ShieldDecision(
+                    allowed=False,
+                    status_code=429,
+                    error_code="rate_limited",
+                    retry_after=retry_after,
+                )
+            hits.append(now)
+            return ShieldDecision(allowed=True)
+
+    def remaining(
+        self,
+        client_ip: str,
+        user_id: str | None,
+        tier: RateLimitTier = "default",
+        *,
+        limit: int | None = None,
+        window_seconds: float | None = None,
+    ) -> int:
+        """Return remaining request slots in the current sliding window without consuming."""
+        norm_tier, max_requests, window = self._resolve_rule(tier, limit, window_seconds)
+        key = self._key(client_ip, user_id, norm_tier)
+        now = self._now()
+        cutoff = now - window
+        with self._lock:
+            hits = self._windows.get(key)
+            if not hits:
+                return max_requests
+            while hits and hits[0] <= cutoff:
+                hits.popleft()
+            return max(0, max_requests - len(hits))
+
+    def reset(
+        self,
+        client_ip: str | None = None,
+        user_id: str | None = None,
+        tier: RateLimitTier | None = None,
+    ) -> int:
+        """Clear matching sliding-window buckets and return count removed."""
+        with self._lock:
+            if client_ip is None and user_id is None and tier is None:
+                removed = len(self._windows)
+                self._windows.clear()
+                return removed
+            ip_filter = (
+                (_valid_ip_text(client_ip) or client_ip.strip()) if client_ip is not None else None
+            )
+            user_filter = user_id.strip() if isinstance(user_id, str) and user_id.strip() else None
+            tier_filter = tier.strip().lower() if isinstance(tier, str) else None
+            to_drop = [
+                k
+                for k in self._windows
+                if (ip_filter is None or k[0] == ip_filter)
+                and (user_filter is None or k[1] == user_filter)
+                and (tier_filter is None or k[2] == tier_filter)
+            ]
+            for k in to_drop:
+                self._windows.pop(k, None)
+            return len(to_drop)
+
 
 def _env_int(name: str, default: int, *, minimum: int = 1) -> int:
     raw = os.environ.get(name, "").strip()
@@ -305,6 +482,16 @@ class GatewaySecurityShield:
         self._failure_timestamps: deque[float] = deque(maxlen=10000)
         self._rate_limit_timestamps: deque[float] = deque(maxlen=10000)
         self._scanner_block_timestamps: deque[float] = deque(maxlen=10000)
+        self._tiered_limiter = TieredSlidingWindowLimiter(
+            {
+                "auth": (self.config.login_ip_limit_per_min, 60.0),
+                "export": DEFAULT_TIER_RATE_LIMITS["export"],
+                "ai": DEFAULT_TIER_RATE_LIMITS["ai"],
+                "default": DEFAULT_TIER_RATE_LIMITS["default"],
+            },
+            max_tracked_keys=self.config.max_tracked_keys,
+            clock=self._now,
+        )
 
     def resolve_client_ip(self, request: Request) -> str:
         peer = request.client.host if request.client and request.client.host else ""
@@ -844,6 +1031,53 @@ class GatewaySecurityShield:
                 )
 
         return ShieldDecision(allowed=True)
+
+    def check_tiered_rate_limit(
+        self,
+        client_ip: str,
+        user_id: str | None,
+        tier: RateLimitTier = "default",
+        *,
+        path: str | None = None,
+        username: str | None = None,
+        limit: int | None = None,
+        window_seconds: float | None = None,
+    ) -> ShieldDecision:
+        """Enforce a per-(ip, user, tier) sliding-window limit with audit emission."""
+        if not self.config.enabled:
+            return ShieldDecision(allowed=True)
+        now = self._now()
+        with self._lock:
+            banned = self._active_ban(client_ip, now)
+            if banned is not None:
+                return banned
+        decision = self._tiered_limiter.check(
+            client_ip,
+            user_id,
+            tier,
+            limit=limit,
+            window_seconds=window_seconds,
+        )
+        if not decision.allowed:
+            with self._lock:
+                self._emit_event(
+                    now=now,
+                    kind="rate_limited",
+                    ip=client_ip,
+                    username=username,
+                    path=path,
+                    reason="rate_limited",
+                    detail=f"tier={tier},retry_after={decision.retry_after}",
+                )
+            log.warning(
+                "security_tiered_rate_limited",
+                tier=tier,
+                user_id=user_id,
+                client_ip=client_ip,
+                path=(path or "")[:120],
+                retry_after=decision.retry_after,
+            )
+        return decision
 
     def record_user_call(self, username: str, channel: Literal["harness", "datahub"]) -> None:
         if channel not in ("harness", "datahub"):

@@ -187,3 +187,70 @@ def test_gateway_team_reports_endpoints_and_local_publish(tmp_path: Path):
         r_del = client.delete(f"/api/server/team-reports/{rep_id}", headers=_csrf_headers(client))
         assert r_del.status_code == 200
         assert client.get("/api/server/team-reports").json()["items"] == []
+
+
+def test_shared_reports_cross_tenant_idor_request_id_and_magic_bytes(tmp_path: Path):
+    from app.research_web.multiuser.collaboration_policy import (
+        UploadValidationError,
+        validate_upload_magic_bytes,
+    )
+
+    accounts = AccountStore(tmp_path)
+    alice = accounts.create_user("alice", "AlicePass123!", role="user")
+    bob = accounts.create_user("bob", "BobPass123!", role="user")
+    accounts.update_user_governance(alice.id, user_group="团队甲")
+    accounts.update_user_governance(bob.id, user_group="团队乙")
+
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json={"ok": True}))
+    app = create_gateway(
+        accounts,
+        _DummyPool(),
+        origin="http://127.0.0.1:8088",
+        upstream=httpx.AsyncClient(transport=transport),
+        mcp_enabled=False,
+    )
+    pdf_bytes = b"%PDF-1.5\n%valid\n%%EOF\n"
+    assert validate_upload_magic_bytes("alpha.pdf", pdf_bytes).ok is True
+    with pytest.raises(UploadValidationError):
+        validate_upload_magic_bytes("alpha.pdf", b"#!/bin/sh\nrm -rf /")
+
+    with TestClient(app, base_url="http://127.0.0.1:8088") as client:
+        client.post(
+            "/api/server/login",
+            json={"username": "alice", "password": "AlicePass123!"},
+            headers=_csrf_headers(client),
+        )
+        pub = client.post(
+            "/api/server/team-reports",
+            json={
+                "title": "甲组内部纪要",
+                "kind": "pdf",
+                "filename": "alpha.pdf",
+                "content_base64": base64.b64encode(pdf_bytes).decode("ascii"),
+                "target_groups": ["团队甲"],
+            },
+            headers={**_csrf_headers(client), "X-Request-Id": "rep-trace-77"},
+        )
+        assert pub.status_code == 201
+        assert pub.headers["X-Request-Id"] == "rep-trace-77"
+        rep_id = pub.json()["item"]["id"]
+
+        client.post("/api/server/logout", headers=_csrf_headers(client))
+        client.post(
+            "/api/server/login",
+            json={"username": "bob", "password": "BobPass123!"},
+            headers=_csrf_headers(client),
+        )
+        # Cross-tenant IDOR: Bob cannot view, download raw, or delete Team A's report
+        r_view = client.get(
+            f"/api/server/team-reports/{rep_id}", headers={"X-Request-Id": "rep-idor-88"}
+        )
+        assert r_view.status_code == 404
+        assert r_view.headers["X-Request-Id"] == "rep-idor-88"
+        assert client.get(f"/api/server/team-reports/{rep_id}?raw=1&download=1").status_code == 404
+        assert (
+            client.delete(
+                f"/api/server/team-reports/{rep_id}", headers=_csrf_headers(client)
+            ).status_code
+            == 403
+        )

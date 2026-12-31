@@ -153,18 +153,18 @@ body.rwb-asset-pinned-on .asset-observation-page .asset-rail-meta-actions {
   color:var(--text); box-shadow:inset 0 -2px var(--text);
 }
 .asset-observation-page .asset-identity { margin:0 0 var(--space-2); padding:0; }
-.asset-observation-page .asset-basic-header { align-items:baseline; gap:var(--space-2) var(--space-3); min-height:44px; }
-.asset-observation-page .asset-basic-header h1 { font-size:var(--text-xl); line-height:28px; letter-spacing:0; }
+.asset-observation-page .asset-basic-header { align-items:baseline; gap:var(--space-2) var(--space-3); min-height:2.75rem; }
+.asset-observation-page .asset-basic-header h1 { font-size:var(--text-xl); line-height:1.75rem; letter-spacing:0; }
 .asset-observation-page .asset-basic-header #asset-code-display { font-size:var(--text-sm); }
 .asset-observation-page .asset-basic-price { align-items:baseline; gap:var(--space-3); }
-.asset-observation-page .asset-basic-price>strong { font-size:26px; line-height:32px; letter-spacing:0; }
+.asset-observation-page .asset-basic-price>strong { font-size:1.625rem; line-height:2rem; letter-spacing:0; }
 .asset-observation-page .asset-quote-change { font-size:var(--text-md); gap:var(--space-2); }
 .asset-observation-page .asset-quote-meta { font-size:var(--text-sm); max-width:none; }
 .asset-observation-page .asset-header-actions { align-items:center; gap:var(--space-3); }
 .asset-observation-page .asset-header-actions summary { font-size:var(--text-md); }
-.asset-observation-page .asset-code-search>input { min-height:36px; padding:var(--space-1-5) var(--space-2-5); border-radius:var(--radius-xs); font-size:var(--text-md); background:transparent; }
-.asset-observation-page .asset-header-actions [data-asset-search-slot] { width:220px; }
-.asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-grid { grid-template-columns:minmax(0,1fr) 240px; gap:var(--space-3); margin-bottom:var(--space-3); }
+.asset-observation-page .asset-code-search>input { min-height:2.25rem; padding:var(--space-1-5) var(--space-2-5); border-radius:var(--radius-xs); font-size:var(--text-md); background:transparent; }
+.asset-observation-page .asset-header-actions [data-asset-search-slot] { width:13.75rem; }
+.asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-grid { grid-template-columns:minmax(0,1fr) 15rem; gap:var(--space-3); margin-bottom:var(--space-3); }
 .asset-observation-page .asset-market-terminal,
 .asset-observation-page .asset-block,
 .asset-observation-page .panel-card,
@@ -429,8 +429,8 @@ body.rwb-asset-pinned-on .asset-observation-page .asset-rail-meta-actions {
 .asset-observation-page .asset-personal-details>summary { font-size:var(--text-md); padding:var(--space-2) 0; }
 .asset-observation-page .asset-personal .asset-block { padding:var(--space-2) 0; }
 .asset-observation-page .asset-data-info { font-size:var(--text-md); }
-.asset-observation-page .asset-data-info>summary { min-height:36px; }
-.asset-observation-page .asset-data-info>.asset-data-body { position:fixed; inset:80px 16px 24px auto; width:min(760px,calc(100vw - var(--space-8))); max-width:none; overflow:auto; padding:var(--space-4); }
+.asset-observation-page .asset-data-info>summary { min-height:2.25rem; }
+.asset-observation-page .asset-data-info>.asset-data-body { position:fixed; inset:5rem var(--space-4) var(--space-6) auto; width:min(47.5rem,calc(100vw - var(--space-8))); max-width:none; overflow:auto; padding:var(--space-4); }
 .asset-data-body .asset-source-summary { margin:0; border:0; }
 .asset-data-body .asset-source-summary>summary { padding:0 0 var(--space-2); }
 .asset-data-body .asset-source-table { font-size:var(--text-sm); }
@@ -438,45 +438,45 @@ body.rwb-asset-pinned-on .asset-observation-page .asset-rail-meta-actions {
 .asset-data-body .asset-chart-help,.asset-data-body .asset-indicator-method { display:block; font-size:var(--text-sm); margin:var(--space-3) 0; }
 .asset-data-body .asset-group-note { display:block; font-size:var(--text-sm); }
 .asset-report-meta { font-size:var(--text-sm); color:var(--muted); margin:var(--space-1) 0 var(--space-2); }
-@media(min-width:1280px) {
-  .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-grid { grid-template-columns:minmax(0,1fr) 240px; }
+@media(min-width:80rem) {
+  .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-grid { grid-template-columns:minmax(0,1fr) 15rem; }
   .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-metrics { display:block; position:static; inset:auto; width:auto; box-shadow:none; background:transparent; z-index:auto; overflow:visible; }
   .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-metrics-trigger { display:none; }
 }
-@media(max-width:1279px) {
+@media(max-width:79.9375rem) {
   .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-grid { grid-template-columns:minmax(0,1fr); }
   .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-metrics-trigger { display:inline-flex; }
   .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-metrics { padding:var(--space-4); }
   .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-metrics>header { display:flex; }
 }
-@media(max-width:959px) {
+@media(max-width:59.9375rem) {
   .asset-market-terminal .kline-btn,.asset-market-terminal .asset-chart-adjustment,
   .asset-market-terminal summary,.asset-market-terminal .chip-tab,
-  .asset-chip-settings label,.asset-chip-settings input[type=number],.asset-chip-settings footer button { min-height:44px; }
+  .asset-chip-settings label,.asset-chip-settings input[type=number],.asset-chip-settings footer button { min-height:2.75rem; }
   .asset-market-terminal .asset-main-overlay { flex-wrap:nowrap; white-space:nowrap; overflow-x:auto; pointer-events:auto; touch-action:pan-x; scrollbar-width:none; }
   .asset-market-terminal .asset-panel-readout { overflow-x:auto; text-overflow:clip; pointer-events:auto; touch-action:pan-x; scrollbar-width:none; }
   .asset-market-terminal .kline-terminal-layout { display:flex; flex-direction:column; }
   .asset-market-terminal .asset-chip-panel { display:block; padding:0; }
   .asset-market-terminal .asset-chip-heading { position:static; }
-  .asset-market-terminal .asset-chip-chart { position:relative; top:auto; width:100%; height:220px; }
+  .asset-market-terminal .asset-chip-chart { position:relative; top:auto; width:100%; height:13.75rem; }
   .asset-market-terminal .chip-tabs,.asset-market-terminal .asset-chip-stats { grid-column:auto; }
-  .asset-market-terminal .chip-stat-group { max-width:420px; }
+  .asset-market-terminal .chip-stat-group { max-width:26.25rem; }
   .asset-observation-page .panel-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
-@media(max-width:620px) {
+@media(max-width:38.75rem) {
   #main:has(.asset-observation-page) .page-content { padding:var(--space-2) var(--space-3) var(--space-4); }
   .asset-observation-page .asset-basic-header { gap:var(--space-1) var(--space-2-5); }
   .asset-observation-page .asset-header-actions { border:0; }
-  .asset-observation-page .asset-header-actions [data-asset-search-slot] { width:auto; min-width:150px; }
+  .asset-observation-page .asset-header-actions [data-asset-search-slot] { width:auto; min-width:9.375rem; }
   .asset-observation-page .panel-grid { grid-template-columns:minmax(0,1fr); }
   .asset-observation-page .asset-topic-tabs { gap:var(--space-5); }
   .asset-observation-page .kline-btn,.asset-observation-page .chip-tab,.asset-observation-page .asset-topic-tabs a,
-  .asset-observation-page .asset-chart-adjustment,.asset-observation-page summary,.asset-observation-page .asset-code-search>input { min-height:44px; }
+  .asset-observation-page .asset-chart-adjustment,.asset-observation-page summary,.asset-observation-page .asset-code-search>input { min-height:2.75rem; }
   .asset-market-terminal .asset-main-overlay { font-size:var(--text-sm); }
 }
 
-@media(min-width:1280px) {
- .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-grid { grid-template-columns:minmax(0,1fr) 240px; row-gap:0; }
+@media(min-width:80rem) {
+ .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-grid { grid-template-columns:minmax(0,1fr) 15rem; row-gap:0; }
  .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-market-full,
  .asset-observation-page:not([data-rwb-react-asset="true"]) [data-asset-chart-slot],
  .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-market-terminal { display:contents; }
@@ -500,11 +500,11 @@ body.rwb-asset-pinned-on .asset-observation-page .asset-rail-meta-actions {
 .intraday-on .asset-chart-adjustment,.intraday-on .asset-overlay-controls,.intraday-on .asset-history-status,.intraday-on [data-asset-chart-action^="history-"]{display:none!important}
 .intraday-on .kline-period-group button:not([data-intraday-mode]){background:transparent!important}
 .intraday-readout{grid-column:1/-1;grid-row:2;display:flex;gap:var(--space-1) var(--space-3-5);flex-wrap:wrap;font-size:var(--text-sm);padding:var(--space-1) 0 var(--space-2)}
-.asset-intraday-stage{grid-column:1;grid-row:3;min-width:0}.intraday-canvas{width:100%;height:560px;background:transparent;touch-action:none}
+.asset-intraday-stage{grid-column:1;grid-row:3;min-width:0}.intraday-canvas{width:100%;height:35rem;background:transparent;touch-action:none}
 .intraday-readout strong{font-variant-numeric:tabular-nums}.intraday-readout .asset-price-up{color:var(--danger)}.intraday-readout .asset-price-down{color:var(--green)}
 .asset-intraday-status{font-size:var(--text-sm);margin:var(--space-2) 0;color:var(--muted)}.asset-chart-toolbar .asset-intraday-status{margin:0;line-height:1}.asset-intraday-status summary{cursor:pointer;min-height:var(--space-8)}.asset-intraday-status p{line-height:1.6}
 [data-intraday-mode]{font:inherit;border:0;background:transparent;color:inherit;padding:var(--space-1) var(--space-2);cursor:pointer;min-height:var(--space-8);border-radius:var(--radius-xs)}[data-intraday-mode].active{background:var(--hover)}
-.intraday-readout[hidden],.asset-intraday-stage[hidden]{display:none!important}@media(max-width:619px){[data-intraday-mode],[data-intraday-refresh]{min-height:44px;min-width:44px}.intraday-canvas{height:560px}.intraday-readout{gap:var(--space-1) var(--space-2-5)}.asset-intraday-status summary{min-height:44px}}
+.intraday-readout[hidden],.asset-intraday-stage[hidden]{display:none!important}@media(max-width:38.6875rem){[data-intraday-mode],[data-intraday-refresh]{min-height:2.75rem;min-width:2.75rem}.intraday-canvas{height:35rem}.intraday-readout{gap:var(--space-1) var(--space-2-5)}.asset-intraday-status summary{min-height:2.75rem}}
 
 /* The minute canvas is a sibling, so chart event ownership never overlaps. */
 .asset-minute-k-on [data-asset-chart-slot]{display:none!important}
@@ -513,8 +513,8 @@ body.rwb-asset-pinned-on .asset-observation-page .asset-rail-meta-actions {
 .asset-market-terminal .kline-period-group{max-width:100%;overflow-x:auto;white-space:nowrap}
 .asset-minute-status{grid-column:1/-1;grid-row:4;color:var(--muted);font-size:var(--text-sm);padding:var(--space-2) 0}
 .asset-minute-status details{display:inline-block;margin-left:var(--space-3)}.asset-minute-status p{max-width:60em}
-@media(min-width:1280px){[data-asset-minute-slot]{display:contents}}
-@media(max-width:619px){.asset-minute-periods>button{min-height:44px;min-width:44px}}
+@media(min-width:80rem){[data-asset-minute-slot]{display:contents}}
+@media(max-width:38.6875rem){.asset-minute-periods>button{min-height:2.75rem;min-width:2.75rem}}
 
 /* F5 <-> F9 Deep Research Layer (Frameless Wind Density) */
 .asset-market-terminal .asset-f9-btn {

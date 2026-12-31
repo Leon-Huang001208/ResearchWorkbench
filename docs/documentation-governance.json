@@ -184,6 +184,11 @@
       "purpose": "Claude-specific rule delta"
     },
     {
+      "exact": "scripts/README.md",
+      "status": "current",
+      "purpose": "repository script directory index and usage conventions"
+    },
+    {
       "prefix": "docs/",
       "status": "current",
       "purpose": "current product, architecture, development, operations and compatibility documentation"

@@ -149,3 +149,92 @@ def test_hashed_shell_chunks_send_immutable_cache_and_gzip_while_entry_assets_st
     missing = app_client.get("/static/shell-dist/chunks/missing-AbC12345.js")
     assert missing.status_code == 404
     assert "immutable" not in missing.headers.get("cache-control", "")
+
+
+def test_request_id_echo_sanitization_and_generation(client):
+    """Middleware echoes valid X-Request-Id, replaces invalid ones, and generates 12-hex IDs."""
+    # 1. Missing header -> 12-char lowercase hex generated
+    r_gen = client.get("/api/research/data/registry")
+    assert r_gen.status_code == 200
+    gen_id = r_gen.headers.get("x-request-id", "")
+    assert re.fullmatch(r"[0-9a-f]{12}", gen_id)
+
+    # 2. Valid header echoed verbatim on 200 and 403/404 responses
+    valid_id = "req_trace-2026.12_A1"
+    r_echo = client.get("/api/research/data/registry", headers={"X-Request-Id": valid_id})
+    assert r_echo.status_code == 200
+    assert r_echo.headers.get("x-request-id") == valid_id
+
+    r_denied = client.get(
+        "/api/research/data/registry",
+        headers={"X-Request-Id": valid_id, "Origin": "https://evil.example"},
+    )
+    assert r_denied.status_code == 403
+    assert r_denied.headers.get("x-request-id") == valid_id
+
+    # 3. Invalid headers (spaces, slashes, >64 chars) are rejected and replaced
+    for bad_id in ("bad id with spaces", "../traversal", "x" * 65, "semi;colon"):
+        r_bad = client.get("/api/research/data/registry", headers={"X-Request-Id": bad_id})
+        assert r_bad.status_code == 200
+        assigned = r_bad.headers.get("x-request-id", "")
+        assert assigned != bad_id
+        assert re.fullmatch(r"[0-9a-f]{12}", assigned)
+
+
+def test_catalog_and_registry_etag_304_and_security_headers():
+    """GET /api/research/data/{catalog,registry} emit SHA-256 ETag and honor If-None-Match -> 304."""
+    app = create_app()
+    catalog_payload = {"sources": [{"id": "akshare", "status": "ok"}], "version": 1}
+    app.state.research = SimpleNamespace(
+        datahub=SimpleNamespace(catalog=lambda: dict(catalog_payload))
+    )
+    test_client = TestClient(app)
+
+    for path in ("/api/research/data/registry", "/api/research/data/catalog"):
+        first = test_client.get(path, headers={"X-Request-Id": "etag-test-1"})
+        assert first.status_code == 200
+        etag = first.headers.get("etag", "")
+        assert re.fullmatch(r'W/"[0-9a-f]{16}"', etag)
+        assert first.headers.get("x-content-type-options") == "nosniff"
+        assert first.headers.get("referrer-policy") == "no-referrer"
+        assert first.headers.get("x-request-id") == "etag-test-1"
+
+        # Matching weak ETag -> 304 Not Modified with empty body & security headers preserved
+        not_mod = test_client.get(
+            path,
+            headers={"If-None-Match": etag, "X-Request-Id": "etag-test-2"},
+        )
+        assert not_mod.status_code == 304
+        assert not_mod.content == b""
+        assert not_mod.headers.get("etag") == etag
+        assert not_mod.headers.get("x-content-type-options") == "nosniff"
+        assert not_mod.headers.get("referrer-policy") == "no-referrer"
+        assert not_mod.headers.get("x-request-id") == "etag-test-2"
+
+        # Strong-form match inside a comma-separated If-None-Match list also hits 304
+        strong_form = etag[2:]
+        not_mod_list = test_client.get(
+            path,
+            headers={"If-None-Match": f'"deadbeef00000000", {strong_form}'},
+        )
+        assert not_mod_list.status_code == 304
+
+        # Stale/mismatched If-None-Match returns fresh 200 payload
+        stale = test_client.get(path, headers={"If-None-Match": 'W/"0000000000000000"'})
+        assert stale.status_code == 200
+        assert stale.headers.get("etag") == etag
+
+    # Mutating catalog payload changes ETag and invalidates old If-None-Match
+    old_etag = test_client.get("/api/research/data/catalog").headers["etag"]
+    catalog_payload["version"] = 2
+    refreshed = test_client.get("/api/research/data/catalog", headers={"If-None-Match": old_etag})
+    assert refreshed.status_code == 200
+    assert refreshed.headers["etag"] != old_etag
+    assert refreshed.json()["version"] == 2
+
+    # Verify runtime telemetry recorded the route latency samples
+    snap = app.state.runtime_telemetry.snapshot()
+    assert snap["schema"] == "runtime-telemetry-v1"
+    assert "GET /api/research/data/registry" in snap["routes"]
+    assert "GET /api/research/data/catalog" in snap["routes"]
+    assert snap["routes"]["GET /api/research/data/catalog"]["count"] >= 5

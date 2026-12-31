@@ -369,3 +369,5 @@ MCP/DataHub 精确 lane 的路径选择器。本次不执行 FinGPT 三组比较
 > **2026-12-31 Swarm Wave 2 CI 提速与精确范围扩展**：优化 pytest 夹具与测试日志开销、扩展 `scripts/ci_scope.py`（纳入 `service_capabilities.py`、`service_lifecycle.py` 及新拆分模块映射）并在 `deploy.py` 复用缓存 `node_modules`，同时移除 6 份因历史模块退役而失效的旧 unit 测试；不改变 GitHub Actions 四路分片拓扑、超时或 FinGPT 对比基线。
 
 > **2026-12-31 Swarm Wave 3 CI 范围与退役同步**：扩展 `scripts/ci_scope.py` 精确范围覆盖 Wave 3 新增后端子包（`gateway_parts/`、`service_manager_parts/`、`strategy_parts/`、`insights_parts/`、`news_parts/`、`export_parts/`、`lake_reader/`、`ingest_parts/`、`wind_client/`、`zhiqiu_client/`）并清理已退役历史模块对应旧单测；不改变 GitHub Actions 四路分片拓扑、超时或 FinGPT 对比基线。
+
+> **2026-12-31 Swarm Wave 4 CI 范围与脚本索引同步**：扩展 `scripts/ci_scope.py` 覆盖 Wave 4 新增模块（`collaboration_policy.py`、`runtime_telemetry.py`、`automation/service_parts/`、`capabilities/catalog_parts/`、`logic/storage_parts/`、`multi_asset_parts/`）与 `scripts/README.md`，保留 RSI Wave 9 登记项；不改变 GitHub Actions 四路分片拓扑、超时或 FinGPT 对比基线。

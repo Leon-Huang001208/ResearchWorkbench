@@ -1104,3 +1104,435 @@ def test_team_handoff_gateway_routes_rbac_and_private_note_isolation(tmp_path):
     assert assignment.json() == {"state": "accepted", "assignee_id": bob_id, "revision": 4}
     assert bob_client.get(base + "/pending").json()["items"] == []
     assert admin.id != bob_id
+
+
+def test_collaboration_policy_rbac_optimistic_lock_csv_and_magic_bytes():
+    import io
+    import zipfile
+
+    from app.research_web.multiuser.collaboration_policy import (
+        OptimisticLockConflictError,
+        UploadValidationError,
+        WorkspaceRole,
+        assert_optimistic_version,
+        can_admin,
+        can_edit,
+        can_perform,
+        can_read,
+        sanitize_csv_cell,
+        sanitize_csv_row,
+        validate_upload_magic_bytes,
+    )
+
+    # 1. Owner / Editor / Viewer matrix
+    assert (
+        can_read(WorkspaceRole.OWNER)
+        and can_edit(WorkspaceRole.OWNER)
+        and can_admin(WorkspaceRole.OWNER)
+    )
+    assert (
+        can_read(WorkspaceRole.EDITOR)
+        and can_edit(WorkspaceRole.EDITOR)
+        and not can_admin(WorkspaceRole.EDITOR)
+    )
+    assert (
+        can_read(WorkspaceRole.VIEWER)
+        and not can_edit(WorkspaceRole.VIEWER)
+        and not can_admin(WorkspaceRole.VIEWER)
+    )
+    assert not can_read(None) and not can_edit("unknown") and not can_admin("viewer")
+    assert can_perform("owner", "soft_delete") and not can_perform("editor", "soft_delete")
+    assert can_perform("editor", "accept") and not can_perform("viewer", "accept")
+    assert can_perform("viewer", "read") and not can_perform("owner", "unknown_op")
+
+    # 2. Optimistic lock assertion (None is backward-compatible; stale raises 409 payload)
+    assert assert_optimistic_version(3, None) == 3
+    assert assert_optimistic_version(3, 3) == 3
+    with pytest.raises(OptimisticLockConflictError) as conflict_err:
+        assert_optimistic_version(3, 2, resource="checklist:t/p")
+    assert conflict_err.value.status == 409
+    payload = conflict_err.value.to_payload()
+    assert payload["code"] == "version_conflict"
+    assert payload["current_version"] == 3
+    assert payload["expected_version"] == 2
+    assert payload["resource"] == "checklist:t/p"
+
+    # 3. CSV formula sanitization
+    for dangerous in (
+        "=cmd|' /C calc'!A0",
+        "+SUM(1,2)",
+        "-2+3",
+        "@SUM(A1)",
+        "\t=1",
+        "\r=1",
+        " =1+1",
+    ):
+        sanitized = sanitize_csv_cell(dangerous)
+        assert sanitized.startswith("'")
+        assert sanitize_csv_cell(sanitized) == sanitized
+    assert sanitize_csv_cell("600519.SH") == "600519.SH"
+    assert sanitize_csv_cell("贵州茅台") == "贵州茅台"
+    assert sanitize_csv_cell(None) == ""
+    assert sanitize_csv_row(["=1+1", "normal", "+2"]) == ["'=1+1", "normal", "'+2"]
+
+    # 4. Magic-byte upload validation (valid & spoofed payloads)
+    assert validate_upload_magic_bytes("report.pdf", b"%PDF-1.7\n...").detected_type == "pdf"
+    assert (
+        validate_upload_magic_bytes("chart.png", b"\x89PNG\r\n\x1a\n\x00\x00").detected_type
+        == "png"
+    )
+    assert validate_upload_magic_bytes("photo.jpg", b"\xff\xd8\xff\xe0JFIF").detected_type == "jpeg"
+    assert validate_upload_magic_bytes("bundle.zip", b"PK\x03\x04\x14\x00").detected_type == "zip"
+    assert (
+        validate_upload_magic_bytes("notes.md", "# 投研笔记\nOK".encode()).detected_type == "text"
+    )
+    assert (
+        validate_upload_magic_bytes(
+            "bom.csv", b"\xef\xbb\xbfsymbol,price\n600519.SH,1500"
+        ).detected_type
+        == "text"
+    )
+
+    docx_buf = io.BytesIO()
+    with zipfile.ZipFile(docx_buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("word/document.xml", "<w:document/>")
+    docx_bytes = docx_buf.getvalue()
+    assert validate_upload_magic_bytes("memo.docx", docx_bytes).detected_type == "docx"
+    assert validate_upload_magic_bytes("memo_head.docx", docx_bytes[:32]).detected_type == "docx"
+
+    xlsx_buf = io.BytesIO()
+    with zipfile.ZipFile(xlsx_buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("xl/workbook.xml", "<workbook/>")
+    xlsx_bytes = xlsx_buf.getvalue()
+    assert validate_upload_magic_bytes("model.xlsx", xlsx_bytes).detected_type == "xlsx"
+
+    # Cross-OOXML spoofing and binary disguise rejected
+    with pytest.raises(UploadValidationError) as bad_docx:
+        validate_upload_magic_bytes("spoofed.docx", xlsx_bytes)
+    assert bad_docx.value.code == "invalid_ooxml_archive"
+
+    with pytest.raises(UploadValidationError) as bad_pdf:
+        validate_upload_magic_bytes("fake.pdf", b"<html><script>alert(1)</script></html>")
+    assert bad_pdf.value.code == "magic_byte_mismatch"
+
+    with pytest.raises(UploadValidationError) as bad_csv:
+        validate_upload_magic_bytes("evil.csv", b"MZ\x90\x00\x03\x00\x00\x00")
+    assert bad_csv.value.code == "magic_byte_mismatch"
+
+    with pytest.raises(UploadValidationError) as bad_utf8:
+        validate_upload_magic_bytes("broken.txt", b"\xff\xfe\xfd\x80\x81")
+    assert bad_utf8.value.code == "invalid_utf8_text"
+
+    with pytest.raises(UploadValidationError) as bad_ext:
+        validate_upload_magic_bytes("payload.exe", b"MZ\x90\x00")
+    assert bad_ext.value.code == "unsupported_file_type"
+
+    assert validate_upload_magic_bytes("empty.pdf", b"", raise_on_error=False).ok is False
+
+
+def test_team_handoff_rbac_optimistic_lock_soft_delete_restore_audit_and_idor(tmp_path):
+    accounts = AccountStore(tmp_path / "accounts")
+    admin = accounts.create_user("lead_admin", ADMIN_PW, role="admin")
+    editor = accounts.create_user("ed_user", ALICE_PW, role="user")
+    viewer = accounts.create_user("view_user", BOB_PW, role="user")
+    outsider = accounts.create_user("outsider_b", "OutsiderPass123!", role="user")
+    accounts.update_user_governance(editor.id, user_group="team-a")
+    accounts.update_user_governance(viewer.id, user_group="team-a")
+    accounts.update_user_governance(outsider.id, user_group="team-b")
+
+    gateway = create_gateway(accounts, _FakePool({}, {}), origin=ORIGIN)
+
+    def _cli(username: str, password: str, ip: str) -> TestClient:
+        c = TestClient(gateway, base_url=ORIGIN)
+        _login(c, username, password, ip=ip)
+        return c
+
+    owner_cli = _cli("lead_admin", ADMIN_PW, "203.0.113.21")
+    editor_cli = _cli("ed_user", ALICE_PW, "203.0.113.22")
+    viewer_cli = _cli("view_user", BOB_PW, "203.0.113.23")
+    outsider_cli = _cli("outsider_b", "OutsiderPass123!", "203.0.113.24")
+
+    base = "/api/server/team-handoff/projects/team-a/proj-1"
+    hdr = {"Origin": ORIGIN}
+
+    # 1. Owner assigns explicit Editor & Viewer roles; Editor/Viewer/Outsider cannot alter roles
+    assert (
+        owner_cli.put(
+            base + f"/roles/{editor.id}", headers=hdr, json={"role": "editor"}
+        ).status_code
+        == 200
+    )
+    assert (
+        owner_cli.put(
+            base + f"/roles/{viewer.id}", headers=hdr, json={"role": "viewer"}
+        ).status_code
+        == 200
+    )
+    assert (
+        editor_cli.put(
+            base + f"/roles/{viewer.id}", headers=hdr, json={"role": "owner"}
+        ).status_code
+        == 403
+    )
+    assert (
+        owner_cli.put(
+            base + f"/roles/{outsider.id}", headers=hdr, json={"role": "viewer"}
+        ).status_code
+        == 403
+    )
+
+    # 2. Checklist creation returns optimistic-lock version=1; stale expected_version gets 409
+    item_payload = {
+        "kind": "report_workflow",
+        "object_id": "wf-q4",
+        "version": "v1",
+        "author_id": editor.id,
+        "owner_id": admin.id,
+        "visibility": "team",
+        "plan_ids": ["p1"],
+    }
+    first = owner_cli.post(base + "/checklist", headers=hdr, json={"items": [item_payload]})
+    assert first.status_code == 201
+    assert first.json()["version"] == 1
+
+    stale = owner_cli.post(
+        base + "/checklist",
+        headers=hdr,
+        json={"items": [item_payload], "expected_version": 0},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "version_conflict"
+    assert stale.json()["current_version"] == 1
+    assert stale.json()["expected_version"] == 0
+
+    fresh = owner_cli.post(
+        base + "/checklist",
+        headers=hdr,
+        json={"items": [item_payload], "expected_version": 1},
+    )
+    assert fresh.status_code == 201
+    assert fresh.json()["version"] == 2
+
+    # 3. Viewer can read inventory & audit, but is strictly denied write/accept/decline/delete
+    assert viewer_cli.get(base + "/inventory").status_code == 200
+    assert viewer_cli.get(base + "/audit").status_code == 200
+    assert (
+        owner_cli.post(
+            base + "/items/report_workflow/wf-q4/offer",
+            headers=hdr,
+            json={"version": "v1", "revision": 0, "candidate_id": viewer.id},
+        ).status_code
+        == 403
+    )
+
+    # 4. Offer to Editor with stale expected_version -> 409 version_conflict; valid succeeds
+    stale_offer = owner_cli.post(
+        base + "/items/report_workflow/wf-q4/offer",
+        headers=hdr,
+        json={"version": "v1", "revision": 0, "candidate_id": editor.id, "expected_version": 9},
+    )
+    assert stale_offer.status_code == 409
+    assert stale_offer.json()["code"] == "version_conflict"
+    assert stale_offer.json()["current_version"] == 0
+    assert stale_offer.json()["expected_version"] == 9
+
+    ok_offer = owner_cli.post(
+        base + "/items/report_workflow/wf-q4/offer",
+        headers=hdr,
+        json={"version": "v1", "revision": 0, "candidate_id": editor.id, "expected_version": 0},
+    )
+    assert ok_offer.status_code == 200
+    assert (
+        viewer_cli.post(
+            base + "/items/report_workflow/wf-q4/accept",
+            headers=hdr,
+            json={"version": "v1", "revision": 1},
+        ).status_code
+        == 403
+    )
+    assert (
+        editor_cli.post(
+            base + "/items/report_workflow/wf-q4/accept",
+            headers=hdr,
+            json={"version": "v1", "revision": 1, "expected_version": 1},
+        ).status_code
+        == 200
+    )
+
+    # 5. Soft-delete (Owner only) + optimistic-lock check + restore
+    assert editor_cli.delete(base + "/items/report_workflow/wf-q4", headers=hdr).status_code == 403
+    assert viewer_cli.delete(base + "/items/report_workflow/wf-q4", headers=hdr).status_code == 403
+    # Item lock_version is 2 after 2 checklist saves; stale expected_version=1 returns 409
+    stale_del = owner_cli.delete(
+        base + "/items/report_workflow/wf-q4",
+        headers=hdr,
+        params={"expected_version": 1, "reason": "obsolete"},
+    )
+    assert stale_del.status_code == 409
+    assert stale_del.json()["code"] == "version_conflict"
+    assert stale_del.json()["current_version"] == 2
+
+    deleted = owner_cli.delete(
+        base + "/items/report_workflow/wf-q4",
+        headers=hdr,
+        params={"expected_version": 2, "reason": "archived"},
+    )
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted_at"] is not None
+    assert deleted.json()["version"] == 3
+    assert owner_cli.get(base + "/inventory").json()["items"] == []
+    assert len(owner_cli.get(base + "/deleted").json()["items"]) == 1
+
+    # Restore with stale expected_version -> 409; valid restores item back to inventory
+    stale_restore = owner_cli.post(
+        base + "/items/report_workflow/wf-q4/restore",
+        headers=hdr,
+        json={"expected_version": 2},
+    )
+    assert stale_restore.status_code == 409
+    assert stale_restore.json()["code"] == "version_conflict"
+
+    restored = owner_cli.post(
+        base + "/items/report_workflow/wf-q4/restore",
+        headers=hdr,
+        json={"expected_version": 3},
+    )
+    assert restored.status_code == 200
+    assert restored.json()["deleted_at"] is None
+    assert restored.json()["version"] == 4
+    assert len(owner_cli.get(base + "/inventory").json()["items"]) == 1
+
+    # 6. Structured audit log captures all actions with actor_id/resource/action/timestamp
+    audit_resp = owner_cli.get(base + "/audit")
+    assert audit_resp.status_code == 200
+    entries = audit_resp.json()["entries"]
+    actions = {e["action"] for e in entries}
+    assert {
+        "role.update",
+        "checklist.save",
+        "item.offer",
+        "item.accept",
+        "item.soft_delete",
+        "item.restore",
+    }.issubset(actions)
+    for entry in entries:
+        assert entry["actor_id"] and entry["resource"] and entry["action"] and entry["timestamp"]
+
+    # 7. Cross-tenant IDOR matrix: Team B outsider denied across ALL read & write endpoints
+    assert outsider_cli.get(base + "/inventory").status_code == 403
+    assert outsider_cli.get(base + "/pending").status_code == 403
+    assert outsider_cli.get(base + "/deleted").status_code == 403
+    assert outsider_cli.get(base + "/audit").status_code == 403
+    assert (
+        outsider_cli.get(
+            base + "/items/report_workflow/wf-q4/assignment", params={"version": "v1"}
+        ).status_code
+        == 403
+    )
+    assert (
+        outsider_cli.post(
+            base + "/checklist", headers=hdr, json={"items": [item_payload]}
+        ).status_code
+        == 403
+    )
+    assert (
+        outsider_cli.delete(base + "/items/report_workflow/wf-q4", headers=hdr).status_code == 403
+    )
+    assert (
+        outsider_cli.post(base + "/items/report_workflow/wf-q4/restore", headers=hdr).status_code
+        == 403
+    )
+    # Cross-user page header spoofing denied with 401
+    assert (
+        outsider_cli.get(base + "/inventory", headers={"X-RWB-Page-User": editor.id}).status_code
+        == 401
+    )
+
+
+def test_gateway_x_request_id_propagation_and_tiered_sliding_window_limiter(tmp_path):
+    from app.research_web.multiuser.collaboration_policy import REQUEST_ID_PATTERN
+    from app.research_web.multiuser.security import (
+        TieredSlidingWindowLimiter,
+        classify_rate_limit_tier,
+    )
+
+    # 1. Tier classification & sliding-window per-(ip, user, tier) isolation
+    assert classify_rate_limit_tier("/api/server/login") == "auth"
+    assert classify_rate_limit_tier("/api/research/reports/1/export") == "export"
+    assert classify_rate_limit_tier("/api/research/fingpt/sessions") == "ai"
+    assert classify_rate_limit_tier("/api/research/assets/list") == "default"
+
+    clock = _FakeClock(start=3000.0)
+    limiter = TieredSlidingWindowLimiter(
+        {"auth": (2, 60.0), "export": (2, 60.0), "ai": (3, 60.0), "default": (5, 60.0)},
+        clock=clock,
+    )
+    assert limiter.check("203.0.113.1", "u1", "export").allowed
+    assert limiter.check("203.0.113.1", "u1", "export").allowed
+    blocked = limiter.check("203.0.113.1", "u1", "export")
+    assert not blocked.allowed and blocked.status_code == 429 and (blocked.retry_after or 0) >= 1
+    # Same IP+user in a different tier and different user in same tier remain unaffected
+    assert limiter.check("203.0.113.1", "u1", "ai").allowed
+    assert limiter.check("203.0.113.1", "u2", "export").allowed
+    # Window slides cleanly after 61s
+    clock.advance(61.0)
+    assert limiter.check("203.0.113.1", "u1", "export").allowed
+
+    shield = GatewaySecurityShield(
+        SecurityConfig(trusted_proxies=frozenset({"testclient", "127.0.0.1"})),
+        clock=clock,
+    )
+    assert shield.check_tiered_rate_limit("203.0.113.5", "u1", "export", limit=1).allowed
+    sec_limited = shield.check_tiered_rate_limit(
+        "203.0.113.5", "u1", "export", path="/api/research/export", username="alice", limit=1
+    )
+    assert not sec_limited.allowed and sec_limited.status_code == 429
+    assert shield.snapshot(limit=5)["events"][0]["kind"] == "rate_limited"
+
+    # 2. Gateway X-Request-Id preserve / mint / sanitize + upstream tenant 8088 forwarding
+    accounts = AccountStore(tmp_path / "accounts", clock=clock)
+    alice = accounts.create_user("alice", ALICE_PW, role="user")
+    seen_upstream_ids: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_upstream_ids.append(request.headers.get("x-request-id"))
+        return httpx.Response(200, json={"ok": True})
+
+    upstream = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    pool = _FakePool({alice.id: Backend("http://alice.local", "a" * 40)}, {alice.id: "a" * 40})
+    app = create_gateway(accounts, pool, origin=ORIGIN, upstream=upstream, security_shield=shield)
+
+    with TestClient(app, base_url=ORIGIN) as client:
+        # Unauthenticated rejection still echoes a valid X-Request-Id
+        unauth = client.get("/api/server/me", headers={"X-Request-Id": "valid_req.123-abc"})
+        assert unauth.status_code == 401
+        assert unauth.headers["X-Request-Id"] == "valid_req.123-abc"
+
+        _login(client, "alice", ALICE_PW, ip="203.0.113.8")
+
+        # Valid X-Request-Id preserved end-to-end to tenant 8088 and echoed back
+        r1 = client.get(
+            "/api/research/ping",
+            headers={"X-Request-Id": "trace-8089.to-8088_01"},
+        )
+        assert r1.status_code == 200
+        assert r1.headers["X-Request-Id"] == "trace-8089.to-8088_01"
+        assert seen_upstream_ids[-1] == "trace-8089.to-8088_01"
+
+        # Missing X-Request-Id mints a valid ID and forwards it upstream
+        r2 = client.get("/api/research/ping")
+        assert r2.status_code == 200
+        minted = r2.headers["X-Request-Id"]
+        assert REQUEST_ID_PATTERN.fullmatch(minted)
+        assert seen_upstream_ids[-1] == minted
+
+        # Invalid/oversized X-Request-Id is replaced (never echoed or forwarded raw)
+        bad_id = "bad id/with spaces;" + ("x" * 70)
+        r3 = client.get("/api/research/ping", headers={"X-Request-Id": bad_id})
+        assert r3.status_code == 200
+        sanitized = r3.headers["X-Request-Id"]
+        assert sanitized != bad_id
+        assert REQUEST_ID_PATTERN.fullmatch(sanitized)
+        assert seen_upstream_ids[-1] == sanitized

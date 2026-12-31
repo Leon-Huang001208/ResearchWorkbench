@@ -947,3 +947,135 @@ async def test_gateway_concurrent_report_page_reads_no_account_store_503(tmp_pat
 
     assert [resp.status_code for resp in responses] == [200] * len(paths)
     assert all("account_store_failed" not in resp.text for resp in responses)
+
+
+def test_offboard_user_revokes_sessions_and_mcp_tokens_audits_and_hands_over(tmp_path):
+    from app.research_web.multiuser.team_handoff_routes import (
+        ChecklistItemInput,
+        CreateChecklistRequest,
+        TeamHandoffService,
+    )
+
+    store = AccountStore(tmp_path / "accounts")
+    admin1 = store.create_user("admin1", PASSWORD, "admin", email="admin1@example.com")
+    admin2 = store.create_user("admin2", PASSWORD, "admin")
+    departing = store.create_user("departing", PASSWORD, "user", email="dep@example.com")
+    successor = store.create_user("successor", PASSWORD, "user")
+    disabled_user = store.create_user("inactive", PASSWORD, "user")
+    store.set_enabled(disabled_user.id, False)
+    store.update_user_governance(departing.id, user_group="alpha")
+    store.update_user_governance(successor.id, user_group="alpha")
+
+    # Reject self-offboarding, non-admin actor, primary user, disabled successor, and self-successor
+    with error_code("cannot_offboard_self", 409):
+        store.offboard_user(admin1.id, admin1.id, reason="self")
+    with error_code("administrator_required", 403):
+        store.offboard_user(departing.id, successor.id, reason="unauth")
+    with error_code("cannot_offboard_primary", 409):
+        store.offboard_user(admin1.id, departing.id, primary_user_id=departing.id)
+    with error_code("invalid_successor", 422):
+        store.offboard_user(admin1.id, departing.id, successor_user_id=departing.id)
+    with error_code("successor_disabled", 409):
+        store.offboard_user(admin1.id, departing.id, successor_user_id=disabled_user.id)
+
+    # Create multiple active browser sessions + MCP OAuth grant & PAT rows for departing user
+    tok1, _ = store.login("departing", PASSWORD)
+    tok2, _ = store.login("departing", PASSWORD)
+    assert store.active_session_count(departing.id) == 2
+
+    with sqlite3.connect(store.path) as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS mcp_oauth_grants "
+            "(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS mcp_oauth_requests "
+            "(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0)"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS mcp_api_tokens "
+            "(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)"
+        )
+        db.execute("INSERT INTO mcp_oauth_grants VALUES ('g1', ?, 0)", (departing.id,))
+        db.execute("INSERT INTO mcp_oauth_requests VALUES ('r1', ?, 0)", (departing.id,))
+        db.execute("INSERT INTO mcp_api_tokens VALUES ('pat1', ?, 0)", (departing.id,))
+        db.execute("INSERT INTO mcp_api_tokens VALUES ('pat2', ?, 0)", (successor.id,))
+
+    # Seed team handoff item owned by departing user so offboarding hands it over
+    handoff_svc = TeamHandoffService(store)
+    asyncio.run(
+        handoff_svc.create_checklist(
+            admin1,
+            "alpha",
+            "proj-handover",
+            CreateChecklistRequest(
+                items=[
+                    ChecklistItemInput(
+                        kind="report_workflow",
+                        object_id="wf-owned",
+                        version="v1",
+                        author_id=departing.id,
+                        owner_id=departing.id,
+                        visibility="team",
+                        plan_ids=["plan-a"],
+                    )
+                ]
+            ),
+        )
+    )
+
+    callback_calls: list[tuple[str, str]] = []
+
+    def _custom_handover(old_uid: str, new_uid: str) -> dict[str, int]:
+        callback_calls.append((old_uid, new_uid))
+        return {"transferred": 1}
+
+    result = store.offboard_user(
+        admin1.id,
+        departing.id,
+        successor_user_id=successor.id,
+        reason="resigned 2026-12",
+        resource_handover=_custom_handover,
+    )
+    assert result["account"]["enabled"] is False
+    assert result["revoked_sessions"] == 2
+    assert result["revoked_oauth_grants"] == 1
+    assert result["revoked_mcp_tokens"] == 1
+    assert result["handover"]["reassigned_handoff_items"] == 1
+    assert result["handover"]["custom_handover"] == {"transferred": 1}
+    assert callback_calls == [(departing.id, successor.id)]
+
+    # Sessions & login are immediately dead
+    assert store.authenticate(tok1) is None
+    assert store.authenticate(tok2) is None
+    with error_code("invalid_credentials", 401):
+        store.login("departing", PASSWORD)
+
+    # Departing user's MCP grants/PATs revoked, successor's PAT untouched
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT revoked FROM mcp_oauth_grants WHERE id='g1'").fetchone()[0] == 1
+        assert (
+            db.execute("SELECT consumed FROM mcp_oauth_requests WHERE id='r1'").fetchone()[0] == 1
+        )
+        assert db.execute("SELECT revoked FROM mcp_api_tokens WHERE id='pat1'").fetchone()[0] == 1
+        assert db.execute("SELECT revoked FROM mcp_api_tokens WHERE id='pat2'").fetchone()[0] == 0
+
+    # Team handoff item ownership transferred to successor and audited
+    inv = asyncio.run(handoff_svc.inventory(successor, "alpha", "proj-handover"))
+    assert len(inv) == 1 and inv[0]["owner_id"] == successor.id
+
+    # Account audit log recorded the offboarding event
+    events = store.list_audit_events(target_user_id=departing.id)
+    assert len(events) == 1
+    assert events[0]["actor_id"] == admin1.id
+    assert events[0]["action"] == "account.offboard"
+    assert events[0]["detail"]["successor_user_id"] == successor.id
+    assert events[0]["detail"]["revoked_sessions"] == 2
+
+    # Offboarding second admin succeeds, then offboarding the last active admin is rejected (409)
+    store.offboard_user(admin1.id, admin2.id, reason="role rotation")
+    with error_code("cannot_offboard_self", 409):
+        store.offboard_user(admin1.id, admin1.id, reason="self")
+    with error_code("last_active_admin", 409):
+        store.offboard_user("ops-operator", admin1.id, reason="sole-admin-blocked")
+    assert store.get_user(admin1.id).enabled is True

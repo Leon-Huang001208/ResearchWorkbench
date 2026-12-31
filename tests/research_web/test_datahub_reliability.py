@@ -862,5 +862,301 @@ class DataHubExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.code, "data_pit_unavailable")
 
 
+class ProviderCircuitBreakerTests(unittest.TestCase):
+    def test_policy_validation_rejects_invalid_thresholds(self):
+        from app.research_web.datahub.reliability import ProviderCircuitBreaker
+
+        with self.assertRaises(ValueError):
+            ProviderCircuitBreaker(failure_threshold=0)
+        with self.assertRaises(ValueError):
+            ProviderCircuitBreaker(window_seconds=0)
+        with self.assertRaises(ValueError):
+            ProviderCircuitBreaker(cooldown_seconds=-1)
+        with self.assertRaises(ValueError):
+            ProviderCircuitBreaker(half_open_max_probes=0)
+        with self.assertRaises(ValueError):
+            ProviderCircuitBreaker(max_entries=0)
+        breaker = ProviderCircuitBreaker()
+        with self.assertRaises(ValueError):
+            breaker.allow_request("   ")
+
+    def test_sliding_window_expires_old_failures_and_trips_on_burst(self):
+        from app.research_web.datahub.reliability import ProviderCircuitBreaker
+
+        now = [0.0]
+        breaker = ProviderCircuitBreaker(
+            failure_threshold=3,
+            window_seconds=10.0,
+            cooldown_seconds=20.0,
+            clock=lambda: now[0],
+        )
+        breaker.record_failure("tushare", "market_bars", code="provider_timeout")
+        now[0] = 4.0
+        breaker.record_failure("tushare", "market_bars", code="provider_timeout")
+        self.assertEqual(breaker.state("tushare", "market_bars"), "closed")
+        self.assertTrue(breaker.allow_request("tushare", "market_bars"))
+
+        # Advance past first failure's window (t=0 expires at t=11 with window=10)
+        now[0] = 11.0
+        breaker.record_failure("tushare", "market_bars", code="vendor_unreachable")
+        self.assertEqual(breaker.state("tushare", "market_bars"), "closed")
+        snap = breaker.snapshot()["tushare:market_bars"]
+        self.assertEqual(snap["failures_in_window"], 2)
+
+        # One more failure within window trips the circuit to open
+        now[0] = 12.0
+        breaker.record_failure("tushare", "market_bars", code="vendor_unreachable")
+        self.assertEqual(breaker.state("tushare", "market_bars"), "open")
+        self.assertFalse(breaker.allow_request("tushare", "market_bars"))
+        # Capability isolation: financials remains closed
+        self.assertTrue(breaker.allow_request("tushare", "financials"))
+        with self.assertRaisesRegex(ProviderError, "provider_busy"):
+            breaker.acquire("tushare", "market_bars")
+
+    def test_open_cooldown_half_open_probe_reopen_and_recovery(self):
+        from app.research_web.datahub.reliability import ProviderCircuitBreaker
+
+        now = [100.0]
+        breaker = ProviderCircuitBreaker(
+            failure_threshold=2,
+            window_seconds=30.0,
+            cooldown_seconds=15.0,
+            half_open_max_probes=1,
+            clock=lambda: now[0],
+        )
+        breaker.record_failure("tavily", code="vendor_rate_limited")
+        breaker.record_failure("tavily", code="vendor_rate_limited")
+        self.assertEqual(breaker.state("tavily"), "open")
+        self.assertGreater(breaker.snapshot()["tavily"]["remaining_cooldown_seconds"], 0.0)
+
+        # Cooldown elapses -> half-open admits exactly one probe
+        now[0] = 115.0
+        self.assertEqual(breaker.state("tavily"), "half_open")
+        self.assertTrue(breaker.allow_request("tavily"))
+        is_probe = breaker.acquire("tavily")
+        self.assertTrue(is_probe)
+        self.assertFalse(breaker.allow_request("tavily"))
+        with self.assertRaisesRegex(ProviderError, "provider_busy"):
+            breaker.acquire("tavily")
+
+        # Probe fails -> reopens immediately for another cooldown
+        breaker.record_failure("tavily", code="provider_timeout")
+        self.assertEqual(breaker.state("tavily"), "open")
+        self.assertFalse(breaker.allow_request("tavily"))
+
+        # Next cooldown elapses -> probe succeeds -> recovered to closed
+        now[0] = 130.0
+        self.assertTrue(breaker.acquire("tavily"))
+        breaker.record_success("tavily")
+        self.assertEqual(breaker.state("tavily"), "closed")
+        self.assertTrue(breaker.allow_request("tavily"))
+        snap = breaker.snapshot()["tavily"]
+        self.assertEqual(snap["failures_in_window"], 0)
+        self.assertEqual(snap["in_flight_probes"], 0)
+        self.assertIsNone(snap["last_error"])
+
+    def test_eviction_preserves_open_circuits_and_reset_clears_state(self):
+        from app.research_web.datahub.reliability import ProviderCircuitBreaker
+
+        now = [0.0]
+        breaker = ProviderCircuitBreaker(
+            failure_threshold=1,
+            window_seconds=60.0,
+            cooldown_seconds=30.0,
+            max_entries=2,
+            clock=lambda: now[0],
+        )
+        breaker.record_failure("p1", code="provider_timeout")  # open
+        now[0] = 1.0
+        breaker.record_success("p2")  # closed idle
+        now[0] = 2.0
+        breaker.record_success("p3")  # evicts closed p2, preserves open p1
+        snap = breaker.snapshot()
+        self.assertIn("p1", snap)
+        self.assertIn("p3", snap)
+        self.assertNotIn("p2", snap)
+        breaker.reset("p1")
+        self.assertEqual(breaker.state("p1"), "closed")
+        breaker.reset()
+        self.assertEqual(breaker.snapshot(), {})
+
+    def test_thread_safety_under_concurrent_updates(self):
+        import threading
+
+        from app.research_web.datahub.reliability import ProviderCircuitBreaker
+
+        breaker = ProviderCircuitBreaker(failure_threshold=100, window_seconds=60.0)
+        errors: list[BaseException] = []
+
+        def worker(idx: int) -> None:
+            try:
+                for step in range(50):
+                    if step % 2 == 0:
+                        breaker.record_success(f"prov-{idx % 4}", "bars")
+                    else:
+                        breaker.record_failure(f"prov-{idx % 4}", "bars", code="provider_timeout")
+                _ = breaker.snapshot()
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        snap = breaker.snapshot()
+        total_succ = sum(v["total_successes"] for v in snap.values())
+        total_fail = sum(v["total_failures"] for v in snap.values())
+        self.assertEqual(total_succ, 200)
+        self.assertEqual(total_fail, 200)
+
+
+class DataHubHitRateTrackerTests(unittest.TestCase):
+    def test_empty_snapshot_and_validation(self):
+        from app.research_web.datahub.reliability import DataHubHitRateTracker
+
+        tracker = DataHubHitRateTracker()
+        snap = tracker.snapshot()
+        self.assertEqual(snap["local_hits"], 0)
+        self.assertEqual(snap["upstream_calls"], 0)
+        self.assertEqual(snap["total_requests"], 0)
+        self.assertEqual(snap["lake_hit_rate"], 0.0)
+        self.assertEqual(snap["by_capability"], {})
+        self.assertEqual(snap["by_source"], {})
+
+        with self.assertRaises(ValueError):
+            tracker.record_local_hit("market_bars", count=0)
+        with self.assertRaises(ValueError):
+            tracker.record_upstream_call("market_bars", count=-1)
+        with self.assertRaises(ValueError):
+            DataHubHitRateTracker(max_keys=0)
+
+    def test_hit_rate_breakdown_by_capability_and_source(self):
+        from app.research_web.datahub.reliability import DataHubHitRateTracker
+
+        tracker = DataHubHitRateTracker()
+        tracker.record_local_hit("market_bars", "workdisk_lake", count=3)
+        tracker.record_upstream_call("market_bars", "tushare", count=1)
+        tracker.record_upstream_call("financials", "wind", count=2)
+        tracker.record_local_hit(capability="financials", source="workdisk_lake", count=2)
+
+        snap = tracker.snapshot()
+        self.assertEqual(snap["local_hits"], 5)
+        self.assertEqual(snap["upstream_calls"], 3)
+        self.assertEqual(snap["total_requests"], 8)
+        self.assertEqual(snap["lake_hit_rate"], 0.625)
+
+        self.assertEqual(snap["by_capability"]["market_bars"]["local_hits"], 3)
+        self.assertEqual(snap["by_capability"]["market_bars"]["upstream_calls"], 1)
+        self.assertEqual(snap["by_capability"]["market_bars"]["lake_hit_rate"], 0.75)
+        self.assertEqual(snap["by_capability"]["financials"]["lake_hit_rate"], 0.5)
+
+        self.assertEqual(snap["by_source"]["workdisk_lake"]["local_hits"], 5)
+        self.assertEqual(snap["by_source"]["workdisk_lake"]["lake_hit_rate"], 1.0)
+        self.assertEqual(snap["by_source"]["tushare"]["upstream_calls"], 1)
+        self.assertEqual(snap["by_source"]["tushare"]["lake_hit_rate"], 0.0)
+        self.assertEqual(snap["by_source"]["wind"]["upstream_calls"], 2)
+
+        tracker.reset()
+        self.assertEqual(tracker.snapshot()["total_requests"], 0)
+
+    def test_thread_safe_hit_rate_counting(self):
+        import threading
+
+        from app.research_web.datahub.reliability import DataHubHitRateTracker
+
+        tracker = DataHubHitRateTracker()
+
+        def worker(idx: int) -> None:
+            for _ in range(100):
+                if idx % 2 == 0:
+                    tracker.record_local_hit("market_bars", "workdisk_lake")
+                else:
+                    tracker.record_upstream_call("market_bars", "tushare")
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        snap = tracker.snapshot()
+        self.assertEqual(snap["local_hits"], 300)
+        self.assertEqual(snap["upstream_calls"], 300)
+        self.assertEqual(snap["lake_hit_rate"], 0.5)
+
+
+class DirectHttpProviderMigrationTests(unittest.IsolatedAsyncioTestCase):
+    def test_every_direct_httpx_provider_uses_provider_http(self):
+        datahub_dir = Path(__file__).resolve().parents[2] / "app" / "research_web" / "datahub"
+        direct_http_files = [
+            path.name
+            for path in sorted(datahub_dir.glob("providers_*.py"))
+            if "httpx.AsyncClient(" in path.read_text(encoding="utf-8")
+        ]
+        self.assertTrue(direct_http_files)
+        missing = [
+            name
+            for name in direct_http_files
+            if "provider_http" not in (datahub_dir / name).read_text(encoding="utf-8")
+        ]
+        self.assertEqual(missing, [])
+
+    async def test_migrated_providers_retry_transient_503_via_provider_http(self):
+        import httpx
+
+        from app.research_web.datahub import providers_intel, providers_tushare
+
+        tushare_attempts = 0
+
+        def tushare_handler(_request: httpx.Request) -> httpx.Response:
+            nonlocal tushare_attempts
+            tushare_attempts += 1
+            if tushare_attempts == 1:
+                return httpx.Response(503, json={"msg": "temporary"})
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "data": {
+                        "fields": ["exchange", "cal_date", "is_open"],
+                        "items": [["SSE", "20250102", 1]],
+                    },
+                },
+            )
+
+        res = await providers_tushare.fetch(
+            BusinessQuery(
+                capability="trading_calendar",
+                source="tushare",
+                parameters={"market": "CN", "start_date": "2025-01-02", "end_date": "2025-01-02"},
+            ),
+            token="test-tok",
+            transport=httpx.MockTransport(tushare_handler),
+        )
+        self.assertEqual(res.status, "complete")
+        self.assertEqual(tushare_attempts, 2)
+
+        intel_attempts = 0
+
+        def intel_handler(_request: httpx.Request) -> httpx.Response:
+            nonlocal intel_attempts
+            intel_attempts += 1
+            if intel_attempts == 1:
+                return httpx.Response(503, json={"error": "retry"})
+            return httpx.Response(200, json={"data": {"items": [{"id": "1"}]}})
+
+        intel_res = await providers_intel.fetch(
+            BusinessQuery(
+                capability="external_data",
+                source="ext_golddata_intel",
+                parameters={"dataset": "radar"},
+            ),
+            transport=httpx.MockTransport(intel_handler),
+        )
+        self.assertEqual(intel_res.status, "snapshot")
+        self.assertEqual(intel_attempts, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

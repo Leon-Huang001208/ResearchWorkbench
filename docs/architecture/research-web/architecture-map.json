@@ -112,6 +112,10 @@
         "research_workbench_entrypoint/resident/__init__.py",
         "research_workbench_entrypoint/resident/controller.py",
         "research_workbench_entrypoint/resident/deploy.py",
+        "research_workbench_entrypoint/resident/_deploy_config.py",
+        "research_workbench_entrypoint/resident/_deploy_env.py",
+        "research_workbench_entrypoint/resident/_deploy_ops.py",
+        "research_workbench_entrypoint/resident/_deploy_process.py",
         "research_workbench_entrypoint/resident/host_metadata.py",
         "research_workbench_entrypoint/resident/evidence.py",
         "research_workbench_entrypoint/resident/admission.py",
@@ -308,7 +312,8 @@
         "app/research_web/strategy_experiment_access.py",
         "app/research_web/host_wiring.py",
         "app/research_web/p3_platform/",
-        "app/research_web/service_manager_parts/"
+        "app/research_web/service_manager_parts/",
+        "app/research_web/runtime_telemetry.py"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
@@ -9693,6 +9698,13 @@
       "prefix": "/api/server/system"
     },
     {
+      "method": "GET",
+      "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/audit",
+      "source": "app/research_web/multiuser/team_handoff_routes.py",
+      "declaredPath": "/projects/{team_id}/{project_id}/audit",
+      "prefix": "/api/server/team-handoff"
+    },
+    {
       "method": "POST",
       "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/checklist",
       "source": "app/research_web/multiuser/team_handoff_routes.py",
@@ -9701,9 +9713,23 @@
     },
     {
       "method": "GET",
+      "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/deleted",
+      "source": "app/research_web/multiuser/team_handoff_routes.py",
+      "declaredPath": "/projects/{team_id}/{project_id}/deleted",
+      "prefix": "/api/server/team-handoff"
+    },
+    {
+      "method": "GET",
       "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/inventory",
       "source": "app/research_web/multiuser/team_handoff_routes.py",
       "declaredPath": "/projects/{team_id}/{project_id}/inventory",
+      "prefix": "/api/server/team-handoff"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/items/{kind}/{object_id}",
+      "source": "app/research_web/multiuser/team_handoff_routes.py",
+      "declaredPath": "/projects/{team_id}/{project_id}/items/{kind}/{object_id}",
       "prefix": "/api/server/team-handoff"
     },
     {
@@ -9735,10 +9761,24 @@
       "prefix": "/api/server/team-handoff"
     },
     {
+      "method": "POST",
+      "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/items/{kind}/{object_id}/restore",
+      "source": "app/research_web/multiuser/team_handoff_routes.py",
+      "declaredPath": "/projects/{team_id}/{project_id}/items/{kind}/{object_id}/restore",
+      "prefix": "/api/server/team-handoff"
+    },
+    {
       "method": "GET",
       "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/pending",
       "source": "app/research_web/multiuser/team_handoff_routes.py",
       "declaredPath": "/projects/{team_id}/{project_id}/pending",
+      "prefix": "/api/server/team-handoff"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/roles/{user_id}",
+      "source": "app/research_web/multiuser/team_handoff_routes.py",
+      "declaredPath": "/projects/{team_id}/{project_id}/roles/{user_id}",
       "prefix": "/api/server/team-handoff"
     },
     {

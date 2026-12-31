@@ -35,10 +35,22 @@ test('bare px stays inside the recorded budget', async () => {
     assert.notEqual(budget, undefined, `${name} is new; use var(--space-*) instead of bare px`);
     assert.ok(count <= budget, `${name}: ${count} bare px exceeds budget ${budget}`);
   }
-  assert.ok(total < 500, `global bare px total ${total} must remain under 500`);
-  assert.equal(debt.barePx['aihot.css'], 0);
-  assert.equal(debt.barePx['discovery.css'], 0);
-  assert.equal(debt.barePx['market.css'], 0);
+  assert.ok(total <= 30, `global bare px total ${total} must remain <= 30`);
+  for (const zeroSheet of [
+    'aihot.css',
+    'asset-chart.css',
+    'asset-layout.css',
+    'asset-workspace.css',
+    'conversation-navigation.css',
+    'discovery.css',
+    'hot-reader.css',
+    'intel.css',
+    'market.css',
+    'module-navigation.css',
+    'questionnaire.css',
+  ]) {
+    assert.equal(debt.barePx[zeroSheet], 0, `${zeroSheet} must remain at 0 bare px`);
+  }
 });
 
 test('semantic colour roles are defined for status and direction', () => {

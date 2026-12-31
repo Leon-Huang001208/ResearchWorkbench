@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
+import { createRequire, stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -2264,4 +2264,393 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
       } finally { handle.dispose(); }
     });
   }
+});
+
+test('VirtualList: zero-dep windowing contract, passthrough <=80, virtualized >80, and scroll windowing in IntelNewsWorkspace', async (t) => {
+  const virtualSrc = readText('app/research_web/ui_frontend/src/components/VirtualList.tsx');
+  assert.equal(virtualSrc.includes('dangerouslySetInnerHTML'), false);
+  assert.equal(/\.innerHTML\b/.test(virtualSrc), false);
+  assert.equal(/<svg\b/i.test(virtualSrc), false, 'VirtualList.tsx must have zero inline <svg>');
+  assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(virtualSrc), false, 'VirtualList.tsx must have zero bare hex colors');
+  assert.equal(/\d+px\b/.test(virtualSrc), false, 'VirtualList.tsx must have zero bare px literals');
+  assert.match(virtualSrc, /data-virtual-list=/);
+  assert.match(virtualSrc, /DEFAULT_THRESHOLD\s*=\s*80/);
+
+  // Verify pure computeVirtualWindow math directly via stripTypeScriptTypes
+  const fnBodyStart = virtualSrc.indexOf('export function computeVirtualWindow(');
+  const fnBodyEnd = virtualSrc.indexOf('\nexport interface VirtualListProps');
+  assert.ok(fnBodyStart > 0 && fnBodyEnd > fnBodyStart);
+  const strippedFn = stripTypeScriptTypes(virtualSrc.slice(fnBodyStart, fnBodyEnd))
+    .replace(/^export\s+/, '');
+  const computeVirtualWindow = vm.runInNewContext(`(${strippedFn})`);
+
+  const emptyRange = computeVirtualWindow({ totalCount: 0, scrollTop: 0, viewportHeight: 600, itemHeight: 100, overscan: 4 });
+  assert.deepEqual({ ...emptyRange }, { startIndex: 0, endIndex: 0, topSpacer: 0, bottomSpacer: 0, totalHeight: 0 });
+
+  const topRange = computeVirtualWindow({ totalCount: 200, scrollTop: 0, viewportHeight: 500, itemHeight: 100, overscan: 3 });
+  assert.equal(topRange.startIndex, 0);
+  assert.equal(topRange.endIndex, 8);
+  assert.equal(topRange.topSpacer, 0);
+  assert.equal(topRange.bottomSpacer, 192 * 100);
+  assert.equal(topRange.totalHeight, 200 * 100);
+
+  const midRange = computeVirtualWindow({ totalCount: 200, scrollTop: 5000, viewportHeight: 500, itemHeight: 100, overscan: 3 });
+  assert.equal(midRange.startIndex, 47);
+  assert.equal(midRange.endIndex, 58);
+  assert.equal(midRange.topSpacer, 4700);
+  assert.equal(midRange.bottomSpacer, 14200);
+
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail('RWB_REQUIRE_SHELL_DIST=1 requires built shell-dist/shell.js');
+    }
+    t.skip('shell-dist not built');
+    return;
+  }
+
+  const dom = createMinimalDom();
+  dom.window.setTimeout = setTimeout;
+  dom.window.clearTimeout = clearTimeout;
+  dom.window.setInterval = setInterval;
+  dom.window.clearInterval = clearInterval;
+  dom.window.location = { hash: '#/intel/news', href: 'http://localhost/#/intel/news' };
+  const prevGlobals = {
+    window: globalThis.window,
+    document: globalThis.document,
+    navigator: globalThis.navigator,
+    HTMLElement: globalThis.HTMLElement,
+    Element: globalThis.Element,
+    Node: globalThis.Node,
+    Event: globalThis.Event,
+    fetch: globalThis.fetch,
+  };
+  Object.defineProperty(globalThis, 'window', { value: dom.window, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'document', { value: dom.document, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'HTMLElement', { value: dom.window.HTMLElement, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'Element', { value: dom.window.Element, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'Node', { value: dom.window.Node, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'Event', { value: dom.window.Event, configurable: true, writable: true });
+
+  let activeDigestItems = [];
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    writable: true,
+    value: async (url) => {
+      const u = String(url || '');
+      if (u.includes('/api/research/hot/aihot/summary')) {
+        return {
+          ok: true,
+          json: async () => ({ available: true, daily_date: '2026-12-31', hot_topics: [] }),
+        };
+      }
+      if (u.includes('/api/research/hot/aihot/digest')) {
+        return {
+          ok: true,
+          json: async () => ({
+            kind: 'daily',
+            date: '2026-12-31',
+            sections: [{ label: '大模型动态', items: activeDigestItems }],
+          }),
+        };
+      }
+      if (u.includes('/api/research/logic/themes')) {
+        return { ok: true, json: async () => ({ items: [] }) };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          asOf: '2026-12-31T00:00:00Z',
+          total: 0,
+          raw: 0,
+          today: 0,
+          todayImportant: 0,
+          cats: [],
+          sources: [],
+          events: [],
+          hot: [],
+          trend: [],
+          words: [],
+          digest: {},
+          holdings_stats: [],
+          watchlist_stats: [],
+        }),
+      };
+    },
+  });
+
+  try {
+    const shell = await import(`${pathToFileURL(shellDistEntry).href}?virtual-list-test=${Date.now()}`);
+
+    const makeIntelProps = () => ({
+      view: 'discovery',
+      navTabs: [],
+      discovery: {
+        feedView: 'news',
+        query: '',
+        watchlistItems: [],
+      },
+    });
+
+    // 1. <= 80 items: transparent passthrough render
+    activeDigestItems = Array.from({ length: 20 }, (_, i) => ({
+      id: `short-${i}`,
+      title: `短列表条目 ${i + 1}`,
+      summary: `摘要 ${i + 1}`,
+      source_name: 'AIHOT',
+    }));
+    const hostShort = dom.document.createElement('div');
+    dom.document.body.appendChild(hostShort);
+    const handleShort = shell.mountResearchShell(hostShort, {
+      children: h(shell.IntelWorkspace, makeIntelProps()),
+    });
+    try {
+      await flushReact();
+      const aihotBtn = hostShort.querySelector('[data-news-mode-btn="aihot"]');
+      assert.ok(aihotBtn, 'AI 资讯 toggle button must exist');
+      aihotBtn.click();
+      await flushReact();
+      await flushReact();
+      const listEl = hostShort.querySelector('[data-virtual-list]');
+      assert.ok(listEl, 'VirtualList container must mount for AI news stream');
+      assert.equal(listEl.getAttribute('data-virtual-list'), 'passthrough');
+      assert.equal(listEl.getAttribute('data-virtual-total'), '20');
+      assert.equal(listEl.getAttribute('data-virtual-rendered'), '20');
+      assert.equal(hostShort.querySelectorAll('[data-aihot-card]').length, 20);
+      assert.equal(hostShort.querySelector('[data-virtual-spacer]'), null);
+    } finally {
+      handleShort.dispose();
+    }
+
+    // 2. > 80 items (120 items): virtualized windowing + scroll updates visible slice
+    activeDigestItems = Array.from({ length: 120 }, (_, i) => ({
+      id: `long-${i}`,
+      title: `长列表条目 ${i + 1}`,
+      summary: `详细内容 ${i + 1}`,
+      source_name: 'AIHOT',
+    }));
+    const hostLong = dom.document.createElement('div');
+    dom.document.body.appendChild(hostLong);
+    const handleLong = shell.mountResearchShell(hostLong, {
+      children: h(shell.IntelWorkspace, makeIntelProps()),
+    });
+    try {
+      await flushReact();
+      const aihotBtn = hostLong.querySelector('[data-news-mode-btn="aihot"]');
+      aihotBtn.click();
+      await flushReact();
+      await flushReact();
+      const listEl = hostLong.querySelector('[data-virtual-list="virtualized"]');
+      assert.ok(listEl, 'VirtualList must switch to virtualized mode when items > 80');
+      assert.equal(listEl.getAttribute('data-virtual-total'), '120');
+      const renderedInitial = Number(listEl.getAttribute('data-virtual-rendered'));
+      assert.ok(renderedInitial > 0 && renderedInitial < 40, `Expected windowed render (<40), got ${renderedInitial}`);
+      assert.equal(listEl.getAttribute('data-virtual-start'), '0');
+      assert.ok(listEl.querySelector('[data-virtual-spacer="bottom"]'), 'Bottom spacer must exist at top scroll');
+
+      // Simulate scroll down and verify window advances
+      listEl.clientHeight = 720;
+      listEl.scrollTop = 3240;
+      listEl.dispatchEvent(new dom.DomEvent('scroll', { bubbles: false }));
+      await flushReact();
+      const scrolledStart = Number(listEl.getAttribute('data-virtual-start'));
+      assert.ok(scrolledStart >= 20, `Expected window start >= 20 after scrollTop=3240, got ${scrolledStart}`);
+      assert.ok(listEl.querySelector('[data-virtual-spacer="top"]'), 'Top spacer must appear after scrolling down');
+    } finally {
+      handleLong.dispose();
+    }
+  } finally {
+    for (const [k, v] of Object.entries(prevGlobals)) {
+      if (v === undefined) delete globalThis[k];
+      else Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+    }
+  }
+});
+
+test('useLocalDraft: debounced auto-save, hasDraft, restoreDraft, clearDraft, and quota/private-mode safety', async () => {
+  const hookSrc = readText('app/research_web/ui_frontend/src/hooks/useLocalDraft.ts');
+  const stripped = stripTypeScriptTypes(hookSrc)
+    .replace(/import\s+\{[^}]*\}\s+from\s+['"]react['"];?/, '')
+    .replace(/export\s+function\s+useLocalDraft/g, 'function useLocalDraft')
+    .replace(/^export\s+/gm, '');
+
+  // Minimal deterministic React hook runtime for unit-testing useLocalDraft without external packages
+  function createHookRunner(hookFn) {
+    let states = [];
+    let refs = [];
+    let effects = [];
+    let callbacks = [];
+    let stateIdx = 0;
+    let refIdx = 0;
+    let effectIdx = 0;
+    let cbIdx = 0;
+    let latestArgs = [];
+    let latestResult = null;
+
+    const reactRuntime = {
+      useState(init) {
+        const idx = stateIdx++;
+        if (states.length <= idx) {
+          states.push(typeof init === 'function' ? init() : init);
+        }
+        const setState = (next) => {
+          const prev = states[idx];
+          const resolved = typeof next === 'function' ? next(prev) : next;
+          if (!Object.is(prev, resolved)) {
+            states[idx] = resolved;
+            render(...latestArgs);
+          }
+        };
+        return [states[idx], setState];
+      },
+      useRef(init) {
+        const idx = refIdx++;
+        if (refs.length <= idx) refs.push({ current: init });
+        return refs[idx];
+      },
+      useCallback(fn, deps) {
+        const idx = cbIdx++;
+        const prev = callbacks[idx];
+        if (!prev || !deps || !prev.deps || deps.length !== prev.deps.length || deps.some((d, i) => !Object.is(d, prev.deps[i]))) {
+          callbacks[idx] = { fn, deps };
+        }
+        return callbacks[idx].fn;
+      },
+      useEffect(fn, deps) {
+        const idx = effectIdx++;
+        const prev = effects[idx];
+        const changed = !prev || !deps || !prev.deps || deps.length !== prev.deps.length || deps.some((d, i) => !Object.is(d, prev.deps[i]));
+        effects[idx] = { fn, deps, cleanup: prev?.cleanup, pending: changed };
+      },
+    };
+
+    const compiledHook = vm.runInNewContext(
+      `(function(useCallback, useEffect, useRef, useState) { ${stripped}\n return useLocalDraft; })`,
+      { setTimeout, clearTimeout, Date, JSON, Number, Math, Object, globalThis },
+    )(reactRuntime.useCallback, reactRuntime.useEffect, reactRuntime.useRef, reactRuntime.useState);
+
+    function flushEffects() {
+      for (const eff of effects) {
+        if (eff && eff.pending) {
+          eff.pending = false;
+          if (typeof eff.cleanup === 'function') eff.cleanup();
+          eff.cleanup = eff.fn();
+        }
+      }
+    }
+
+    function render(...args) {
+      latestArgs = args;
+      stateIdx = 0;
+      refIdx = 0;
+      effectIdx = 0;
+      cbIdx = 0;
+      latestResult = compiledHook(...args);
+      flushEffects();
+      return latestResult;
+    }
+
+    function unmount() {
+      for (const eff of effects) {
+        if (eff && typeof eff.cleanup === 'function') eff.cleanup();
+      }
+    }
+
+    return {
+      render,
+      unmount,
+      get current() {
+        return latestResult;
+      },
+    };
+  }
+
+  function makeMemoryStorage() {
+    const map = new Map();
+    let setCalls = 0;
+    return {
+      map,
+      get setCalls() { return setCalls; },
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => {
+        setCalls += 1;
+        map.set(k, String(v));
+      },
+      removeItem: (k) => {
+        map.delete(k);
+      },
+    };
+  }
+
+  // 1. Debounced auto-save, restoreDraft, and clearDraft
+  const mem = makeMemoryStorage();
+  const restored = [];
+  const runner = createHookRunner();
+  runner.render('rwb.draft.test.1', '', {
+    debounceMs: 25,
+    storage: mem,
+    onRestore: (v) => restored.push(v),
+  });
+  assert.equal(runner.current.hasDraft, false);
+  assert.equal(mem.setCalls, 0);
+
+  // Rapid edits coalesce into a single debounced write
+  runner.render('rwb.draft.test.1', '草稿 1', { debounceMs: 25, storage: mem, onRestore: (v) => restored.push(v) });
+  runner.render('rwb.draft.test.1', '草稿 2 完整版', { debounceMs: 25, storage: mem, onRestore: (v) => restored.push(v) });
+  assert.equal(mem.setCalls, 0, 'Debounced write must not fire synchronously');
+
+  await new Promise((r) => setTimeout(r, 55));
+  assert.equal(mem.setCalls, 1, 'Rapid edits must coalesce into one storage write');
+  assert.equal(runner.current.hasDraft, true);
+  assert.equal(runner.current.draftValue, '草稿 2 完整版');
+  assert.equal(typeof runner.current.savedAt, 'number');
+
+  // Restore draft returns stored value and invokes onRestore
+  const val = runner.current.restoreDraft();
+  assert.equal(val, '草稿 2 完整版');
+  assert.deepEqual(restored, ['草稿 2 完整版']);
+
+  // Clear draft removes entry and resets hasDraft
+  runner.current.clearDraft();
+  assert.equal(runner.current.hasDraft, false);
+  assert.equal(mem.getItem('rwb.draft.test.1'), null);
+
+  // saveDraftNow writes immediately
+  assert.equal(runner.current.saveDraftNow('立即保存内容'), true);
+  assert.equal(runner.current.hasDraft, true);
+  assert.equal(runner.current.restoreDraft(), '立即保存内容');
+  runner.unmount();
+
+  // 2. Corrupt JSON in storage is purged safely without throwing
+  const corruptStorage = makeMemoryStorage();
+  corruptStorage.map.set('rwb.draft.corrupt', '{not-valid-json');
+  const corruptRunner = createHookRunner();
+  corruptRunner.render('rwb.draft.corrupt', '', { debounceMs: 10, storage: corruptStorage });
+  assert.equal(corruptRunner.current.hasDraft, false);
+  assert.equal(corruptStorage.getItem('rwb.draft.corrupt'), null, 'Corrupt payload should be auto-purged');
+  corruptRunner.unmount();
+
+  // 3. QuotaExceededError and private-mode SecurityError never throw
+  const failingStorage = {
+    getItem() {
+      throw new Error('SecurityError: blocked in private mode');
+    },
+    setItem() {
+      throw new Error('QuotaExceededError: storage full');
+    },
+    removeItem() {
+      throw new Error('SecurityError: read-only');
+    },
+  };
+  const safeRunner = createHookRunner();
+  assert.doesNotThrow(() => {
+    safeRunner.render('rwb.draft.private', 'abc', { debounceMs: 10, storage: failingStorage });
+    safeRunner.render('rwb.draft.private', 'abcdef', { debounceMs: 10, storage: failingStorage });
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(safeRunner.current.hasDraft, false);
+  assert.equal(safeRunner.current.restoreDraft(), null);
+  assert.equal(safeRunner.current.saveDraftNow('xyz'), false);
+  assert.doesNotThrow(() => safeRunner.current.clearDraft());
+  safeRunner.unmount();
 });

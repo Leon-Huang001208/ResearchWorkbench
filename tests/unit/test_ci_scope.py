@@ -169,6 +169,76 @@ def test_wave2_and_wave3_split_modules_route_accurately() -> None:
         assert expected_test in decision.targeted_tests
 
 
+def test_wave4_split_modules_route_accurately(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Wave 4 docs index stays docs_only
+    scripts_readme = ci_scope.classify_scope(["scripts/README.md"], "pull_request")
+    assert scripts_readme.mode == "docs_only"
+
+    # Wave 4 high-risk split packages stay full-force alongside their facades
+    for full_path in (
+        "app/research_web/capabilities/catalog_parts/__init__.py",
+        "app/research_web/datahub/wind_client/client.py",
+        "app/research_web/datahub/zhiqiu_client/client.py",
+        "research_workbench_entrypoint/resident/_deploy_env.py",
+    ):
+        decision = ci_scope.classify_scope([full_path], "pull_request")
+        assert decision.mode == "full", full_path
+        assert decision.lanes == ci_scope.FULL_LANES
+
+    # Wave 4 scoped split packages present on disk
+    for scoped_path, expected_test in (
+        (
+            "app/research_web/automation/service_parts/__init__.py",
+            "tests/research_web/test_automation_routes.py",
+        ),
+        (
+            "app/research_web/logic/storage_parts/__init__.py",
+            "tests/research_web/test_logic_os_backend.py",
+        ),
+        (
+            "research_engine/ingest/multi_asset_parts/__init__.py",
+            "tests/research_web/test_rsi_phase2_multi_asset.py",
+        ),
+        (
+            "app/research_web/local_store/lake_reader/cache.py",
+            "tests/research_web/test_local_store_integration.py",
+        ),
+        (
+            "app/research_web/local_store/ingest_parts/common.py",
+            "tests/research_web/test_local_store_integration.py",
+        ),
+    ):
+        decision = ci_scope.classify_scope([scoped_path], "pull_request")
+        assert decision.mode == "scoped", scoped_path
+        assert expected_test in decision.targeted_tests
+        assert len(decision.targeted_tests) <= ci_scope.MAX_SCOPED_MODULES
+
+    # Sibling Wave 4 modules (created on parallel tracks D & E) route via EXACT_SCOPED_MODULES
+    virtual_paths = {
+        "app/research_web/runtime_telemetry.py",
+        "app/research_web/multiuser/collaboration_policy.py",
+    }
+    orig_is_file = Path.is_file
+
+    def _fake_is_file(self: Path) -> bool:
+        if self.as_posix().lstrip("./") in virtual_paths:
+            return True
+        return orig_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", _fake_is_file)
+    telemetry = ci_scope.classify_scope(["app/research_web/runtime_telemetry.py"], "pull_request")
+    assert telemetry.mode == "scoped"
+    assert "tests/research_web/test_static_delivery.py" in telemetry.targeted_tests
+    assert "tests/research_web/test_observability_type_contract.py" in telemetry.targeted_tests
+
+    collab = ci_scope.classify_scope(
+        ["app/research_web/multiuser/collaboration_policy.py"], "pull_request"
+    )
+    assert collab.mode == "scoped"
+    assert "tests/research_web/test_multiuser_security.py" in collab.targeted_tests
+    assert "tests/research_web/test_team_watchlists_and_groups.py" in collab.targeted_tests
+
+
 @pytest.mark.parametrize(
     "paths",
     [

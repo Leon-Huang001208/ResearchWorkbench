@@ -19,8 +19,48 @@ from core.observability import get_logger
 from ...datahub import providers
 from ...datahub.contracts import BusinessQuery, is_concrete_source
 from ...datahub.providers_public_phase2 import resolve_global_commodity
+from ...runtime_telemetry import get_request_id
 
 log = get_logger(__name__)
+
+DEFAULT_SLOW_LAKE_QUERY_MS: float = 200.0
+
+
+def log_slow_lake_query(
+    op: str,
+    elapsed_ms: float,
+    threshold_ms: float = DEFAULT_SLOW_LAKE_QUERY_MS,
+    **ctx: Any,
+) -> bool:
+    """Emit a structured warning when a lake SQL/read operation exceeds `threshold_ms` (default 200ms)."""
+    try:
+        elapsed = float(elapsed_ms)
+        threshold = float(threshold_ms)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(elapsed) or not math.isfinite(threshold) or elapsed < threshold:
+        return False
+
+    safe_ctx: dict[str, Any] = {}
+    for key, val in ctx.items():
+        if val is None or isinstance(val, (bool, int, str)):
+            safe_ctx[key] = val
+        elif isinstance(val, float):
+            safe_ctx[key] = round(val, 4) if math.isfinite(val) else None
+        else:
+            safe_ctx[key] = str(val)[:200]
+    rid = get_request_id()
+    if rid and "request_id" not in safe_ctx:
+        safe_ctx["request_id"] = rid
+    log.warning(
+        "lake_slow_query",
+        op=str(op or "unknown"),
+        elapsed_ms=round(elapsed, 2),
+        threshold_ms=round(threshold, 2),
+        **safe_ctx,
+    )
+    return True
+
 
 _LAKE_SOURCE_TO_DATAHUB = _lake_common.LAKE_SOURCE_TO_DATAHUB
 apply_sqlite_perf_pragmas = _lake_common.apply_sqlite_perf_pragmas

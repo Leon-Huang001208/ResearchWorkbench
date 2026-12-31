@@ -19,7 +19,7 @@ import math
 import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeGuard
 
 from core.observability import get_logger
 
@@ -563,7 +563,7 @@ def propose_semantic_mappings(
     return tuple(mappings)
 
 
-def _is_numeric(value: Any) -> bool:
+def _is_numeric(value: Any) -> TypeGuard[int | float]:
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)

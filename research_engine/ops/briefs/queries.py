@@ -762,8 +762,10 @@ def _query_etf_capital_flow(conn: sqlite3.Connection) -> dict[str, Any]:
             continue
         dt0 = str(lst[0]["trade_date"])
         latest_dt = max(latest_dt, dt0)
-        hist_amts = [_f(x["amount"]) for x in lst[1:21] if (_f(x["amount"]) or 0) > 0]
-        avg_a = sum(float(x) for x in hist_amts) / len(hist_amts) if hist_amts else a0
+        hist_amts: list[float] = [
+            amt for x in lst[1:21] if (amt := _f(x["amount"])) is not None and amt > 0
+        ]
+        avg_a = sum(hist_amts) / len(hist_amts) if hist_amts else a0
         ratio = round(a0 / avg_a, 2) if avg_a > 0 else 1.0
         pct = round((c0 / c1 - 1.0) * 100.0, 2)
         amt_yi = round(a0 / 1e8, 1)

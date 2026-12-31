@@ -662,3 +662,5 @@ AlphaDesk 收到 Host 固定且已验证的能力资源。原目录批准、资�
 <!-- sync-note 2026-12-13-track-c-p1: `app/research_web/llm_wiki/` 升级为 V2 防雪崩知识图谱内核（2 层浅目录、稳定 `node_id` + YAML 零断链重分类、双区 Era 链与 `Regime_Shift` 自动 Snapshot、1-Hop 单跳写入、周度单向 DAG 汇总与 `wiki_index.sqlite` 双轨检索，保留全部 V1 接口兼容）；`app/research_web/research_skills/` 扩展 `kb_classify.py`（31 申万一级行业与 1-Hop 叶子页路由）并新增零云端本地 `mineru_pdf_intake.py` 与跨平台 `meeting_minutes_intake.py` 接入 `00-intake/`，既有能力审批、原生投影与插件沙箱边界保持不变。 -->
 
 > **2026-12-25 V3-M1 去内置化**：能力目录移除内置 DSH 提交号绑定，保留全量 DataHub 工具与外置 Harness 能力契约。
+
+> **2026-12-31 Swarm Wave 4**：将 `capabilities/catalog.py` 拆分为 `capabilities/catalog_parts/` 子模块（保留原 `CapabilityCatalog` 公开门面与夹具克隆契约），不改变能力审批、原生投影或插件沙箱安全边界。

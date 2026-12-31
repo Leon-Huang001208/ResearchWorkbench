@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from datetime import UTC, datetime
 
 import httpx
@@ -13,6 +14,7 @@ from core.observability import get_logger
 from ..store import StoreError
 from .connections import CredentialStoreError
 from .external_sources import inventory_rows
+from .provider_http import build_httpx_client_kwargs, log_provider_http_failure
 from .providers import MAX_RESPONSE_BYTES, MAX_ROWS, ProviderError, Result
 from .providers_phase6 import DOCUMENT_OPERATIONS, document_request, project_documents
 
@@ -95,6 +97,7 @@ async def fetch(query, *, transport=None, connections=None):
         result.status = "snapshot"
         result.limitations = ["catalog_not_live_data"]
         return result
+    started = time.perf_counter()
     try:
         if tool not in TOOLS:
             raise ProviderError("finance_mcp_tool_unknown")
@@ -120,11 +123,13 @@ async def fetch(query, *, transport=None, connections=None):
         async with (
             asyncio.timeout(130),
             httpx.AsyncClient(
-                transport=transport,
-                timeout=130,
-                trust_env=False,
-                follow_redirects=False,
-                headers={"Authorization": "Bearer " + token},
+                **build_httpx_client_kwargs(
+                    timeout=130.0,
+                    transport=transport,
+                    headers={"Authorization": "Bearer " + token},
+                    follow_redirects=False,
+                    strip_proxy=True,
+                )
             ) as http,
             streamable_http_client(ENDPOINT, http_client=http) as (read, write),  # type: ignore[arg-type]
             ClientSession(read, write) as session,
@@ -202,12 +207,21 @@ async def fetch(query, *, transport=None, connections=None):
         code = str(exc) if isinstance(exc, ProviderError) else "finance_mcp_request_failed"
         result.status = "failed"
         result.limitations.append(code)
-        log.warning("finance_mcp_query_failed", tool=tool, code=code, error_type=type(exc).__name__)
+        log_provider_http_failure(
+            log,
+            "finance_mcp_query_failed",
+            provider=SOURCE,
+            exc=exc,
+            started_at=started,
+            tool=tool,
+            code=code,
+        )
     return result
 
 
 async def verify_finance_mcp_authorization(connections, transport=None) -> dict:
     """Verify ext_finance_mcp API key with bounded handshake and tool discovery only."""
+    started = time.perf_counter()
     try:
         if connections is None:
             raise ProviderError("finance_mcp_credential_missing")
@@ -217,11 +231,13 @@ async def verify_finance_mcp_authorization(connections, transport=None) -> dict:
         async with (
             asyncio.timeout(10),
             httpx.AsyncClient(
-                transport=transport,
-                timeout=10,
-                trust_env=False,
-                follow_redirects=False,
-                headers={"Authorization": "Bearer " + token},
+                **build_httpx_client_kwargs(
+                    timeout=10.0,
+                    transport=transport,
+                    headers={"Authorization": "Bearer " + token},
+                    follow_redirects=False,
+                    strip_proxy=True,
+                )
             ) as http,
             streamable_http_client(ENDPOINT, http_client=http) as (read, write),  # type: ignore[arg-type]
             ClientSession(read, write) as session,
@@ -253,8 +269,15 @@ async def verify_finance_mcp_authorization(connections, transport=None) -> dict:
         ValueError,
         TypeError,
         ExceptionGroup,
-    ):
-        log.warning("finance_mcp_verify_failed", source_id=SOURCE)
+    ) as exc:
+        log_provider_http_failure(
+            log,
+            "finance_mcp_verify_failed",
+            provider=SOURCE,
+            exc=exc,
+            started_at=started,
+            source_id=SOURCE,
+        )
         raise StoreError(
             "公开金融 MCP 授权未验证，请核对 API Key 或网络连接",
             "source_authorization_unverified",

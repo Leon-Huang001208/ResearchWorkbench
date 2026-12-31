@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -16,6 +17,13 @@ from .alphadesk_fallback import backup_request, check_backup, project_backup
 from .contracts import BusinessQuery
 from .desk_sources import desk_rows, desk_url, report_excerpt
 from .external_sources import local_research_allowed, readable_endpoints
+from .provider_http import (
+    RetryPolicy,
+    TimeoutBudget,
+    async_stream_bytes_with_retry,
+    build_httpx_client_kwargs,
+    log_provider_http_failure,
+)
 from .providers import MAX_RESPONSE_BYTES, ProviderError, Result
 
 log = get_logger(__name__)
@@ -94,7 +102,10 @@ def request_for(dataset: str, raw: str | None) -> tuple[str, dict | None]:
     for key in ("id", "code", "rec", "sort", "country", "tool"):
         if key in _FIELDS[dataset] and not args.get(key):
             raise ProviderError("external_parameters_mismatch")
-    if dataset in {"search_glossary", "info_search_finance_db"} and not args.get("query", "").strip():
+    if (
+        dataset in {"search_glossary", "info_search_finance_db"}
+        and not args.get("query", "").strip()
+    ):
         raise ProviderError("external_parameters_mismatch")
     if dataset == "ifind_stock_query" and not re.fullmatch(
         r"[0-9]{6}(?:\.(?:SH|SZ|BJ))? (?:财务风险 应收账款 存货 商誉 质押 现金流|最新估值 ROE 净利率 资产周转率 权益乘数)",
@@ -111,8 +122,20 @@ def request_for(dataset: str, raw: str | None) -> tuple[str, dict | None]:
 
 
 _PUBLIC_PARAMETERS = {
-    "query", "code", "codes", "keyword", "fred_series", "days", "limit", "size",
-    "periods", "type", "tool", "symbol", "series", "index",
+    "query",
+    "code",
+    "codes",
+    "keyword",
+    "fred_series",
+    "days",
+    "limit",
+    "size",
+    "periods",
+    "type",
+    "tool",
+    "symbol",
+    "series",
+    "index",
 }
 _PRIVATE_TEXT = re.compile(
     r"(?i)(?:\b(?:bearer|basic)\s+\S+|(?:token|password|authorization|secret|"
@@ -214,7 +237,10 @@ def _replay(payload: dict) -> dict:
             register(content)
             continue
         elif kind == "step_start" and action in {
-            "sub_question_start", "report_writing", "reflection", "main_loop"
+            "sub_question_start",
+            "report_writing",
+            "reflection",
+            "main_loop",
         }:
             stage = {"report_writing": "writing", "reflection": "review"}.get(action, "plan")
             item.update(kind=stage, title=_text(content), status="running")
@@ -236,7 +262,11 @@ def _replay(payload: dict) -> dict:
                 ids = register(data.get("sources", []))
                 source_ids = data.get("source_ids")
                 if isinstance(source_ids, list):
-                    ids += [s for s in source_ids if isinstance(s, str) and re.fullmatch(r"S[1-9]\d{0,3}", s)]
+                    ids += [
+                        s
+                        for s in source_ids
+                        if isinstance(s, str) and re.fullmatch(r"S[1-9]\d{0,3}", s)
+                    ]
                 item.update(
                     subId=original.get("subId") or sub,
                     title=original.get("title") or name,
@@ -271,7 +301,12 @@ def _replay(payload: dict) -> dict:
             if type(pct) is int and 0 <= pct <= 100:
                 item["pct"] = pct
         elif action == "file_op" and isinstance(content, dict):
-            op = {"create": "新建", "modify": "更新"}.get(content.get("op"))
+            raw_op = content.get("op")
+            op = (
+                {"create": "新建", "modify": "更新"}.get(raw_op)
+                if isinstance(raw_op, str)
+                else None
+            )
             if not op:
                 continue
             name = _text(content.get("name"), 240).replace("\\", "/").split("/")[-1]
@@ -285,7 +320,9 @@ def _replay(payload: dict) -> dict:
             notes.append({"title": title, "body": body, "at": at, "subId": sub})
             item.update(kind="note", title=title, detail=body, sourceIds=sub_sources.get(sub, []))
         elif action == "sub_question_done":
-            item.update(kind="plan", title=f"子问题 {sub} 已完成", sourceIds=sub_sources.get(sub, []))
+            item.update(
+                kind="plan", title=f"子问题 {sub} 已完成", sourceIds=sub_sources.get(sub, [])
+            )
         elif action == "plans_done":
             item.update(kind="plan", title="研究计划执行完成")
         elif action == "reflection" and isinstance(content, dict):
@@ -339,19 +376,28 @@ def strategy_recipe(entry: dict) -> dict | None:
             "type": "object",
             "properties": {
                 "query": {
-                    "type": "string", "description": "研究问题", "maxLength": 500,
+                    "type": "string",
+                    "description": "研究问题",
+                    "maxLength": 500,
                     "default": "核验策略条件与风险",
                 },
                 "codes": {
-                    "type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 6,
-                    "description": "观察标的代码（逗号分隔）", "default": ["300308"],
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "maxItems": 6,
+                    "description": "观察标的代码（逗号分隔）",
+                    "default": ["300308"],
                 },
             },
             "required": ["codes"],
             "additionalProperties": False,
         },
         "steps": [
-            {"tool": "get_strategy_reference", "arguments": {"id": identifier, "query": "$params.query"}},
+            {
+                "tool": "get_strategy_reference",
+                "arguments": {"id": identifier, "query": "$params.query"},
+            },
             {"tool": "get_realtime_quote", "arguments": {"codes": "$params.codes"}},
         ],
         "instructions": (
@@ -371,7 +417,11 @@ def project(dataset: str, payload: Any) -> list[dict]:
             if not isinstance(entry, dict):
                 continue
             key = entry.get("id")
-            if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9._-]{1,120}", key) or key in seen:
+            if (
+                not isinstance(key, str)
+                or not re.fullmatch(r"[a-zA-Z0-9._-]{1,120}", key)
+                or key in seen
+            ):
                 continue
             if key.startswith("ext_") or entry.get("execution") == "method-reference":
                 recipe = strategy_recipe(entry)
@@ -380,15 +430,28 @@ def project(dataset: str, payload: Any) -> list[dict]:
                     seen.add(key)
                 continue
             seen.add(key)
-            rows.append({
-                key: entry[key]
-                for key in (
-                    "id", "name", "category", "desc", "mode", "available", "inputSchema",
-                    "steps", "matchTerms", "stripPrefixes", "autoQueryField", "instructions",
-                    "execution", "nativeExecution",
-                )
-                if key in entry
-            })
+            rows.append(
+                {
+                    key: entry[key]
+                    for key in (
+                        "id",
+                        "name",
+                        "category",
+                        "desc",
+                        "mode",
+                        "available",
+                        "inputSchema",
+                        "steps",
+                        "matchTerms",
+                        "stripPrefixes",
+                        "autoQueryField",
+                        "instructions",
+                        "execution",
+                        "nativeExecution",
+                    )
+                    if key in entry
+                }
+            )
         return rows
     if dataset == "featured_cases":
         return [
@@ -423,8 +486,13 @@ async def fetch(query: BusinessQuery, *, transport=None) -> Result:
             if not isinstance(rows, list) or len(rows) != 27 or len(raw) > MAX_RESPONSE_BYTES:
                 raise ValueError("invalid_skill_library")
             return Result(
-                provider_id=SOURCE, status="snapshot", rows=rows, raw=[raw], raw_bytes=len(raw),
-                pages_fetched=1, source_url="local://research-workbench/alphadesk-recipes",
+                provider_id=SOURCE,
+                status="snapshot",
+                rows=rows,
+                raw=[raw],
+                raw_bytes=len(raw),
+                pages_fetched=1,
+                source_url="local://research-workbench/alphadesk-recipes",
                 limitations=["仅含研究步骤和参数定义，供应商数据按实际授权查询。"],
             )
         except (OSError, TypeError, ValueError):
@@ -435,6 +503,7 @@ async def fetch(query: BusinessQuery, *, transport=None) -> Result:
         log.warning("datahub_local_research_denied")
         result.limitations = ["data_source_unavailable"]
         return result
+    started = time.perf_counter()
     try:
         dataset = query.parameters["dataset"]
         check_backup(query)
@@ -460,28 +529,78 @@ async def fetch(query: BusinessQuery, *, transport=None) -> Result:
             return await local_result(query, _text)
         if dataset == "backup_report_excerpt":
             endpoint = next(e for e in readable_endpoints(SOURCE) if e["id"] == dataset)
-            rows = await report_excerpt(endpoint, json.loads(query.parameters["arguments_json"]), transport, _text)
+            rows = await report_excerpt(
+                endpoint, json.loads(query.parameters["arguments_json"]), transport, _text
+            )
             raw = json.dumps(rows, ensure_ascii=False).encode()
-            return Result(provider_id=SOURCE, status="snapshot" if rows else "empty", rows=rows,
-                          source_url=rows[0]["url"] if rows else "", raw=[raw], raw_bytes=len(raw),
-                          pages_fetched=1, limitations=["仅取研报首页正文，原文链接及文件摘要见快照。"])
+            return Result(
+                provider_id=SOURCE,
+                status="snapshot" if rows else "empty",
+                rows=rows,
+                source_url=rows[0]["url"] if rows else "",
+                raw=[raw],
+                raw_bytes=len(raw),
+                pages_fetched=1,
+                limitations=["仅取研报首页正文，原文链接及文件摘要见快照。"],
+            )
         url, body = request_for(dataset, query.parameters.get("arguments_json"))
         # A local strategy catalog includes hundreds of schemas, never code or repository files.
-        response_limit = (8 if dataset.startswith("desk_") else 4 if dataset == "research_skills" else 1) * MAX_RESPONSE_BYTES
-        async with asyncio.timeout(22), httpx.AsyncClient(
-            transport=transport, trust_env=False, follow_redirects=False, timeout=15
-        ) as client, client.stream("POST" if body else "GET", url, json=body) as response:
-            response.raise_for_status()
-            buffer = bytearray()
-            async for chunk in response.aiter_bytes(chunk_size=65536):
-                if len(buffer) + len(chunk) > response_limit:
-                    raise ProviderError("response_too_large")
-                buffer.extend(chunk)
+        response_limit = (
+            8 if dataset.startswith("desk_") else 4 if dataset == "research_skills" else 1
+        ) * MAX_RESPONSE_BYTES
+        budget = TimeoutBudget(22.0)
+        async with (
+            asyncio.timeout(22),
+            httpx.AsyncClient(
+                **build_httpx_client_kwargs(
+                    timeout=15.0,
+                    transport=transport,
+                    follow_redirects=False,
+                    strip_proxy=True,
+                )
+            ) as client,
+        ):
+            try:
+                buffer, _headers, _encoding = await async_stream_bytes_with_retry(
+                    client,
+                    "POST" if body else "GET",
+                    url,
+                    json_body=body,
+                    policy=RetryPolicy(max_attempts=1),
+                    budget=budget,
+                    per_attempt_cap=15.0,
+                    max_bytes=response_limit,
+                    status_error_mapper=lambda _code: "data_source_unavailable",
+                    provider=SOURCE,
+                )
+            except ProviderError as exc:
+                code = str(exc)
+                if code == "response_size_limit":
+                    raise ProviderError("response_too_large") from None
+                if code in {
+                    "provider_timeout",
+                    "vendor_unreachable",
+                    "vendor_rate_limited",
+                    "vendor_auth_failed",
+                    "vendor_permission_denied",
+                    "vendor_not_found",
+                    "redirect_denied",
+                    "deadline",
+                    "provider_error",
+                    "invalid_content_length",
+                }:
+                    raise ProviderError("data_source_unavailable") from None
+                raise
         if dataset.startswith("desk_"):
-            rows = desk_rows(dataset, json.loads(buffer), json.loads(query.parameters.get("arguments_json") or "{}"), _text)
+            rows = desk_rows(
+                dataset,
+                json.loads(buffer),
+                json.loads(query.parameters.get("arguments_json") or "{}"),
+                _text,
+            )
         else:
             rows = project(dataset, json.loads(buffer))
-        if dataset.startswith("backup_") and rows:
+        if dataset.startswith("backup_") and rows and isinstance(body, dict):
             rows = project_backup(dataset, rows[0], body["arguments"])
         # Save only projected evidence. Raw recording events may contain private fields.
         raw = json.dumps(rows, ensure_ascii=False, allow_nan=False).encode()
@@ -494,8 +613,11 @@ async def fetch(query: BusinessQuery, *, transport=None) -> Result:
         result.source_url = url.split("?", 1)[0]
         result.status = "snapshot" if rows else "empty"
         result.limitations = (
-            ["AlphaDesk 补查快照，可能来自原库缓存。按实际数据期引用，不代表完整历史或历史可得时点。"]
-            if dataset.startswith(("backup_", "desk_")) else ["本机研究库快照，案例为历史录制，不代表实时数据。"]
+            [
+                "AlphaDesk 补查快照，可能来自原库缓存。按实际数据期引用，不代表完整历史或历史可得时点。"
+            ]
+            if dataset.startswith(("backup_", "desk_"))
+            else ["本机研究库快照，案例为历史录制，不代表实时数据。"]
         )
     except (
         StoreError,
@@ -509,6 +631,14 @@ async def fetch(query: BusinessQuery, *, transport=None) -> Result:
         RecursionError,
         OverflowError,
     ) as exc:
-        log.warning("datahub_alphadesk_read_failed", error_type=type(exc).__name__)
-        result.limitations = [str(exc) if isinstance(exc, ProviderError) else "data_source_unavailable"]
+        log_provider_http_failure(
+            log,
+            "datahub_alphadesk_read_failed",
+            provider=SOURCE,
+            exc=exc,
+            started_at=started,
+        )
+        result.limitations = [
+            str(exc) if isinstance(exc, ProviderError) else "data_source_unavailable"
+        ]
     return result
