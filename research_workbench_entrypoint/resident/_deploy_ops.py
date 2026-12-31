@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import http.client
+import json
 import shutil
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 
 def _facade():
@@ -16,6 +19,146 @@ def _facade():
     from . import deploy
 
     return deploy
+
+
+def _http_get_smoke(
+    base_url: str,
+    path: str,
+    *,
+    host_header: str | None = None,
+    timeout: float = 5.0,
+) -> tuple[int, dict[str, str], bytes] | None:
+    parsed = urlsplit(base_url)
+    scheme = (parsed.scheme or "").lower()
+    host = parsed.hostname
+    if scheme not in {"http", "https"} or not host:
+        return None
+    port = parsed.port or (443 if scheme == "https" else 80)
+    prefix = parsed.path.rstrip("/")
+    rel = path if path.startswith("/") else f"/{path}"
+    target = f"{prefix}{rel}"
+    conn_cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(host, port, timeout=timeout)
+    try:
+        headers: dict[str, str] = {}
+        if host_header:
+            headers["Host"] = host_header
+        conn.request("GET", target, headers=headers)
+        resp = conn.getresponse()
+        body = resp.read(2 * 1024 * 1024)
+        lower_headers = {k.lower(): v for k, v in resp.getheaders()}
+        return resp.status, lower_headers, body
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    finally:
+        conn.close()
+
+
+def _verify_deployed_live_smoke(
+    base_url: str,
+    expected_revision: str,
+    *,
+    host_header: str | None = None,
+    timeout: float = 5.0,
+) -> dict[str, Any]:
+    """Verify post-cutover live HTTP endpoints; raise UpdateBlocked on any regression."""
+    _m = _facade()
+    parsed = urlsplit(base_url)
+    if (parsed.scheme or "").lower() not in {"http", "https"} or not parsed.hostname:
+        _m.log.error("resident_live_smoke_invalid_url base_url=%r", base_url)
+        raise _m.UpdateBlocked("resident_live_smoke_invalid_url")
+
+    # 1. /api/research/resident -> 200 + matching revision + non-empty X-Request-Id
+    res_api = _http_get_smoke(
+        base_url, "/api/research/resident", host_header=host_header, timeout=timeout
+    )
+    if res_api is None:
+        _m.log.error("resident_live_smoke_failed check=resident_api reason=request_failed")
+        raise _m.UpdateBlocked("resident_live_smoke_failed")
+    status_code, headers, body = res_api
+    request_id = (headers.get("x-request-id") or "").strip()
+    try:
+        resident_payload = json.loads(body.decode("utf-8")) if body.strip() else None
+    except (UnicodeError, ValueError):
+        resident_payload = None
+    if (
+        status_code != 200
+        or not request_id
+        or not isinstance(resident_payload, dict)
+        or resident_payload.get("revision") != expected_revision
+    ):
+        _m.log.error(
+            "resident_live_smoke_failed check=resident_api status=%s has_request_id=%s revision=%r expected=%r",
+            status_code,
+            bool(request_id),
+            resident_payload.get("revision") if isinstance(resident_payload, dict) else None,
+            expected_revision,
+        )
+        raise _m.UpdateBlocked("resident_live_smoke_failed")
+
+    # 2. /static/shell-dist/build.json -> 200 + valid JSON object
+    res_manifest = _http_get_smoke(
+        base_url, "/static/shell-dist/build.json", host_header=host_header, timeout=timeout
+    )
+    if res_manifest is None:
+        _m.log.error("resident_live_smoke_failed check=shell_build_json reason=request_failed")
+        raise _m.UpdateBlocked("resident_live_smoke_failed")
+    m_status, _m_headers, m_body = res_manifest
+    try:
+        manifest_payload = json.loads(m_body.decode("utf-8")) if m_body.strip() else None
+    except (UnicodeError, ValueError):
+        manifest_payload = None
+    if m_status != 200 or not isinstance(manifest_payload, dict):
+        _m.log.error(
+            "resident_live_smoke_failed check=shell_build_json status=%s valid_json=%s",
+            m_status,
+            isinstance(manifest_payload, dict),
+        )
+        raise _m.UpdateBlocked("resident_live_smoke_failed")
+
+    # 3. /static/shell-dist/shell.js -> 200 + non-empty body
+    res_bundle = _http_get_smoke(
+        base_url, "/static/shell-dist/shell.js", host_header=host_header, timeout=timeout
+    )
+    if res_bundle is None:
+        _m.log.error("resident_live_smoke_failed check=shell_js reason=request_failed")
+        raise _m.UpdateBlocked("resident_live_smoke_failed")
+    b_status, _b_headers, b_body = res_bundle
+    if b_status != 200 or not b_body.strip():
+        _m.log.error(
+            "resident_live_smoke_failed check=shell_js status=%s bytes=%d",
+            b_status,
+            len(b_body),
+        )
+        raise _m.UpdateBlocked("resident_live_smoke_failed")
+
+    _m.log.info(
+        "resident_live_smoke_passed revision=%s request_id=%s shell_js_bytes=%d",
+        expected_revision,
+        request_id,
+        len(b_body),
+    )
+    return {
+        "ok": True,
+        "base_url": base_url.rstrip("/"),
+        "revision": expected_revision,
+        "request_id": request_id,
+        "checks": {
+            "resident": {
+                "status": status_code,
+                "revision": expected_revision,
+                "request_id": request_id,
+            },
+            "build_json": {
+                "status": m_status,
+                "keys": sorted(str(k) for k in manifest_payload)[:10],
+            },
+            "shell_js": {
+                "status": b_status,
+                "bytes": len(b_body),
+            },
+        },
+    }
 
 
 def rollback(

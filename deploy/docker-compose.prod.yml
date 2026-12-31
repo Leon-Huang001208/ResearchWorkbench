@@ -1,0 +1,80 @@
+# Production-hardened Docker Compose template for Research Workbench Web.
+#
+# Non-root & read-only root filesystem guidance:
+# - The runtime image defines UID/GID 10001 (`rwb`) with no sudo/setuid binaries.
+# - `read_only: true` mounts the container rootfs immutable; only the named
+#   volumes below and bounded `tmpfs` scratch mounts (`/tmp`, `/home/rwb`,
+#   `/state`) are writable.
+# - First-boot volume ownership: initialize named volumes for UID/GID 10001
+#   before first start if your Docker host creates root-owned volumes:
+#     docker run --rm -u 0:0 \
+#       -v rwb_data:/data -v rwb_backups:/backups \
+#       -v rwb_logs:/state/logs -v rwb_secrets:/run/rwb-secrets \
+#       --entrypoint /bin/sh "${RWB_IMAGE:-research-workbench:prod}" -c \
+#       'install -d -m 700 -o 10001 -g 10001 /data/research-web /backups /state/logs /run/rwb-secrets/private'
+# - Publish only on loopback (`127.0.0.1`) and terminate TLS via a reverse proxy
+#   or Tailscale Serve rather than exposing port 8088 directly to public networks.
+
+services:
+  research-web:
+    image: ${RWB_IMAGE:-research-workbench:prod}
+    restart: unless-stopped
+    init: false
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 35s
+    cpus: ${RWB_CPUS:-2.0}
+    mem_limit: ${RWB_MEM_LIMIT:-4g}
+    mem_reservation: ${RWB_MEM_RESERVATION:-1g}
+    pids_limit: ${RWB_PIDS_LIMIT:-512}
+    ports:
+      - "127.0.0.1:${RWB_WEB_PORT:-8088}:8088"
+    environment:
+      RESEARCH_RUN_MODE: web-prod
+      RWB_DATA_ROOT: /data/research-web
+      RWB_BACKUP_ROOT: /backups
+      RWB_RUNTIME_STATE: /state/runtime
+      RESEARCH_CREDENTIAL_HOME: /run/rwb-secrets/private
+      LOG_DIR: /state/logs
+      OBJECT_STORAGE_PATH: /data/research-web/objects
+      PDF_MARKDOWN_DIR: /data/research-web/markdown
+      PDF_RAW_TEXT_DIR: /data/research-web/raw_text
+    volumes:
+      - rwb_data:/data
+      - rwb_backups:/backups
+      - rwb_logs:/state/logs
+      - rwb_secrets:/run/rwb-secrets
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+      - /home/rwb:rw,nosuid,nodev,uid=10001,gid=10001,mode=700
+      - /state:rw,nosuid,nodev,noexec,uid=10001,gid=10001,mode=700,size=16m
+    healthcheck:
+      test: ["CMD", "/opt/rwb/venv/bin/python", "/opt/rwb/docker/healthcheck.py"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    labels:
+      io.research-workbench.project: ${RWB_RESOURCE_PROJECT:-research-workbench}
+      io.research-workbench.purpose: research-web-prod
+      io.research-workbench.lifetime: persistent
+      io.research-workbench.runtime: docker
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  rwb_data:
+    driver: local
+  rwb_backups:
+    driver: local
+  rwb_logs:
+    driver: local
+  rwb_secrets:
+    driver: local
