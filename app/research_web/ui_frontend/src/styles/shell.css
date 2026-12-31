@@ -3855,8 +3855,7 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
 
 .rwb-dock-flyout-viewport {
   max-block-size: calc(100dvh - var(--space-9));
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
 }
 
 .rwb-dock-flyout-viewport.is-gliding {

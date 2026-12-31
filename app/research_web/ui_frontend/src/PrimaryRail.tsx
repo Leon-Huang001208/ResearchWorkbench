@@ -407,7 +407,8 @@ export function PrimaryRail({ page, links, moduleItems, activeView, account, rep
   const flyoutItems = groups.find((group) => group.page === flyoutPageKey)?.items ?? [];
   useLayoutEffect(() => {
     if (!flyoutPageKey || !flyoutBodyRef.current) return;
-    const nextHeight = flyoutBodyRef.current.offsetHeight;
+    const rectHeight = flyoutBodyRef.current.getBoundingClientRect?.().height ?? 0;
+    const nextHeight = Math.ceil(rectHeight || flyoutBodyRef.current.offsetHeight);
     if (nextHeight > 0) {
       setFlyoutHeight(nextHeight);
       const maxTop = Math.max(12, window.innerHeight - nextHeight - 16);
