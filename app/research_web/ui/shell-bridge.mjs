@@ -1846,12 +1846,8 @@ export function assetWorkspaceModel({
     ? asArray(assetState.watchlistItems)
     : lists.flatMap((l) => asArray(l?.items).map((item) => ({ ...item, listId: l?.id, listName: l?.name })));
 
-  const resolvedSection = ['assets', 'indexes', 'funds', 'bonds'].includes(section) ? section : 'assets';
-  const sectionCapabilities = asArray(dataCatalog?.capabilities).filter((cap) => {
-    if (resolvedSection === 'indexes') return ['index_data', 'market_bars'].includes(cap?.id);
-    if (resolvedSection === 'funds') return cap?.id === 'fund_data';
-    return false;
-  });
+  const resolvedSection = 'assets';
+  const sectionCapabilities = [];
   const latestSectionQuery = asArray(workbenchQueries)
     .filter((q) => q?.section === resolvedSection)
     .reduce((acc, item) => (!acc || (item.created_at || '') > (acc.created_at || '') ? item : acc), null);
@@ -1880,8 +1876,8 @@ export function assetWorkspaceModel({
     marketLabel,
     observationId: '',
     activeTopic,
-    title: resolvedSection === 'assets' ? assetName : resolvedSection === 'indexes' ? '指数研究工作台' : resolvedSection === 'funds' ? '基金与 ETF 工作台' : '债券研究工作台',
-    subtitle: resolvedSection === 'assets' ? 'K 线图谱、财务资金专题与研究笔记联动' : '跨品类标的检索与深度研究协同',
+    title: assetName,
+    subtitle: 'K 线图谱、财务资金专题与研究笔记联动',
     ...(f9 !== undefined ? { f9 } : {}),
     notices,
     loading: Boolean(assetDataHubState?.loading),

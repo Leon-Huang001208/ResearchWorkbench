@@ -969,8 +969,7 @@ export function createWatchlistBoardsController({
       const parent = wlLink.parentNode;
       if (!parent) continue;
       const insertAnchor =
-        parent.querySelector?.('a.asset-topic-tab[href="#/assets/search"]') ||
-        parent.querySelector?.('a.asset-topic-tab[href="#/assets/indexes"]');
+        parent.querySelector?.('a.asset-topic-tab[href="#/assets/search"]');
       for (const spec of ASSET_CLASS_TABS) {
         if (parent.querySelector?.(`[data-wlb-nav-tab="${spec.id}"]`)) continue;
         const tab = doc.createElement('a');

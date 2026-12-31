@@ -27,7 +27,6 @@ import {
 import { AssetDetailActionControls } from './assets/AssetDetailActionControls';
 import { AssetTerminalRailFallback } from './assets/AssetTerminalRailFallback';
 import { AssetTopicPanel } from './assets/AssetTopicPanel';
-import { AssetWorkbenchSection } from './assets/AssetWorkbenchSection';
 import { TeamWatchlistPoolsModal } from './assets/TeamWatchlistPoolsModal';
 import { WatchlistImportHost } from './assets/WatchlistImportHost';
 import { WatchlistInlineAddForm } from './assets/WatchlistInlineAddForm';
@@ -102,22 +101,11 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     topicBlocks = [],
     topicLoading = false,
     topicError = null,
-    searchPlaceholder = '筛选指数、基金或债券代码/名称',
-    workbenchQuery = '',
-    workbenchHandoffHref = '#/fingpt',
     fingptHandoffHref = '#/fingpt',
-    workbenchRows = [],
-    workbenchColumns = [],
-    workbenchSummaryCards = [],
-    workbenchCapabilities = [],
-    workbenchDatasetIds = [],
-    workbenchSourceSession = '',
-    workbenchResult = null,
     chartController = null,
     onSelectSymbol,
     onSelectTopic,
     onToggleListDrawer,
-    onWorkbenchSearch,
     onHandoffToFinGPT,
     onImportWatchlist,
     onRefresh,
@@ -170,7 +158,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
   }, [accountNamespace]);
 
   useEffect(() => {
-    if (section !== 'assets' || !symbol) return;
+    if (!symbol) return;
     const cleanSym = canonicalSymbol(symbol);
     if (!cleanSym) return;
     const displayName = assetName && assetName !== '资产工作台' ? assetName : cleanSym;
@@ -184,7 +172,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
       writeRecentAssets(accountNamespace, next);
       return next;
     });
-  }, [section, symbol, assetName, assetType, accountNamespace]);
+  }, [symbol, assetName, assetType, accountNamespace]);
 
   const navigateToStock = (targetSymbol: string, type?: string) => {
     if (!targetSymbol) return;
@@ -197,9 +185,8 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
   };
 
   // The chart request and the highlighted row must use the same visible selection.
-  const landing =
-    section === 'assets' && !symbol
-      ? computeLandingWatchlist({
+  const landing = !symbol
+    ? computeLandingWatchlist({
           watchlistItems: watchlistItems as WatchlistLiveItem[],
           watchlists,
           selectedListFilter,
@@ -243,32 +230,6 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     const items = [...fetchedItems, ...multiItems];
     return rankCandidates(q, [...items.map((row) => ({ ...row, name: row?.name || row?.asset })), ...local], 10);
   };
-
-  if (section !== 'assets') {
-    return (
-      <AssetWorkbenchSection
-        section={section}
-        title={title}
-        symbol={symbol}
-        notices={notices}
-        loading={loading}
-        error={error}
-        searchPlaceholder={searchPlaceholder}
-        workbenchQuery={workbenchQuery}
-        workbenchHandoffHref={workbenchHandoffHref}
-        workbenchRows={workbenchRows}
-        workbenchColumns={workbenchColumns}
-        workbenchSummaryCards={workbenchSummaryCards}
-        workbenchCapabilities={workbenchCapabilities}
-        workbenchDatasetIds={workbenchDatasetIds}
-        workbenchSourceSession={workbenchSourceSession}
-        workbenchResult={workbenchResult}
-        onWorkbenchSearch={onWorkbenchSearch}
-        onHandoffToFinGPT={onHandoffToFinGPT}
-        onRefresh={onRefresh}
-      />
-    );
-  }
 
   if (landing) {
     const {

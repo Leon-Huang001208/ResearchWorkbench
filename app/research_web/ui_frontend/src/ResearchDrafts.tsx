@@ -3,6 +3,7 @@ import { Badge, Button, Field, StatusBanner } from './components';
 import { resolveCurrentAccountId } from './device-prefs';
 import { withReportsBase } from './reports/report-workspace-helpers';
 import { LocalReportImportControl, LocalReportPickerModal } from './rsi/LocalReportPickerModal';
+import { RsiAdminGrantDrawer } from './rsi/RsiAdminGrantDrawer';
 import { stageUrl } from './rsi-navigation';
 import './styles/research-drafts.css';
 
@@ -177,6 +178,7 @@ export function PdfUploadControl({ current, onUploaded }: {
 function DraftPanel({ entry, account, hash, source }: Props & { account: string; hash: string; source?: Reference }) {
   const [screen, setScreen] = useState<Screen>({ kind: 'loading' });
   const [uploadNotice, setUploadNotice] = useState('');
+  const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
   const active = useRef<AbortController | null>(null);
   const current = () => account === resolveCurrentAccountId() && hash === currentHash();
 
@@ -263,6 +265,17 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
     {entry !== 'today' && <div className="rwb-draft-row">
       <h2>{entry === 'projects' ? '研究草稿' : source ? '研报详情' : '研究项目 · 可用研报'}</h2>
       <div className="rwb-draft-actions">
+        {entry === 'projects' && <>
+          <a href="#/fingpt?view=projects&rsi=evidence" data-rsi-open-workbench="">进入策略工作台</a>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-rsi-projects-admin-grants=""
+            onClick={() => setAdminDrawerOpen(true)}
+          >
+            授权与数据绑定
+          </Button>
+        </>}
         {!source && screen.kind !== 'unavailable' && <>
           <PdfUploadControl current={current} onUploaded={handleUploaded} />
           <LocalReportImportControl current={current} onImported={handleLocalImported} />
@@ -336,6 +349,13 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
         </div>
       </>}
     </>}
+    {entry === 'projects' && (
+      <RsiAdminGrantDrawer
+        open={adminDrawerOpen}
+        onClose={() => setAdminDrawerOpen(false)}
+        onChanged={() => void reset()}
+      />
+    )}
   </section>;
 }
 

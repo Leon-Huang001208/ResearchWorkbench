@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { rsiDestinations } from './helpers/site-navigation.mjs';
+import { fingptDestinations, fingptWorkbenchHref, rsiDestinations } from './helpers/site-navigation.mjs';
 import assert from 'node:assert/strict';
 import { createDeliverySourceOpener, legacyRouteTarget, parseRoute } from '../../app/research_web/ui/core.mjs';
 import { PRIMARY_NAVIGATION, moduleKey, secondaryEntries, createModulePreferences, renderModuleSidebar, closesSecondaryDrawer, focusModuleSelection, trapSecondaryFocus } from '../../app/research_web/ui/module-navigation.mjs';
@@ -198,7 +198,7 @@ test('report menu keeps one default and limits workflow entries to the primary a
 
 test('FinGPT and reports keep their defaults with distinct project and local destinations', () => {
   for (const [destinations, detailId, detail] of [
-    [[['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects'], ...rsiDestinations], 'projects', '#/fingpt?project=default&view=projects'],
+    [fingptDestinations, 'projects', '#/fingpt?project=default&view=projects'],
     [[
       ['reports', '我的报告', '#/reports'], ['team', '团队报告', '#/reports?view=team'],
       ['local', '本机报告', '#/reports?view=local'], ['templates', '模板与规则', '#/reports?view=templates'],
@@ -210,6 +210,24 @@ test('FinGPT and reports keep their defaults with distinct project and local des
       assert.deepEqual(items.map(item => [item.id, item.label, item.href]), destinations, href);
       assert.deepEqual(items.filter(item => item.active).map(item => item.id), [id], href);
     }
+  }
+  for (const [, , href] of rsiDestinations) {
+    const items = secondaryEntries(parseRoute(href));
+    assert.deepEqual(items.map(item => [item.id, item.label, item.href]), fingptDestinations, href);
+    assert.deepEqual(items.filter(item => item.active).map(item => item.id), ['rsi-workbench'], href);
+
+    const scopedHref = `${href}&draft_id=project-1`;
+    const scopedItems = secondaryEntries(parseRoute(scopedHref));
+    assert.deepEqual(
+      scopedItems.map(item => [item.id, item.label, item.href]),
+      [
+        ['ask', '新建研究', '#/fingpt?view=ask'],
+        ['rsi-workbench', '策略研究工作台', `${fingptWorkbenchHref}&draft_id=project-1`],
+        ['projects', '研究项目', '#/fingpt?view=projects'],
+      ],
+      scopedHref,
+    );
+    assert.deepEqual(scopedItems.filter(item => item.active).map(item => item.id), ['rsi-workbench'], scopedHref);
   }
 });
 
