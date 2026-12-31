@@ -1021,3 +1021,73 @@
 .rwb-rsi-verify-line.is-failed {
   color: var(--color-danger);
 }
+
+/* DataHub FinOps Lake Hit-Rate & Circuit-Breaker Strip (zero bare px > 3px, zero bare color) */
+.rwb-dhc-reliability-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border-block: 1px solid var(--line);
+  min-width: 0;
+}
+
+.rwb-dhc-reliability-strip.is-compact {
+  padding-block: var(--space-1-5);
+  padding-inline: var(--space-2);
+  border-block: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.rwb-dhc-reliability-metrics {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+}
+
+.rwb-dhc-reliability-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.rwb-dhc-reliability-label {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-dhc-reliability-val {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-dhc-reliability-val.is-success {
+  color: var(--color-success);
+}
+
+.rwb-dhc-reliability-val.is-warning {
+  color: var(--color-warning);
+}
+
+.rwb-dhc-reliability-val.is-danger {
+  color: var(--color-danger);
+}
+
+.rwb-dhc-reliability-count {
+  font-size: var(--text-xs);
+  color: var(--text);
+}
+
+.rwb-dhc-reliability-breakers {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}

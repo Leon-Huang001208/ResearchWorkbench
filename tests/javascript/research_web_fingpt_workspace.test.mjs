@@ -62,3 +62,16 @@ test('actual URL parsing keeps project-scoped research and defaults native', asy
   assert.equal(isNativeFinGPTEntry(routed, true), false);
   assert.equal(isNativeFinGPTEntry(parseRoute('#/fingpt?view=projects'), true), false);
 });
+
+test('FinGPTRichComposer wires Wave 4 useLocalDraft with session-keyed auto-save and borderless restore/clear controls', () => {
+  const composerSrc = readFileSync(
+    new URL('../../app/research_web/ui_frontend/src/FinGPTRichComposer.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(composerSrc, /import\s+\{\s*useLocalDraft\s*\}\s+from\s+'\.\/hooks\/useLocalDraft'/);
+  assert.match(composerSrc, /rwb:fingpt-composer-draft:/);
+  assert.match(composerSrc, /data-composer-draft-bar=""/);
+  assert.match(composerSrc, /已恢复草稿/);
+  assert.match(composerSrc, /data-composer-draft-clear=""/);
+  assert.match(composerSrc, /clearDraft\(\)/);
+});

@@ -5,7 +5,18 @@ import test from 'node:test';
 const root = new URL('../../', import.meta.url);
 const read = (relPath) => fs.readFileSync(new URL(relPath, root), 'utf8');
 
-const calendarTsx = () => read('app/research_web/ui_frontend/src/IntelCalendarWorkspace.tsx');
+const calendarTsx = () => {
+  const parts = [read('app/research_web/ui_frontend/src/IntelCalendarWorkspace.tsx')];
+  const subDir = new URL('app/research_web/ui_frontend/src/intel/calendar/', root);
+  if (fs.existsSync(subDir)) {
+    for (const entry of fs.readdirSync(subDir).sort()) {
+      if (entry.endsWith('.ts') || entry.endsWith('.tsx')) {
+        parts.push(read(`app/research_web/ui_frontend/src/intel/calendar/${entry}`));
+      }
+    }
+  }
+  return parts.join('\n');
+};
 const calendarCss = () => read('app/research_web/ui_frontend/src/styles/intel-calendar.css');
 
 test('1. Replaces old Harness 预演 (rwb:harness-open) with FinGPT 预演 and adds 入逻辑库', () => {

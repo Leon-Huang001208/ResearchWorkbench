@@ -479,6 +479,39 @@ export interface SourceComparisonSnapshot {
   liveSampleNote?: string;
 }
 
+export interface ReliabilityHitRateMetrics {
+  local_hits: number;
+  upstream_calls: number;
+  total_requests: number;
+  lake_hit_rate: number;
+}
+
+export interface ReliabilityHitRateSnapshot extends ReliabilityHitRateMetrics {
+  by_capability?: Record<string, ReliabilityHitRateMetrics>;
+  by_source?: Record<string, ReliabilityHitRateMetrics>;
+  by_capability_source?: Record<
+    string,
+    ReliabilityHitRateMetrics & { capability: string; source: string }
+  >;
+}
+
+export interface CircuitBreakerEntrySnapshot {
+  state: 'closed' | 'open' | 'half_open' | string;
+  available?: boolean;
+  failures_in_window?: number;
+  total_failures?: number;
+  total_successes?: number;
+  in_flight_probes?: number;
+  open_until?: number;
+  remaining_cooldown_seconds?: number;
+  last_error?: string | null;
+}
+
+export interface DataHubReliabilityData {
+  hit_rate?: ReliabilityHitRateSnapshot | null;
+  circuit_breakers?: Record<string, CircuitBreakerEntrySnapshot> | null;
+}
+
 export interface DataHubCenterInitialData {
   catalog?: CatalogResponseData | null;
   tools?: ToolsDirectoryResponseData | null;
@@ -488,4 +521,5 @@ export interface DataHubCenterInitialData {
   workflows?: ReportWorkflowSummaryItem[];
   corrections?: CorrectionRegistryEvent[];
   auditEntries?: AuditLogEntry[];
+  reliability?: DataHubReliabilityData | null;
 }
