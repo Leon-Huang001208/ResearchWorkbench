@@ -1810,22 +1810,24 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                 return JSONResponse({"error": {"code": "not_found"}}, status_code=404)
             return await super().get_response(path, scope)
 
-    shell_media_types = {
-        "shell.js": "application/javascript",
-        "shell.css": "text/css",
-        "THIRD_PARTY_LICENSES.md": "text/markdown; charset=utf-8",
-        "build.json": "application/json",
-    }
-
     @app.get("/static/shell-dist/{name:path}")
     async def shell_static(name: str):
-        if name not in {*shell_assets.SHELL_BUNDLE_FILES, shell_assets.SHELL_MANIFEST}:
+        if not shell_assets.is_allowed_shell_asset_name(name):
             return JSONResponse({"error": {"code": "not_found"}}, status_code=404)
         root = shell_assets.shell_assets_root(UI.parent)
+        if root is None:
+            return JSONResponse({"error": {"code": "shell_assets_unavailable"}}, status_code=503)
         target = shell_assets.verified_shell_asset_target(root, name)
         if target is None:
+            candidate = root / name
+            if (
+                name.startswith(f"{shell_assets.SHELL_CHUNKS_DIR}/")
+                and not candidate.is_symlink()
+                and not candidate.exists()
+            ):
+                return JSONResponse({"error": {"code": "not_found"}}, status_code=404)
             return JSONResponse({"error": {"code": "shell_assets_unavailable"}}, status_code=503)
-        return FileResponse(target, media_type=shell_media_types.get(name))
+        return FileResponse(target, media_type=shell_assets.shell_asset_media_type(name))
 
     if UI.exists():
         app.mount("/static", _ProtectedUIStaticFiles(directory=UI), name="static")

@@ -17,6 +17,7 @@ artifacts = [
   "/app/research_web/ui/shell-dist/shell.css",
   "/app/research_web/ui/shell-dist/THIRD_PARTY_LICENSES.md",
   "/app/research_web/ui/shell-dist/build.json",
+  "/app/research_web/ui/shell-dist/chunks/*.js",
 ]
 exclude = [
   "/app/research_web/ui_frontend",

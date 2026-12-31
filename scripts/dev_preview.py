@@ -697,12 +697,13 @@ def build_shell_ui(
 ) -> dict[str, Any]:
     """Sync ui_frontend to external cache, run tsc + vite build, and atomically swap shell-dist."""
     from app.research_web.shell_assets import (
+        MAX_MANIFEST_BYTES,
         SHELL_ASSET_PATH,
-        SHELL_BUNDLE_FILES,
         SHELL_FRONTEND,
         SHELL_MANIFEST,
         shell_assets_root,
         shell_build_manifest,
+        shell_bundle_files,
     )
 
     component = repo_root / "app" / "research_web"
@@ -826,12 +827,14 @@ def build_shell_ui(
                     },
                 )
 
-            produced = {path.name for path in assets.iterdir()}
-            if produced != set(SHELL_BUNDLE_FILES):
+            try:
+                shell_bundle_files(assets, allow_manifest=False)
+            except ValueError as exc:
+                produced = sorted(path.name for path in assets.iterdir())
                 raise DevPreviewError(
                     "shell_build_asset_set_invalid",
-                    f"前端构建产物集合不匹配: {sorted(produced)}",
-                )
+                    f"前端构建产物集合不匹配: {produced}",
+                ) from exc
             mirror_manifest = shell_build_manifest(mirror, assets)
             repo_manifest = shell_build_manifest(source, assets)
             if mirror_manifest != repo_manifest:
@@ -841,10 +844,10 @@ def build_shell_ui(
                 )
             compact_manifest = json.dumps(repo_manifest, sort_keys=True, separators=(",", ":"))
             manifest_bytes = compact_manifest.encode("utf-8")
-            if len(manifest_bytes) > 1024:
+            if len(manifest_bytes) > MAX_MANIFEST_BYTES:
                 raise DevPreviewError(
                     "shell_manifest_too_large",
-                    f"build.json 字节数 {len(manifest_bytes)} 超过 1024 上限",
+                    f"build.json 字节数 {len(manifest_bytes)} 超过 {MAX_MANIFEST_BYTES} 上限",
                 )
             (assets / SHELL_MANIFEST).write_bytes(manifest_bytes)
 

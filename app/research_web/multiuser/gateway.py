@@ -3140,16 +3140,9 @@ def create_gateway(
     current_static = _ProtectedUIStaticFiles(directory=UI)
     primary_static = _ProtectedUIStaticFiles(directory=primary_ui)
 
-    shell_media_types = {
-        "shell.js": "application/javascript",
-        "shell.css": "text/css",
-        "THIRD_PARTY_LICENSES.md": "text/markdown; charset=utf-8",
-        "build.json": "application/json",
-    }
-
     @app.get("/static/shell-dist/{name:path}")
     async def shell_static(name: str, request: Request):
-        if name not in {*shell_assets.SHELL_BUNDLE_FILES, shell_assets.SHELL_MANIFEST}:
+        if not shell_assets.is_allowed_shell_asset_name(name):
             return error("not_found", 404)
         user = getattr(request.state, "user", None)
         app_root = (
@@ -3158,10 +3151,19 @@ def create_gateway(
             else UI.parent
         )
         root = shell_assets.shell_assets_root(app_root)
+        if root is None:
+            return error("shell_assets_unavailable", 503)
         target = shell_assets.verified_shell_asset_target(root, name)
         if target is None:
+            candidate = root / name
+            if (
+                name.startswith(f"{shell_assets.SHELL_CHUNKS_DIR}/")
+                and not candidate.is_symlink()
+                and not candidate.exists()
+            ):
+                return error("not_found", 404)
             return error("shell_assets_unavailable", 503)
-        return FileResponse(target, media_type=shell_media_types.get(name))
+        return FileResponse(target, media_type=shell_assets.shell_asset_media_type(name))
 
     async def user_static(scope, receive, send):
         user = scope.get("state", {}).get("user")

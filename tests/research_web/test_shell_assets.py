@@ -574,3 +574,163 @@ def test_static_and_server_static_block_case_variant_shell_dist_bypass(tmp_path,
     finally:
         gw_server.should_exit = True
         gw_thread.join(timeout=5)
+
+
+def _make_multichunk_shell_bundle(
+    component_root, *, marker: str = "chunk-v1", chunks: dict[str, str] | None = None
+):
+    source = component_root / shell_assets.SHELL_FRONTEND
+    (source / "src").mkdir(parents=True, exist_ok=True)
+    (source / "package.json").write_text('{"name":"rwb-ui-shell"}', encoding="utf-8")
+    (source / "package-lock.json").write_text('{"lockfileVersion":3}', encoding="utf-8")
+    (source / "src" / "entry.tsx").write_text(
+        f"export const SHELL_HEALTH_MARKER = '{marker}';\n", encoding="utf-8"
+    )
+    assets = component_root / shell_assets.SHELL_ASSET_PATH
+    chunks_dir = assets / shell_assets.SHELL_CHUNKS_DIR
+    chunks_dir.mkdir(parents=True, exist_ok=True)
+    payloads = {
+        "shell.js": f"export const marker = '{marker}';\n",
+        "shell.css": ".rwb-shell-root { color: var(--text); }\n",
+        "THIRD_PARTY_LICENSES.md": f"# Licenses ({marker})\n",
+    }
+    for name, body in payloads.items():
+        (assets / name).write_text(body, encoding="utf-8")
+    chunk_map = chunks or {
+        "vendor-react-abc12345.js": f"export const vendor = '{marker}';\n",
+        "ws-skills-def67890.js": f"export const skills = '{marker}';\n",
+    }
+    for chunk_name, body in chunk_map.items():
+        (chunks_dir / chunk_name).write_text(body, encoding="utf-8")
+    manifest = shell_assets.shell_build_manifest(source, assets)
+    (assets / shell_assets.SHELL_MANIFEST).write_text(
+        json.dumps(manifest, sort_keys=True), encoding="utf-8"
+    )
+    return source, assets, manifest
+
+
+@pytest.mark.parametrize(
+    ("name", "allowed"),
+    [
+        ("shell.js", True),
+        ("shell.css", True),
+        ("THIRD_PARTY_LICENSES.md", True),
+        ("build.json", True),
+        ("chunks/vendor-react-AbC123_4.js", True),
+        ("chunks/ws-skills-01.js", True),
+        ("chunks/..js", False),
+        ("chunks/../shell.js", False),
+        ("chunks/sub/a.js", False),
+        ("chunks/.hidden.js", False),
+        ("chunks/ws-skills.css", False),
+        ("chunks/ws-skills.js.map", False),
+        ("chunks/", False),
+        ("CHUNKS/ws-skills.js", False),
+        ("chunks\\ws-skills.js", False),
+    ],
+)
+def test_shell_asset_name_allowlist_enforces_strict_chunk_security(name, allowed):
+    assert shell_assets.is_allowed_shell_asset_name(name) is allowed
+
+
+def test_multichunk_bundle_verified_served_and_rejects_tamper_traversal_and_symlinks(
+    tmp_path, monkeypatch
+):
+    from app.research_web.multiuser import gateway as gateway_module
+
+    component = tmp_path / "app/research_web"
+    ui_dir = component / "ui"
+    (ui_dir / "server").mkdir(parents=True)
+    (ui_dir / "index.html").write_text(
+        "<html>Research Workbench · Research</html>", encoding="utf-8"
+    )
+    (ui_dir / "app.mjs").write_text("const defaultCatalogNames = [];\n", encoding="utf-8")
+    _source, assets, manifest = _make_multichunk_shell_bundle(component, marker="mc-v1")
+    assert "chunks/vendor-react-abc12345.js" in manifest["files"]
+    assert "chunks/ws-skills-def67890.js" in manifest["files"]
+
+    monkeypatch.setattr(main_module, "UI", ui_dir)
+    monkeypatch.setattr(gateway_module, "UI", ui_dir)
+    monkeypatch.setattr(
+        shell_assets,
+        "distribution",
+        lambda _name: SimpleNamespace(locate_file=lambda _: tmp_path / "missing"),
+    )
+
+    store = AccountStore(tmp_path / "server")
+    admin = store.create_user("admin", "a safe admin password", role="admin")
+
+    class Pool:
+        primary_user_id = admin.id
+        primary_ui = ui_dir
+
+        async def backend_for(self, user_id):
+            return SimpleNamespace(url="http://127.0.0.1:19999", key=user_id)
+
+        async def stop(self, user_id):
+            pass
+
+        async def close(self):
+            pass
+
+    upstream = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200)))
+    main_client = TestClient(main_module.create_app())
+    gw_app = create_gateway(store, Pool(), origin="http://localhost", upstream=upstream)
+
+    with TestClient(gw_app, base_url="http://localhost") as gw_client:
+        for client in (main_client, gw_client):
+            resp = client.get("/static/shell-dist/chunks/ws-skills-def67890.js")
+            assert resp.status_code == 200
+            assert "mc-v1" in resp.text
+            assert "javascript" in resp.headers["content-type"]
+            assert "script-src 'self'" in resp.headers["content-security-policy"]
+
+            # Missing but syntactically valid chunk name -> 404 not_found when bundle is valid.
+            missing = client.get("/static/shell-dist/chunks/missing-chunk.js")
+            assert missing.status_code == 404
+            assert missing.json()["error"]["code"] == "not_found"
+
+            # Disallowed chunk names / traversal / nested dirs / non-JS -> 404.
+            for bad in (
+                "/static/shell-dist/chunks/sub/ws-skills-def67890.js",
+                "/static/shell-dist/chunks/.hidden.js",
+                "/static/shell-dist/chunks/ws-skills.css",
+                "/static/shell-dist/chunks/..%2fshell.js",
+                "/static/shell-dist/chunks/%2e%2e/shell.js",
+            ):
+                bad_resp = client.get(bad)
+                assert bad_resp.status_code in {403, 404}, (bad, bad_resp.status_code)
+
+        # Tampering any chunk invalidates the entire bundle -> 503.
+        chunk_file = assets / "chunks" / "ws-skills-def67890.js"
+        original_chunk = chunk_file.read_text(encoding="utf-8")
+        chunk_file.write_text("TAMPERED_CHUNK", encoding="utf-8")
+        assert main_client.get("/static/shell-dist/chunks/ws-skills-def67890.js").status_code == 503
+        assert gw_client.get("/static/shell-dist/chunks/ws-skills-def67890.js").status_code == 503
+        assert main_client.get("/static/shell-dist/shell.js").status_code == 503
+        chunk_file.write_text(original_chunk, encoding="utf-8")
+        assert main_client.get("/static/shell-dist/chunks/ws-skills-def67890.js").status_code == 200
+
+        # Dropping an un-manifested chunk invalidates the bundle -> 503.
+        rogue = assets / "chunks" / "rogue-0000.js"
+        rogue.write_text("ROGUE", encoding="utf-8")
+        assert main_client.get("/static/shell-dist/chunks/rogue-0000.js").status_code == 503
+        assert gw_client.get("/static/shell-dist/chunks/rogue-0000.js").status_code == 503
+        rogue.unlink()
+
+        # Symlinked chunk file rejected even if shell_assets_root is mocked -> 503 & no leak.
+        secret = tmp_path / "secret.js"
+        secret.write_text("SECRET_CHUNK_DATA", encoding="utf-8")
+        chunk_file.unlink()
+        chunk_file.symlink_to(secret)
+        assert main_client.get("/static/shell-dist/chunks/ws-skills-def67890.js").status_code == 503
+        with monkeypatch.context() as m:
+            m.setattr(shell_assets, "shell_assets_root", lambda _root: assets)
+            r_main = main_client.get("/static/shell-dist/chunks/ws-skills-def67890.js")
+            r_gw = gw_client.get("/static/shell-dist/chunks/ws-skills-def67890.js")
+            assert r_main.status_code == 503
+            assert r_gw.status_code == 503
+            assert b"SECRET_CHUNK_DATA" not in r_main.content + r_gw.content
+        chunk_file.unlink()
+        chunk_file.write_text(original_chunk, encoding="utf-8")
+        assert main_client.get("/static/shell-dist/chunks/ws-skills-def67890.js").status_code == 200
