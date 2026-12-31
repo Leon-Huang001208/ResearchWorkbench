@@ -9,115 +9,6 @@ Module docstring:
 > Research Workbench 应用层。
 
 
-## `app/api/__init__.py`
-
-Module docstring:
-> Research Workbench API Module
-
-
-## `app/api/routes/__init__.py`
-
-Module docstring:
-> API 路由
-
-
-## `app/api/routes/fingpt.py`
-
-Module docstring:
-> FinGPT shell APIs; DSH owns transcript storage, AlphaFoundry owns governance.
-
-Imports:
-- `__future__`
-- `app.api.routes.runtime_workflows`
-- `app.research_web.multiuser.origin`
-- `contextlib`
-- `core.observability`
-- `data_layer.repositories.base`
-- `data_layer.repositories.fingpt_repository`
-- `data_layer.repositories.runtime_workflow_repository`
-- `datetime`
-- `fastapi`
-- `os`
-- `pathlib`
-- `pydantic`
-- `re`
-- `research_workbench_entrypoint.resident.admission`
-- `services.fingpt_service`
-- `services.runtime_workflow_service`
-- `sqlalchemy.orm`
-- `stat`
-- `urllib.parse`
-
-Classes:
-- `CreateTaskRequest`
-- `ExecuteDailyTaskRequest`
-- `DshSyncEvent`
-
-Functions:
-- `_has_entry`
-- `_resident_root`
-- `_check_private_folder`
-- `_replacement_url`
-- `_cutover_unavailable`
-- `_cutover_state`
-- `_require_legacy_fingpt`
-- `get_fingpt_service`
-- `fingpt_health`
-- `list_sessions`
-- `list_tasks`
-- `create_task`
-- `execute_daily_task`
-- `consume_launch`
-- `accept_dsh_event`
-- `task_artifacts`
-- `_http_error`
-
-
-## `app/api/routes/runtime_workflows.py`
-
-Module docstring:
-> Version 2 runtime-neutral workflow API with replayable SSE events.
-
-Imports:
-- `__future__`
-- `data_layer.repositories.base`
-- `data_layer.repositories.runtime_workflow_repository`
-- `fastapi`
-- `fastapi.responses`
-- `ipaddress`
-- `json`
-- `os`
-- `pydantic`
-- `secrets`
-- `services.daily_market_commentary_spec`
-- `services.runtime_workflow_service`
-- `sqlalchemy.orm`
-- `uuid`
-
-Classes:
-- `RuntimeToolInvocation`
-  - Payload accepted only from the local AlphaFoundry DSH bundle.
-
-Functions:
-- `require_dsh_tool_access`
-  - Fail closed: DSH tools are local-only and require a dedicated token.
-- `get_runtime_workflow_service`
-- `list_runtimes`
-- `list_capabilities`
-- `get_daily_market_commentary_workflow`
-  - Return the editable source-of-truth specification for the production studio.
-- `update_daily_market_commentary_workflow`
-  - Persist a validated visual-editor configuration, never an arbitrary prompt.
-- `run_runtime_tool`
-- `create_market_commentary_run`
-- `get_workflow_run`
-- `execute_workflow_run`
-- `cancel_workflow_run`
-- `resume_workflow_run`
-- `stream_workflow_events`
-- `_http_error`
-
-
 ## `app/cli/__init__.py`
 
 Module docstring:
@@ -3027,16 +2918,17 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `bridge_protocol`
 - `contracts`
 - `core.observability`
-- `http.client`
 - `httpx`
 - `json`
 - `os`
+- `provider_http`
 - `providers`
 - `tenant_policy`
+- `time`
 - `typing`
-- `urllib.parse`
 
 Functions:
 - `_endpoint`
@@ -5184,6 +5076,7 @@ Imports:
 - `typing`
 - `urllib.error`
 - `urllib.request`
+- `weakref`
 
 Classes:
 - `TimeoutBudget`
@@ -5192,6 +5085,9 @@ Classes:
 - `RetryPolicy`
   - Bounded exponential backoff retry policy for transient provider HTTP faults.
   - methods: __post_init__, delay_for_attempt
+- `SharedAsyncClientPool`
+  - Event-loop-scoped shared `httpx.AsyncClient` pool safe across pytest event loops.
+  - methods: __init__, get, acquire, aclose_current_loop
 - `_NoRedirectHandler`
   - methods: redirect_request
 
@@ -5202,6 +5098,8 @@ Functions:
   - Temporarily clear proxy environment variables for the duration of a sync vendor call.
 - `build_httpx_client_kwargs`
   - Build safe `httpx.AsyncClient` / `httpx.Client` keyword arguments.
+- `log_provider_http_failure`
+  - Emit a structured, secret-free warning for a provider HTTP/network failure.
 - `classify_http_status`
   - Map an HTTP status code to a fixed, non-sensitive DataHub error code.
 - `sanitize_http_error`
@@ -5210,6 +5108,16 @@ Functions:
   - Return True only for transient transport, timeout, rate-limit, or 5xx faults.
 - `async_request_with_retry`
   - Execute an async httpx request with bounded retries, shared deadline, and sanitized errors.
+- `async_stream_bytes_with_retry`
+  - Stream bounded response bytes over async httpx with retry, budget, and redirect denial.
+- `sync_httpx_bytes_with_retry`
+  - Stream bounded bytes over sync httpx.Client with proxy-strip, retry, and sanitized errors.
+- `get_shared_async_client`
+  - Return a loop-bound shared `httpx.AsyncClient` for multi-symbol or probe reuse.
+- `acquire_async_client`
+  - Acquire either a test-isolated ephemeral client or a loop-bound pooled client.
+- `close_shared_async_clients`
+  - Close all loop-bound shared async HTTP clients for the current running event loop.
 - `sync_urlopen_with_retry`
   - Pure-stdlib synchronous HTTP fetch with proxy stripping, retry backoff, and sanitized errors.
 
@@ -5281,6 +5189,7 @@ Imports:
 - `json`
 - `math`
 - `os`
+- `provider_http`
 - `providers`
 - `providers_reference_evidence`
 - `re`
@@ -5729,6 +5638,7 @@ Imports:
 - `io`
 - `json`
 - `math`
+- `provider_http`
 - `providers`
 - `providers_kapsarc`
 - `providers_nyfed_reference`
@@ -5779,6 +5689,7 @@ Functions:
   - Closed official envelopes; original bytes retain publication/revision limits.
 - `_rows_reflect_credentials`
   - Inspect decoded strings before publishing; never log credential contents.
+- `_external_status_error`
 - `bounded_response`
 - `_source_secret`
 - `_quantapi_configuration`
@@ -5886,9 +5797,11 @@ Imports:
 - `json`
 - `mcp`
 - `mcp.client.streamable_http`
+- `provider_http`
 - `providers`
 - `re`
 - `store`
+- `time`
 - `typing`
 
 Functions:
@@ -5984,6 +5897,7 @@ Imports:
 - `httpx`
 - `json`
 - `os`
+- `provider_http`
 - `providers`
 - `re`
 - `threading`
@@ -6086,7 +6000,10 @@ Imports:
 - `json`
 - `market_indices`
 - `math`
+- `provider_http`
+- `providers`
 - `re`
+- `time`
 - `typing`
 - `zoneinfo`
 
@@ -6670,8 +6587,6 @@ Imports:
 - `connections`
 - `contracts`
 - `core.observability`
-- `data_layer.crawlers.zq.zhiqiu.exceptions`
-- `data_layer.crawlers.zq.zhiqiu.pool`
 - `datetime`
 - `hashlib`
 - `html`
@@ -6682,6 +6597,8 @@ Imports:
 - `tempfile`
 - `threading`
 - `typing`
+- `zhiqiu_client.exceptions`
+- `zhiqiu_client.pool`
 - `zoneinfo`
 
 Functions:
@@ -7577,6 +7494,362 @@ Classes:
   - methods: collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs
 
 
+## `app/research_web/datahub/wind_client/__init__.py`
+
+Module docstring:
+> Wind 数据适配器 —— 通过 Excel Wind 插件获取数据
+
+Imports:
+- `base`
+- `client`
+- `exceptions`
+- `wind_adapter`
+
+
+## `app/research_web/datahub/wind_client/base.py`
+
+Module docstring:
+> 数据适配器基类
+
+Imports:
+- `abc`
+- `core.contracts`
+- `core.interfaces`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `pathlib`
+- `typing`
+
+Classes:
+- `BaseDataAdapter`
+  - 数据适配器抽象基类
+  - methods: __init__, _generate_idempotency_key, _create_document_envelope, fetch_batch
+
+
+## `app/research_web/datahub/wind_client/client.py`
+
+Module docstring:
+> Wind Excel 客户端 —— 通过 xlwings 操控 Excel Wind 插件
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `datetime`
+- `excel_instances`
+- `exceptions`
+- `hashlib`
+- `math`
+- `sys`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `WindExcelClient`
+  - 通过 xlwings 操控 Excel 中的 Wind 插件执行公式
+  - methods: __init__, _connect, _connect_existing_workbook, _get_or_create_helper_sheet, _get_formula_sheet, heartbeat, _ensure_connected, _ensure_session, _execute_raw, _allocate_helper_rows, execute, _wsd_timeout, execute_wsd, _execute_wsd_once, execute_batch, _execute_batch_unlocked, _write_formula_column, _read_formula_column, _clear_formula_column, _normalize_column_values, start_keepalive, stop_keepalive, _keepalive_loop, close, __enter__, __exit__
+
+Functions:
+- `_is_error_value`
+  - 检查返回值是否是 Excel 错误
+- `_offset_excel_column`
+  - Return an Excel column name offset from ``column`` without Excel APIs.
+- `build_wsd_formula`
+  - Serialize worksheet options as individual function arguments.
+- `_trim_wsd_matrix`
+  - Trim a rectangular Excel spill range to its populated rows and columns.
+- `_clear_spill_range`
+  - Clear owned cells without the Mac wrapper's global UI setting changes.
+
+
+## `app/research_web/datahub/wind_client/excel_instances.py`
+
+Module docstring:
+> Read macOS Excel instance identities without starting another application.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `exceptions`
+- `importlib`
+- `re`
+- `sys`
+- `threading`
+- `typing`
+
+Classes:
+- `_ProcessOutputCompat`
+  - Normalize only xlwings' PID reads; leave the subprocess module untouched.
+  - methods: __init__, __getattr__, check_output
+
+Functions:
+- `prepare_macos_excel_compat`
+  - Prepare a loaded native bridge without inspecting any user's instances.
+- `running_excel_apps`
+  - Recover the known xlwings parser failure; refuse other inventory errors.
+
+
+## `app/research_web/datahub/wind_client/exceptions.py`
+
+Module docstring:
+> Wind Excel 插件自定义异常
+
+Classes:
+- `WindError`
+  - Wind 插件通用错误基类
+- `WindCleanupError`
+  - 受管 Excel 生命周期未能确认结束。
+  - methods: __init__
+- `WindNotConnectedError`
+  - Excel 未运行或 Wind 插件未加载
+  - methods: __init__
+- `WindSessionExpiredError`
+  - Wind 会话过期，需要用户重新登录
+  - methods: __init__
+- `WindFormulaError`
+  - Wind 公式执行错误（#N/A, #VALUE! 等）
+  - methods: __init__
+- `WindTimeoutError`
+  - Wind 公式执行超时
+  - methods: __init__
+
+
+## `app/research_web/datahub/wind_client/formulas.py`
+
+Module docstring:
+> Wind 公式常量定义 —— Mac 版 Wind Excel 插件
+
+Imports:
+- `datetime`
+- `typing`
+
+Functions:
+- `_td`
+  - 默认交易日期为今日
+- `s_info_compname`
+  - 公司全称
+- `s_info_windcode`
+  - Wind 代码
+- `s_info_name`
+  - 证券简称 / 指数名称
+- `s_info_industry`
+  - Wind 行业分类
+- `s_info_listeddate`
+  - 上市日期
+- `s_info_shares`
+  - 总股本
+- `cons_net_profit`
+  - 一致预测净利润 —— 算术平均值，单位: 元
+- `cons_eps`
+  - 一致预测 EPS —— 算术平均值，单位: 元/股
+- `cons_revenue`
+  - 一致预测营业收入 —— 算术平均值，单位: 元
+- `cons_target_price`
+  - 一致预测目标价（万得一致预测，180天） —— 算术平均值，单位: 元
+- `cons_target_price_ex`
+  - 一致预测目标价（可选综合值类型）
+- `cons_rating`
+  - 综合评级(数值) —— 算术平均值，1-5分
+- `cons_rating_chn`
+  - 综合评级(中文) —— 如 "买入"、"增持+"、"中性-" 等
+- `cons_rating_eng`
+  - 综合评级(英文) —— 如 "Buy"、"Outperform"、"Hold" 等
+- `cons_rating_num`
+  - 参与评级的机构数量 [待验证]
+- `margin_balance`
+  - 融资余额（元）
+- `short_balance`
+  - 融券余量（股）
+- `margin_buy`
+  - 融资买入额（元）
+- `margin_repay`
+  - 融资偿还额（元）
+- `short_sell_vol`
+  - 融券卖出量（股）
+- `short_repay_vol`
+  - 融券偿还量（股）
+- `lhb_net_buy`
+  - 龙虎榜净买入额 —— 单日（元）
+- `lhb_buy_amt`
+  - 龙虎榜买入金额 —— 单日，用区间公式 start=end（元）
+- `lhb_sell_amt`
+  - 龙虎榜卖出金额 —— 单日，用区间公式 start=end（元）
+- `lhb_buy_seat`
+  - 龙虎榜买入席位 [待验证]
+- `lhb_sell_seat`
+  - 龙虎榜卖出席位 [待验证]
+- `lhb_count`
+  - 区间龙虎榜上榜次数
+- `daily_open`
+  - 开盘价（元） ✅ 已确认
+- `daily_high`
+  - 最高价（元） ✅ 已确认
+- `daily_low`
+  - 最低价（元） ✅ 已确认
+- `daily_close`
+  - 收盘价（元） ✅ 已确认
+- `daily_volume`
+  - 成交量 ✅ 已确认（2 参数，无复权方式）
+- `daily_amount`
+  - 成交额（元） ✅ 已确认
+- `daily_turnover`
+  - 换手率（%） ✅ 已确认
+- `daily_adj_factor`
+  - 复权因子 ✅ 已确认
+- `daily_vwap`
+  - 均价（元） ✅ 已确认 (Wind 函数名: s_dq_avgprice)
+- `daily_pct_change`
+  - 涨跌幅（%） ✅ 已确认
+- `daily_amplitude`
+  - 振幅（%） ✅ 已确认 (Wind 函数名: s_dq_swing)
+- `daily_open_range`
+- `daily_high_range`
+- `daily_low_range`
+- `daily_close_range`
+- `daily_volume_range`
+- `daily_amount_range`
+- `daily_turnover_range`
+- `daily_adj_factor_range`
+- `daily_vwap_range`
+- `daily_pct_change_range`
+- `daily_amplitude_range`
+- `rt_last`
+  - 实时最新价。
+- `rt_pre_close`
+  - 实时昨收价。
+- `rt_open`
+  - 实时开盘价。
+- `rt_high`
+  - 实时最高价。
+- `rt_low`
+  - 实时最低价。
+- `rt_volume`
+  - 实时成交量。
+- `rt_amount`
+  - 实时成交额。
+- `rt_turnover`
+  - 实时换手率。
+- `rt_pct_change`
+  - 实时涨跌幅。
+- `fin_revenue`
+  - 营业收入 TTM（元） ✅ 已确认
+- `fin_operating_cost`
+  - 营业成本 TTM（元） ✅ 已确认
+- `fin_gross_profit`
+  - 毛利（元）—— 单报告期版 ✅ 已确认
+- `fin_gross_profit_ttm`
+  - 毛利 TTM（元） ✅ 已确认
+- `fin_gross_profit_margin`
+  - 销售毛利率（%） ✅ 已确认
+- `fin_net_profit`
+  - 净利润 TTM（元） ✅ 已确认
+- `fin_eps`
+  - 基本每股收益 TTM（元/股） ✅ 已确认
+- `fin_roe`
+  - 净资产收益率 ROE TTM（%） ✅ 已确认
+- `fin_total_assets`
+  - 总资产（元）—— 业绩快报版
+- `fin_debt_yoy`
+  - 总负债同比增长率（%） ✅ 已确认
+- `fin_equity`
+  - 归属母公司股东权益 MRQ（元） ✅ 已确认
+- `fin_equity_yoy_growth`
+  - 归属母公司股东权益 比年初增长率（%）—— 业绩快报版
+- `fin_free_cf`
+  - 企业自由现金流量 FCFF（元） ✅ 已确认
+- `fin_free_cf_per_share`
+  - 每股企业自由现金流量（元） ✅ 已确认
+- `val_pe_ttm`
+  - 市盈率 PE(TTM) ✅ 已确认
+- `val_pb_lf`
+  - 市净率 PB(LF) ✅ 已确认
+- `val_pcf_ocf_ttm`
+  - 市现率 PCF（经营现金流 TTM，可回测） ✅ 已确认
+- `val_pcf_ocf_lyr`
+  - 市现率 PCF（经营现金流，最新年报 LYR） ✅ 已确认
+- `industry_sw`
+  - 申万行业分类 (2021) ✅ 已确认
+- `industry_sw_level2`
+  - 申万二级行业分类（industry_sw 的便捷包装）
+- `industry_sw_level3`
+  - 申万三级行业分类（industry_sw 的便捷包装）
+- `index_close`
+  - 指数收盘价 ✅ 已确认（i_dq_* 为指数专用前缀）
+- `index_pct_change`
+  - 指数涨跌幅（%） ✅ 已确认
+- `index_rt_last`
+  - 指数实时最新价.
+- `index_rt_pre_close`
+  - 指数实时昨收价.
+- `index_rt_pct_change`
+  - 指数实时涨跌幅（%）.
+- `index_weight`
+  - 所属指数权重（%） ✅ 已确认
+- `moneyflow_main_force`
+  - 主力净流入额（元） ✅ 已确认
+- `moneyflow_main_force_open`
+  - 开盘主力净流入额（元） ✅ 已确认
+- `moneyflow_main_force_close`
+  - 尾盘主力净流入额（元） ✅ 已确认
+- `north_bound_shares`
+  - 沪(深)股通持股数量（股） ✅ 已确认
+- `north_bound_pct`
+  - 沪(深)股通持股占比（%） ✅ 已确认
+- `holder_num`
+  - 股东户数 ✅ 已确认
+- `holder_liq_num`
+  - 流通股东户数 ✅ 已确认
+- `holder_avg_hold`
+  - 户均持股数量（股） ✅ 已确认
+- `holder_avg_pct`
+  - 户均持股比例（‰） ✅ 已确认
+- `top10_holder_pct`
+  - 前十大股东持股比例合计（%） ✅ 已确认
+- `top10_holder_quantity`
+  - 前十大股东持股数量合计（股） ✅ 已确认
+- `institutional_hold`
+  - 机构持股数量合计（股） ✅ 已确认
+- `institutional_hold_pct`
+  - 机构持股比例合计（%） ✅ 已确认
+- `s_info_top10_holdername`
+  - 前十大股东名称（按排名）
+- `s_info_top10_holderratio`
+  - 前十大股东持股比例（按排名）
+- `s_info_top10_holderquantity`
+  - 前十大股东持股数量（按排名）
+
+
+## `app/research_web/datahub/wind_client/wind_adapter.py`
+
+Module docstring:
+> Wind 数据适配器 —— 通过 Excel 插件获取 Wind 数据
+
+Imports:
+- `base`
+- `client`
+- `collections.abc`
+- `contextlib`
+- `core.contracts`
+- `core.observability`
+- `datetime`
+- `functools`
+- `pandas`
+- `pathlib`
+- `typing`
+
+Classes:
+- `WindAdapter`
+  - Wind 数据适配器
+  - methods: __init__, _get_client, is_available, close, fetch_consensus_estimates, fetch_margin_trading, fetch_block_trades, _daily_formulas, fetch_daily_quotes, _dq_row_to_dict, _fetch_dq_recent_batch, fetch_market_snapshot, fetch_realtime_quotes, fetch_index_quotes, fetch_financial_statements, fetch_industry_data, fetch_fund_flow, fetch_holder_data, fetch_top10_holder_details, fetch, parse
+
+Functions:
+- `_optional_query`
+- `_batch_value`
+- `_safe_float_wind`
+  - Wind 公式返回值转 float，None/非数字返回 None
+
+
 ## `app/research_web/datahub/worker_activity.py`
 
 Module docstring:
@@ -7595,6 +7868,297 @@ Functions:
   - Fixed, secret-free independent source observations; never infer cleanup.
 - `drain_sources`
   - Wait on owned futures; never cancel underlying native/SDK operations.
+
+
+## `app/research_web/datahub/zhiqiu_client/__init__.py`
+
+Module docstring:
+> 知丘 (www.kanzhiqiu.com) 核心客户端、流量治理与多账号池模块。
+
+Imports:
+- `anti_scrape`
+- `client`
+- `ejection_detector`
+- `exceptions`
+- `facade`
+- `pdf_utils`
+- `pool`
+- `utils`
+
+
+## `app/research_web/datahub/zhiqiu_client/anti_scrape.py`
+
+Module docstring:
+> Per-account traffic governance, session-sticky browser profiles, and respectful pacing.
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `dataclasses`
+- `datetime`
+- `exceptions`
+- `hashlib`
+- `logging`
+- `os`
+- `random`
+- `threading`
+- `time`
+- `typing`
+- `zoneinfo`
+
+Classes:
+- `BrowserProfile`
+  - Internally consistent desktop browser identity bound to one session.
+  - methods: base_headers
+- `HumanSchedulePolicy`
+  - Human-like circadian work schedule (Asia/Shanghai) — strictly avoids nighttime scraping.
+  - methods: _tz, _stagger_offsets, _next_active_datetime, evaluate, assert_active
+- `AntiScrapeConfig`
+  - Per-account pacing, backoff, human circadian rhythm, and safety quota settings.
+- `RequestTiming`
+  - Thread-safe sliding window request counter (minute / hour / day).
+  - methods: __init__, record_request, _cleanup_locked, get_minute_count, get_hour_count, get_day_count, time_since_last_request, next_window_wait, export_timestamps, import_timestamps
+- `UserAgentRotator`
+  - Selects a consistent desktop browser profile (compatible with legacy callers).
+  - methods: __init__, _pick_profile, profile, get_random
+- `RefererRotator`
+  - Contextual Referer builder matching real kanzhiqiu.com navigation.
+  - methods: __init__, get_random, get_for_pdf, get_for_meeting, get_for_news
+- `HeaderRandomizer`
+  - Applies consistent browser headers without contradicting User-Agent or OS.
+  - methods: __init__, get_random_headers
+- `SmartDelayer`
+  - Human-like jittered pacing + circadian rhythm + reading micro-breaks + true exponential backoff.
+  - methods: __init__, _next_burst_limit, _current_schedule, reading_pause_remaining, record_success, record_failure, quota_wait_seconds, get_delay, sleep
+- `AntiScrapeManager`
+  - Per-account traffic governance, circadian work schedule & consistent browser header manager.
+  - methods: __init__, get_headers, export_quota_timestamps, import_quota_timestamps, before_request, after_success, after_failure, quota_wait_seconds, reading_pause_remaining, schedule_status, get_current_stats
+
+Functions:
+- `get_manager`
+  - Create an isolated manager when config is provided, or reuse default for legacy callers.
+- `reset_manager`
+
+
+## `app/research_web/datahub/zhiqiu_client/client.py`
+
+Module docstring:
+> Official Zhiqiu (www.kanzhiqiu.com) API client with consistent sessions and typed errors.
+
+Imports:
+- `__future__`
+- `anti_scrape`
+- `ejection_detector`
+- `exceptions`
+- `hashlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `requests`
+- `requests.adapters`
+- `typing`
+- `urllib.parse`
+- `utils`
+
+Classes:
+- `ZhiQiuClient`
+  - 知丘客户端：登录、全类型检索、研报原版 PDF、公众号全文、会议纪要与 AI 问答。
+  - methods: __init__, close, __enter__, __exit__, export_cookies, load_cookies, _parse_retry_after, _classify_and_raise, _request_json_any, _request_json, login, check_login_status, search_reports, search_homepage, _convert_new_format, search_homepage_all_pages, search_cast, get_news_detail, get_my_rights, get_report_detail, get_stock_expectation, get_stock_graph, get_hot_product_stocks, get_hot_products_rank, search_charts, search_comments, search_announcements, search_interactions, search_investor_relations, search_conferences, get_conference_calendar, get_morning_reports, get_concept_daily_list, get_concept_daily_detail, get_analyst_cover_stocks, get_analyst_cover_reports, get_news_focus, get_viewpoint_news, get_hot_search, get_hot_questions, get_industries, get_sectors, get_stock_quotes_close, get_meeting_detail, download_pdf_bytes, _stream_binary, download_chart_image_bytes, download_chart_excel_bytes, download_investor_pdf_bytes, fetch_morning_report_text, download_pdf, docqa, extract_core_viewpoint, extract_focus_companies, _sanitize_filename
+
+
+## `app/research_web/datahub/zhiqiu_client/ejection_detector.py`
+
+Module docstring:
+> Response classifier & session ejection detector grounded in kanzhiqiu.com frontend contracts.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `dataclasses`
+- `logging`
+- `typing`
+
+Classes:
+- `DetectionConfig`
+  - Detection rules aligned with kanzhiqiu.com axios response interceptor.
+- `AccountEjectionDetector`
+  - Classifies upstream HTTP/JSON responses and tracks consecutive session failures.
+  - methods: __init__, add_checker, reset, classify_response, check_response, _contains_any, _check_response_text, _check_exception, _check_threshold, should_try_recovery
+
+
+## `app/research_web/datahub/zhiqiu_client/exceptions.py`
+
+Module docstring:
+> Typed exception hierarchy for the Zhiqiu client and multi-account pool.
+
+Imports:
+- `__future__`
+
+Classes:
+- `ZhiQiuError`
+  - Base error with stable non-sensitive machine code.
+  - methods: __init__
+- `ZhiQiuAuthError`
+  - Login rejected due to invalid credentials or disabled account.
+  - methods: __init__
+- `ZhiQiuSessionExpiredError`
+  - Session cookie expired or account was kicked out by another login.
+  - methods: __init__
+- `ZhiQiuRateLimitError`
+  - Server rate limit (429/403) or local account safety quota exceeded.
+  - methods: __init__
+- `ZhiQiuCaptchaError`
+  - Server requested CAPTCHA/human verification; never bypass, quarantine account.
+  - methods: __init__
+- `ZhiQiuNetworkError`
+  - Transient network timeout or connection error.
+  - methods: __init__
+- `ZhiQiuSchemaError`
+  - Unexpected response structure from upstream endpoint.
+  - methods: __init__
+- `ZhiQiuPdfError`
+  - PDF download failed, invalid header, or size limit exceeded.
+  - methods: __init__
+- `ZhiQiuQuietHoursError`
+  - Blocked by human-habit schedule policy (nighttime quiet hours or off-work window).
+  - methods: __init__
+
+
+## `app/research_web/datahub/zhiqiu_client/facade.py`
+
+Module docstring:
+> High-level ZhiQiuCrawler facade: TTL caching, bounded multi-account batching, and 360° stock panorama.
+
+Imports:
+- `__future__`
+- `anti_scrape`
+- `collections`
+- `collections.abc`
+- `concurrent.futures`
+- `datetime`
+- `logging`
+- `pathlib`
+- `pdf_utils`
+- `pool`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `_BoundedTTLCache`
+  - Thread-safe LRU + TTL cache to avoid redundant upstream hits on slow-changing endpoints.
+  - methods: __init__, get, set, clear, size
+- `ZhiQiuCrawler`
+  - Production-grade unified facade over ZhiQiuAccountPool + ZhiQiuClient.
+  - methods: __init__, _normalize_accounts, account_count, close, __enter__, __exit__, execute, _cached_execute, batch_execute, search_reports, get_report_detail, download_pdf_bytes, download_pdf_and_extract_text, download_chart_image_bytes, download_chart_excel_bytes, download_investor_pdf_bytes, fetch_morning_report_text, docqa, get_stock_expectation, get_stock_graph, get_my_rights, get_industries, get_sectors, fetch_stock_panorama, stats, health_summary
+
+
+## `app/research_web/datahub/zhiqiu_client/pdf_utils.py`
+
+Module docstring:
+> PDF 处理工具模块
+
+Imports:
+- `__future__`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `os`
+- `typing`
+
+Classes:
+- `PDFMetadata`
+  - PDF 元数据
+  - methods: to_dict
+
+Functions:
+- `calculate_file_hash`
+  - 计算文件哈希
+- `get_file_size`
+  - 获取文件大小（字节）
+- `ensure_pdf_dirs`
+  - 确保 PDF 相关目录存在
+- `save_pdf_metadata`
+  - 保存 PDF 元数据到 JSON 文件
+- `load_pdf_metadata`
+  - 加载 PDF 元数据
+- `is_pdf_available`
+  - 检查 PDF 文件是否已存在
+- `get_pdf_path`
+  - 获取已下载 PDF 的路径
+- `verify_pdf_bytes`
+  - 校验 PDF 字节头与完整性，返回大小与 SHA-256 摘要。
+- `extract_pdf_text`
+  - 从内存 PDF 字节或本地文件路径提取纯文本（优雅兼容已安装的 pypdf / pdfplumber）。
+
+
+## `app/research_web/datahub/zhiqiu_client/pool.py`
+
+Module docstring:
+> Health-weighted LRU multi-account pool with warm cookie reuse and smart cooldown failover.
+
+Imports:
+- `__future__`
+- `anti_scrape`
+- `client`
+- `collections.abc`
+- `contextlib`
+- `dataclasses`
+- `datetime`
+- `exceptions`
+- `hashlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `random`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `_PoolEntry`
+- `ZhiQiuAccountPool`
+  - Thread-safe health-weighted LRU multi-account pool.
+  - methods: __init__, schedule_status, _state_file_lock, _close_client, reset, _load_persisted_state, _save_persisted_state, _restore_entry_telemetry_locked, _sync_accounts_locked, _account_load_score, _ordered_candidates, _build_client, _get_or_login, _record_success, _record_failure, execute, health_summary, stats
+
+Functions:
+- `credential_digest`
+  - Short non-reversible fingerprint used only to invalidate stale sessions on password change.
+- `default_client_factory`
+  - Create an isolated, browser-consistent ZhiQiuClient with respectful per-account quotas.
+
+
+## `app/research_web/datahub/zhiqiu_client/utils.py`
+
+Imports:
+- `base64`
+- `datetime`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `sys`
+- `typing`
+
+Functions:
+- `rsa_encrypt`
+  - 使用 RSA 公钥加密文本（优先使用 cryptography，兼容 pycryptodome）
+- `parse_timestamp`
+  - 统一处理时间戳解析
+- `ensure_dir`
+  - 确保目录存在，使用缓存避免重复系统调用
+- `load_config`
+  - 加载配置文件，使用缓存避免重复读取
+- `setup_logger`
+  - 设置日志记录器，避免重复添加 handler
+- `extract_text_from_html`
+  - 从 HTML 中提取纯文本内容，使用预编译正则表达式
+- `clean_unwanted_content`
+  - 清理无关内容
 
 
 ## `app/research_web/delivery.py`
@@ -7852,37 +8416,29 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
-- `collections`
 - `collections.abc`
 - `core.observability`
-- `dataclasses`
 - `datahub`
 - `datahub.external_sources`
 - `datetime`
-- `email.utils`
 - `hashlib`
-- `html`
 - `httpx`
 - `json`
-- `math`
 - `model_credentials`
+- `news_parts.clustering`
+- `news_parts.constants`
+- `news_parts.context_matching`
+- `news_parts.feed_fetchers`
+- `news_parts.translation`
 - `os`
 - `pathlib`
-- `re`
 - `sources`
-- `sqlite3`
 - `store`
 - `time`
 - `typing`
-- `unicodedata`
-- `urllib.parse`
 - `xml.etree`
-- `zoneinfo`
 
 Classes:
-- `MediaFeedSpec`
-- `_CompiledAssetRule`
-- `_CompiledThemeRule`
 - `_AccountNewsCenter`
   - Per-account 48h cache, SWR refresh coordinator, and async headline translator.
   - methods: __init__, _trim_store, _apply_cached_translation, _load_cache, _save_cache, _collect_context, _rebuild_snapshot, _collect_untranslated_batch, _schedule_headline_translation, _fetch_feed, refresh, _schedule_background_refresh, _needs_rebuild, get_feed
@@ -7891,7 +8447,63 @@ Classes:
   - methods: __init__, _for_research, get_feed
 
 Functions:
-- `_resolve_model_credential`
+- `registered_media_sources`
+  - Return every News Center feed bound to its registered DataHub external source.
+
+
+## `app/research_web/discovery/news_parts/__init__.py`
+
+Module docstring:
+> Internal modular parts for ``app.research_web.discovery.news_center``.
+
+
+## `app/research_web/discovery/news_parts/clustering.py`
+
+Module docstring:
+> Event clustering and snapshot projection helpers for News Center.
+
+Imports:
+- `__future__`
+- `constants`
+- `context_matching`
+- `datetime`
+- `math`
+- `sources`
+- `time`
+- `typing`
+
+Functions:
+- `build_events`
+  - Cluster items by inverted-bigram Jaccard similarity (>=0.45, 12h window) and score heat.
+- `build_snapshot`
+  - Project clustered events, top hot cards, 6h category trend, 24h words, digest, and stats.
+
+
+## `app/research_web/discovery/news_parts/constants.py`
+
+Module docstring:
+> Constants, feed specs, taxonomy, text/time/scoring helpers, and RSS parsing for News Center.
+
+Imports:
+- `__future__`
+- `dataclasses`
+- `datahub.external_sources`
+- `datetime`
+- `email.utils`
+- `hashlib`
+- `html`
+- `math`
+- `re`
+- `sources`
+- `typing`
+- `unicodedata`
+- `xml.etree`
+- `zoneinfo`
+
+Classes:
+- `MediaFeedSpec`
+
+Functions:
 - `_cls_sign`
 - `_strip_html`
 - `_split_title`
@@ -7905,6 +8517,31 @@ Functions:
 - `_is_english_text`
 - `parse_rss_xml`
   - Parse RSS 2.0 / RDF / Atom feeds safely without external entity expansion.
+
+
+## `app/research_web/discovery/news_parts/context_matching.py`
+
+Module docstring:
+> Zero-LLM deterministic context loaders and holding/watchlist/theme matching for News Center.
+
+Imports:
+- `__future__`
+- `constants`
+- `core.observability`
+- `dataclasses`
+- `datahub`
+- `json`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+
+Classes:
+- `_CompiledAssetRule`
+- `_CompiledThemeRule`
+
+Functions:
+- `_facade`
 - `_safe_json_loads`
 - `_sqlite_table_exists`
 - `_load_dim_asset_names`
@@ -7931,6 +8568,54 @@ Functions:
 - `_match_logic_themes`
 - `_annotate_events_context`
   - Deterministically attach holding, watchlist, asset, name, and Logic OS theme matches.
+
+
+## `app/research_web/discovery/news_parts/feed_fetchers.py`
+
+Module docstring:
+> HTTP fetch helpers and per-source feed adapters for News Center.
+
+Imports:
+- `__future__`
+- `constants`
+- `datetime`
+- `hashlib`
+- `httpx`
+- `json`
+- `re`
+- `sources`
+- `typing`
+- `urllib.parse`
+
+Functions:
+- `_facade`
+- `_fetch_text`
+- `_fetch_json`
+- `fetch_feed_items`
+
+
+## `app/research_web/discovery/news_parts/translation.py`
+
+Module docstring:
+> Lightweight model resolution and headline/body translation helpers for News Center.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections`
+- `constants`
+- `core.observability`
+- `hashlib`
+- `httpx`
+- `json`
+- `model_credentials`
+- `pathlib`
+- `store`
+- `typing`
+
+Functions:
+- `_facade`
+- `_resolve_model_credential`
 - `_resolve_lightweight_model`
   - Resolve user's configured lightweight chat-completions endpoint without raising.
 - `_strip_json_fences`
@@ -7939,14 +8624,6 @@ Functions:
   - Translate ``{item_id: english_headline}`` into Chinese headlines; returns ``None`` if unconfigured.
 - `translate_event_body`
   - On-demand fulltext translation helper for the News Center reader drawer.
-- `build_events`
-  - Cluster items by inverted-bigram Jaccard similarity (>=0.45, 12h window) and score heat.
-- `build_snapshot`
-  - Project clustered events, top hot cards, 6h category trend, 24h words, digest, and stats.
-- `_fetch_text`
-- `_fetch_json`
-- `registered_media_sources`
-  - Return every News Center feed bound to its registered DataHub external source.
 
 
 ## `app/research_web/discovery/opinions.py`
@@ -10016,6 +10693,228 @@ Functions:
   - Project the unified SessionDetail JSON contract across M1-M3 + V2-M1 timeline & capabilities.
 
 
+## `app/research_web/fingpt_harness/export_parts/__init__.py`
+
+Module docstring:
+> Modular FinGPT exporter components re-exported by `exporters.py`.
+
+Imports:
+- `__future__`
+- `charts`
+- `context`
+- `docx_renderer`
+- `markdown_parser`
+- `models`
+- `pdf_renderer`
+- `sources`
+- `zip_packager`
+
+
+## `app/research_web/fingpt_harness/export_parts/charts.py`
+
+Module docstring:
+> Workspace chart, `.chart.json` fallback rendering, and DataHub CSV collection helpers.
+
+Imports:
+- `__future__`
+- `chart_spec`
+- `csv`
+- `events`
+- `io`
+- `models`
+- `pathlib`
+- `stat`
+- `typing`
+- `urllib.parse`
+- `workspace`
+
+Functions:
+- `_normalize_chart_ref`
+  - Normalize a Markdown image target into a workspace-relative path, or None for external URLs.
+- `_load_chart_file`
+  - Resolve and validate a chart inside the session workspace (reject traversal/symlinks).
+- `_chart_spec_stem`
+- `_load_chart_spec_file`
+  - Resolve an interactive `.chart.json` spec inside workspace and render a fallback PNG in memory.
+- `_collect_charts`
+- `_serialize_rows_to_csv`
+- `_extract_tabular_from_source`
+- `_collect_datahub_csvs`
+- `_fallback_image_notice`
+
+
+## `app/research_web/fingpt_harness/export_parts/context.py`
+
+Module docstring:
+> Export context assembly for FinGPT harness sessions.
+
+Imports:
+- `__future__`
+- `datetime`
+- `events`
+- `models`
+- `orchestrator`
+- `typing`
+
+Functions:
+- `build_export_context`
+  - Assemble authoritative export context for a FinGPT external harness session.
+
+
+## `app/research_web/fingpt_harness/export_parts/docx_renderer.py`
+
+Module docstring:
+> Report-grade Word (.docx) renderer for FinGPT exporters.
+
+Imports:
+- `__future__`
+- `io`
+- `models`
+- `typing`
+
+Functions:
+- `_docx_set_font`
+- `_docx_set_cell_shading`
+- `_docx_set_cell_margins`
+- `_docx_set_cell_borders`
+- `_docx_add_field`
+- `_docx_add_inline_runs`
+- `_docx_add_callout`
+- `_docx_add_three_line_table`
+- `_docx_add_chart`
+- `render_report_docx`
+  - Render institutional research-grade Word (.docx) with cover, tables, callouts & charts.
+
+
+## `app/research_web/fingpt_harness/export_parts/markdown_parser.py`
+
+Module docstring:
+> Institutional Markdown block/inline parser and standalone Markdown renderer.
+
+Imports:
+- `__future__`
+- `models`
+- `pathlib`
+- `re`
+- `typing`
+
+Functions:
+- `_split_table_row`
+- `_parse_table_alignments`
+- `_infer_numeric_alignments`
+- `_classify_callout`
+- `_parse_markdown_blocks`
+- `_format_citation_cluster`
+  - Normalize `[S1]`, `[S2][S3]`, `[1](#fg-source-1)` clusters into clean `1,2` superscript text.
+- `_tokenize_inline`
+  - Split inline Markdown text into (kind, value) tokens: text/bold/italic/code/citation/link.
+- `render_report_markdown`
+  - Render standalone Markdown report or personal notes with metadata and bibliography.
+
+
+## `app/research_web/fingpt_harness/export_parts/models.py`
+
+Module docstring:
+> Shared data models, constants, and cover/slug utilities for FinGPT exporters.
+
+Imports:
+- `__future__`
+- `dataclasses`
+- `re`
+- `typing`
+
+Classes:
+- `ExportChart`
+- `ExportCsvFile`
+- `ExportContext`
+- `ExportArtifact`
+
+Functions:
+- `_facade`
+- `_safe_slug`
+- `_ascii_filename`
+- `_format_duration`
+- `_format_tokens`
+- `format_cover_question`
+  - Strip Markdown syntax and truncate only at natural sentence/clause/word boundaries for cover pages.
+- `_extract_first_h1`
+- `_build_cover_meta_rows`
+
+
+## `app/research_web/fingpt_harness/export_parts/pdf_renderer.py`
+
+Module docstring:
+> Standard A4 PDF renderer (.pdf via ReportLab) for FinGPT exporters.
+
+Imports:
+- `__future__`
+- `html`
+- `io`
+- `models`
+- `pathlib`
+- `typing`
+
+Functions:
+- `_ensure_pdf_cjk_font`
+- `_sanitize_pdf_text`
+- `_pdf_inline_markup`
+- `render_report_pdf`
+  - Render standard A4 PDF with cover, running headers/footers/page numbers, tables & charts.
+
+
+## `app/research_web/fingpt_harness/export_parts/sources.py`
+
+Module docstring:
+> Source humanization, deduplication, and bibliography helpers for FinGPT exporters.
+
+Imports:
+- `__future__`
+- `math`
+- `models`
+- `re`
+- `typing`
+
+Functions:
+- `_humanize_source_param`
+- `_strip_machine_dump`
+- `humanize_source_title`
+  - Humanize machine tool/DataHub source titles and strip raw field dumps.
+- `humanize_source_provider`
+  - Convert internal provider codes (e.g. `eastmoney_market`, `ext_alphadesk`) into clean labels.
+- `_format_source_date_short`
+- `_prepare_bibliography_sources`
+  - Deduplicate sources and build a 1:1 raw-ID -> sequential bibliography index `[1]..[N]` map.
+- `_resolve_export_sources`
+  - Ensure deduplicated bibliography sources & citation_map exist even for synthetic ExportContext.
+- `_structured_source_entry`
+- `_format_source_entry`
+- `_markdown_has_equivalent_bibliography`
+  - Return True if the markdown already ends with an equivalent bibliography section.
+
+
+## `app/research_web/fingpt_harness/export_parts/zip_packager.py`
+
+Module docstring:
+> One-click ZIP deliverable bundle packager for FinGPT exporters.
+
+Imports:
+- `__future__`
+- `events`
+- `io`
+- `json`
+- `models`
+- `pathlib`
+- `re`
+- `typing`
+- `zipfile`
+
+Functions:
+- `_validate_zip_member`
+  - Guarantee every ZIP member is strictly normalized & safe against zip-slip.
+- `render_report_zip`
+  - Package report (MD/DOCX/PDF) + workspace charts + DataHub CSVs + sources-manifest.json.
+
+
 ## `app/research_web/fingpt_harness/export_routes.py`
 
 Module docstring:
@@ -10056,99 +10955,20 @@ Imports:
 - `chart_renderer`
 - `chart_spec`
 - `core.observability`
-- `csv`
-- `dataclasses`
-- `datetime`
 - `events`
-- `html`
-- `io`
-- `json`
-- `math`
+- `export_parts.charts`
+- `export_parts.context`
+- `export_parts.docx_renderer`
+- `export_parts.markdown_parser`
+- `export_parts.models`
+- `export_parts.pdf_renderer`
+- `export_parts.sources`
+- `export_parts.zip_packager`
 - `orchestrator`
-- `pathlib`
-- `re`
-- `stat`
 - `threading`
-- `typing`
-- `urllib.parse`
 - `workspace`
-- `zipfile`
-
-Classes:
-- `ExportChart`
-- `ExportCsvFile`
-- `ExportContext`
-- `ExportArtifact`
 
 Functions:
-- `_safe_slug`
-- `_ascii_filename`
-- `_format_duration`
-- `_format_tokens`
-- `format_cover_question`
-  - Strip Markdown syntax and truncate only at natural sentence/clause/word boundaries for cover pages.
-- `_extract_first_h1`
-- `_normalize_chart_ref`
-  - Normalize a Markdown image target into a workspace-relative path, or None for external URLs.
-- `_load_chart_file`
-  - Resolve and validate a chart inside the session workspace (reject traversal/symlinks).
-- `_chart_spec_stem`
-- `_load_chart_spec_file`
-  - Resolve an interactive `.chart.json` spec inside workspace and render a fallback PNG in memory.
-- `_collect_charts`
-- `_serialize_rows_to_csv`
-- `_extract_tabular_from_source`
-- `_collect_datahub_csvs`
-- `build_export_context`
-  - Assemble authoritative export context for a FinGPT external harness session.
-- `_split_table_row`
-- `_parse_table_alignments`
-- `_infer_numeric_alignments`
-- `_classify_callout`
-- `_parse_markdown_blocks`
-- `_format_citation_cluster`
-  - Normalize `[S1]`, `[S2][S3]`, `[1](#fg-source-1)` clusters into clean `1,2` superscript text.
-- `_tokenize_inline`
-  - Split inline Markdown text into (kind, value) tokens: text/bold/italic/code/citation/link.
-- `_humanize_source_param`
-- `_strip_machine_dump`
-- `humanize_source_title`
-  - Humanize machine tool/DataHub source titles and strip raw field dumps.
-- `humanize_source_provider`
-  - Convert internal provider codes (e.g. `eastmoney_market`, `ext_alphadesk`) into clean labels.
-- `_format_source_date_short`
-- `_prepare_bibliography_sources`
-  - Deduplicate sources and build a 1:1 raw-ID -> sequential bibliography index `[1]..[N]` map.
-- `_resolve_export_sources`
-  - Ensure deduplicated bibliography sources & citation_map exist even for synthetic ExportContext.
-- `_structured_source_entry`
-- `_format_source_entry`
-- `_markdown_has_equivalent_bibliography`
-  - Return True if the markdown already ends with an equivalent bibliography section.
-- `render_report_markdown`
-  - Render standalone Markdown report or personal notes with metadata and bibliography.
-- `_docx_set_font`
-- `_docx_set_cell_shading`
-- `_docx_set_cell_margins`
-- `_docx_set_cell_borders`
-- `_docx_add_field`
-- `_docx_add_inline_runs`
-- `_docx_add_callout`
-- `_docx_add_three_line_table`
-- `_fallback_image_notice`
-- `_docx_add_chart`
-- `_build_cover_meta_rows`
-- `render_report_docx`
-  - Render institutional research-grade Word (.docx) with cover, tables, callouts & charts.
-- `_ensure_pdf_cjk_font`
-- `_sanitize_pdf_text`
-- `_pdf_inline_markup`
-- `render_report_pdf`
-  - Render standard A4 PDF with cover, running headers/footers/page numbers, tables & charts.
-- `_validate_zip_member`
-  - Guarantee every ZIP member is strictly normalized & safe against zip-slip.
-- `render_report_zip`
-  - Package report (MD/DOCX/PDF) + workspace charts + DataHub CSVs + sources-manifest.json.
 - `export_session_deliverable`
   - Build export context and render the requested deliverable format.
 
@@ -12221,6 +13041,209 @@ Classes:
   - methods: __init__, _manager, _perform, call, close
 
 
+## `app/research_web/insights_parts/__init__.py`
+
+Module docstring:
+> Cohesive submodules powering `app.research_web.research_insights`.
+
+Imports:
+- `__future__`
+- `constants`
+- `detail_mixin`
+- `listing_mixin`
+- `local_docs`
+- `media_mixin`
+- `normalizers_domestic`
+- `normalizers_global`
+
+
+## `app/research_web/insights_parts/constants.py`
+
+Module docstring:
+> Shared constants, regex patterns, and pure helpers for Research Insights.
+
+Imports:
+- `__future__`
+- `datetime`
+- `discovery.sources`
+- `email.utils`
+- `re`
+- `typing`
+- `urllib.parse`
+
+Functions:
+- `_zhiqiu_pdf_preview_url`
+- `_dedup_title_key`
+- `normalize_lookup_asset`
+- `_clean_report_source`
+- `_parse_rss_or_iso_date`
+
+
+## `app/research_web/insights_parts/detail_mixin.py`
+
+Module docstring:
+> On-demand document detail reader mixin for ResearchInsightsService.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `copy`
+- `discovery.sources`
+- `time`
+- `typing`
+
+Classes:
+- `InsightsDetailMixin`
+  - Mixin implementing ResearchInsightsService.read_detail.
+  - methods: read_detail
+
+Functions:
+- `_extract_detail_rows`
+- `_read_eastmoney_announcement_detail`
+- `_read_datahub_report_detail`
+- `_read_golddata_report_detail`
+- `_read_wechat_detail`
+- `_read_zhiqiu_detail`
+- `_read_gjresearch_detail`
+- `_read_zhiqiu_investor_detail`
+- `_read_quant_paper_detail`
+- `_read_local_dossier_detail`
+
+
+## `app/research_web/insights_parts/listing_mixin.py`
+
+Module docstring:
+> Document listing and multi-channel aggregation mixin for ResearchInsightsService.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `copy`
+- `datetime`
+- `discovery.sources`
+- `listing_specialized`
+- `time`
+- `typing`
+
+Classes:
+- `InsightsListingMixin`
+  - Mixin implementing ResearchInsightsService.list_docs.
+  - methods: list_docs
+
+Functions:
+- `_fetch_zhiqiu_bundle`
+- `_fetch_reports_bundle`
+- `_fetch_announcements_bundle`
+- `_fetch_transcripts_bundle`
+
+
+## `app/research_web/insights_parts/listing_specialized.py`
+
+Module docstring:
+> Dedicated tab fetchers (Quant & Overseas) and shared DataHub row query helper.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `datetime`
+- `discovery.sources`
+- `typing`
+
+Functions:
+- `_query_datahub_rows`
+- `_fetch_quant_dedicated`
+- `_fetch_overseas_dedicated`
+
+
+## `app/research_web/insights_parts/local_docs.py`
+
+Module docstring:
+> Local snapshot/dossier collectors, watchlist extractor, and response assembly.
+
+Imports:
+- `__future__`
+- `datetime`
+- `discovery.sources`
+- `json`
+- `typing`
+
+Functions:
+- `_latest_disk_reports_payload`
+- `_collect_local_docs`
+- `_watchlist_assets`
+- `build_research_docs_response`
+
+
+## `app/research_web/insights_parts/media_mixin.py`
+
+Module docstring:
+> PDF preview, DocQA, and research chart media mixin for ResearchInsightsService.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `copy`
+- `datetime`
+- `discovery.sources`
+- `time`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `InsightsMediaMixin`
+  - Mixin implementing PDF, DocQA, and chart search/image/excel methods.
+  - methods: read_pdf_bytes, ask_docqa, search_charts, read_chart_image_bytes, read_chart_excel_bytes
+
+
+## `app/research_web/insights_parts/normalizers_domestic.py`
+
+Module docstring:
+> Domestic sell-side report, announcement, transcript, brief, and WeChat normalizers.
+
+Imports:
+- `__future__`
+- `datetime`
+- `discovery.sources`
+- `typing`
+
+Functions:
+- `_normalize_golddata_reports`
+- `_normalize_eastmoney_announcements`
+- `_normalize_transcripts`
+- `_normalize_datahub_reports`
+- `_normalize_zhiqiu_reports`
+- `_normalize_zhiqiu_meetings`
+- `_normalize_zhiqiu_investors`
+- `_normalize_zhiqiu_mornings`
+- `_normalize_zhiqiu_comments`
+- `_normalize_zhiqiu_concept_dailies`
+- `_normalize_zhiqiu_wechat`
+- `_apply_holding_tags`
+  - Deterministically tag ``is_holding: bool`` on every research doc (zero LLM).
+- `_normalize_zhiqiu_announcements`
+- `_normalize_gangtise_announcements`
+- `_normalize_gjresearch_reports`
+
+
+## `app/research_web/insights_parts/normalizers_global.py`
+
+Module docstring:
+> Quantitative paper/factor and overseas (SEC EDGAR, Fed/ECB) normalizers.
+
+Imports:
+- `__future__`
+- `discovery.sources`
+- `re`
+- `typing`
+
+Functions:
+- `_normalize_huayuan_papers`
+- `_normalize_guosheng_reports`
+- `_normalize_sec_edgar_submissions`
+- `_normalize_sec_edgar_fulltext`
+- `_normalize_fed_ecb_rss`
+
+
 ## `app/research_web/integrations/__init__.py`
 
 Module docstring:
@@ -13142,46 +14165,50 @@ Imports:
 - `workdisk`
 
 
-## `app/research_web/local_store/ingestors.py`
+## `app/research_web/local_store/ingest_parts/__init__.py`
 
 Module docstring:
-> Multi-category DataHub ingestors and strictly read-only local cache/archive importers.
+> Cohesive submodules split out of `app.research_web.local_store.ingestors`.
+
+Imports:
+- `common`
+- `fundamentals_macro_news`
+- `local_importers`
+- `market`
+- `registry`
+
+
+## `app/research_web/local_store/ingest_parts/common.py`
+
+Module docstring:
+> Shared normalization, failure classification, readiness checks, and RO I/O helpers for ingestors.
 
 Imports:
 - `__future__`
-- `aihot_content`
-- `asyncio`
 - `collections.abc`
 - `core.observability`
-- `dataclasses`
 - `datahub.catalog`
 - `datahub.connections`
-- `datahub.contracts`
 - `datahub.providers`
-- `datahub.providers_bea_archive`
 - `datahub.providers_market`
 - `datetime`
 - `discovery.fed`
 - `email.utils`
 - `httpx`
 - `importlib.util`
-- `json`
 - `math`
 - `models`
 - `os`
 - `pathlib`
 - `re`
+- `registry`
 - `sqlite3`
+- `sys`
 - `typing`
-- `zoneinfo`
-
-Classes:
-- `IngestOutcome`
-  - Normalized ingestion batch outcome before partition splitting and commit.
-  - methods: __post_init__
 
 Functions:
-- `get_dataset_spec`
+- `_facade_attr`
+  - Resolve an attribute through the `ingestors` facade module first so monkeypatches work.
 - `_utc_now`
 - `_make_raw_payload`
 - `_safe_float`
@@ -13199,16 +14226,31 @@ Functions:
 - `_read_bytes_ro`
   - Strictly read-only non-symlink file read via os.O_RDONLY | os.O_NOFOLLOW.
 - `_open_ro_sqlite_external`
-- `_bars_units_for_source`
-- `_bars_daily_records_from_result`
-- `_json_safe_df_value`
-  - Normalize pandas/numpy scalars, NaN/Inf, and naive Timestamps before JSON/LocalRecord.
-- `_fetch_akshare_minute_sync`
-- `_ingest_bars_minute`
-- `_ingest_bars_daily`
-- `_ingest_adjustment_factors`
-- `_ingest_market_overview`
-- `_ingest_trading_calendar`
+
+
+## `app/research_web/local_store/ingest_parts/fundamentals_macro_news.py`
+
+Module docstring:
+> Categories 2-4 adapters: financials, fund NAV, CN/global macro EDB, BEA archive, news telegraph.
+
+Imports:
+- `__future__`
+- `aihot_content`
+- `collections.abc`
+- `common`
+- `datahub.connections`
+- `datahub.contracts`
+- `datahub.providers`
+- `datahub.providers_bea_archive`
+- `datetime`
+- `httpx`
+- `json`
+- `models`
+- `re`
+- `registry`
+- `typing`
+
+Functions:
 - `_latest_quarter_periods`
 - `_ingest_financials`
 - `_ingest_fund_nav`
@@ -13219,6 +14261,28 @@ Functions:
 - `_ingest_global_edb`
 - `_extract_aihot_plain_text`
 - `_ingest_news_telegraph`
+
+
+## `app/research_web/local_store/ingest_parts/local_importers.py`
+
+Module docstring:
+> Strictly read-only local cache, SQLite state, and ZQ archive importers.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `common`
+- `core.observability`
+- `datetime`
+- `json`
+- `models`
+- `pathlib`
+- `re`
+- `registry`
+- `typing`
+
+Functions:
 - `import_local_market_cache`
   - Read-only import of `<data_home>/market-cache/*.json` via O_RDONLY.
 - `import_local_asset_directory`
@@ -13230,10 +14294,305 @@ Functions:
 - `import_zq_archive`
   - Read-only import of `{meeting,news,report}_*.json` metadata/text without copying `pdfs/`.
 - `_ingest_knowledge_archive`
+
+
+## `app/research_web/local_store/ingest_parts/market.py`
+
+Module docstring:
+> Category 1 adapters (market_quotes_indices): daily/minute bars, factors, overview, calendar.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `common`
+- `datahub.connections`
+- `datahub.contracts`
+- `datahub.providers`
+- `datahub.providers_market`
+- `datetime`
+- `httpx`
+- `math`
+- `models`
+- `registry`
+- `typing`
+
+Functions:
+- `_bars_units_for_source`
+- `_bars_daily_records_from_result`
+- `_json_safe_df_value`
+  - Normalize pandas/numpy scalars, NaN/Inf, and naive Timestamps before JSON/LocalRecord.
+- `_fetch_akshare_minute_sync`
+- `_ingest_bars_minute`
+- `_ingest_bars_daily`
+- `_ingest_adjustment_factors`
+- `_ingest_market_overview`
+- `_ingest_trading_calendar`
+
+
+## `app/research_web/local_store/ingest_parts/registry.py`
+
+Module docstring:
+> Dataset registry, bounded defaults, and IngestOutcome model for LocalDataStore.
+
+Imports:
+- `__future__`
+- `dataclasses`
+- `models`
+- `pathlib`
+- `typing`
+- `zoneinfo`
+
+Classes:
+- `IngestOutcome`
+  - Normalized ingestion batch outcome before partition splitting and commit.
+  - methods: __post_init__
+
+Functions:
+- `get_dataset_spec`
+
+
+## `app/research_web/local_store/ingestors.py`
+
+Module docstring:
+> Multi-category DataHub ingestors and strictly read-only local cache/archive importers.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `core.observability`
+- `datahub.catalog`
+- `datahub.providers`
+- `datahub.providers_market`
+- `datetime`
+- `httpx`
+- `ingest_parts`
+- `models`
+- `pathlib`
+- `typing`
+
+Functions:
 - `_validate_dataset_source`
   - Resolve and validate source against DATASET_SUPPORTED_SOURCES; return (source, explicit).
 - `ingest_dataset`
   - Dispatch ingestion for a single DatasetSyncSpec and bounded item batch.
+
+
+## `app/research_web/local_store/lake_reader/__init__.py`
+
+Module docstring:
+> Cohesive Option-A unified lake reader submodules (L1_deterministic_web, zero research_engine).
+
+Imports:
+- `cache`
+- `duckdb_accel`
+- `helpers`
+- `non_bar_queries`
+- `status_and_preview`
+
+
+## `app/research_web/local_store/lake_reader/cache.py`
+
+Module docstring:
+> Write-sensitive `(mtime_ns, wal_size)` metadata TTL cache with thread-safe single-flight coalescing.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `os`
+- `pathlib`
+- `threading`
+- `typing`
+
+Classes:
+- `_InFlightCall`
+- `MetadataTTLCache`
+  - Thread-safe TTL cache + single-flight request coalescing for lake metadata endpoints.
+  - methods: __init__, default_ttl_seconds, get_or_compute, _evict_oldest_locked, invalidate, stats
+
+Functions:
+- `resolve_metadata_ttl_seconds`
+  - Resolve metadata cache TTL from env `RWB_LAKE_METADATA_CACHE_TTL_SECONDS` (clamped 1..60s).
+- `sqlite_file_fingerprint`
+  - Return `(db_path, db_mtime_ns, db_size, wal_mtime_ns_if_nonempty, wal_size)`.
+
+
+## `app/research_web/local_store/lake_reader/duckdb_accel.py`
+
+Module docstring:
+> Self-contained L1 optional DuckDB Parquet/SQLite accelerator with automatic SQLite fallback.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `datetime`
+- `json`
+- `logging`
+- `math`
+- `os`
+- `pathlib`
+- `sqlite3`
+- `threading`
+- `typing`
+
+Functions:
+- `_import_duckdb`
+- `is_duckdb_available`
+  - Return True when the optional `duckdb` package is importable in this runtime.
+- `_escape_sql_literal`
+- `_round_opt`
+- `effective_sqlite_mtime_ns`
+  - Return max(db_mtime_ns, non_empty_wal_mtime_ns) honoring the 0-byte WAL lesson.
+- `fresh_parquet_source`
+  - Return `(read_parquet_path_or_glob, is_hive)` when a fresh sibling Parquet mirror exists.
+- `_parquet_source_sql`
+- `_read_parquet_manifest`
+- `resolve_table_parquet_synced_at`
+  - Return UTC ISO-8601 timestamp of the latest Parquet sync for `table_name`, or None.
+- `_attach_sqlite_ro_if_installed`
+  - Attach SQLite read-only in DuckDB strictly offline (never installs extensions).
+- `_detach_safely`
+- `_fetch_bars_batch_sqlite`
+- `_rows_to_bars_dict`
+- `fetch_bars_batch_accelerated`
+  - Read batched daily bars + adjustment factors via DuckDB Parquet/SQLite with SQLite fallback.
+- `compute_bars_date_bounds_by_type_accelerated`
+  - Compute `(min_trade_date, max_trade_date)` per `asset_type` via DuckDB or indexed SQLite.
+- `_format_valuation_rows`
+- `_percent_rank_map`
+- `_valuation_xsec_sqlite`
+- `compute_valuation_percentile_cross_section`
+  - Compute vectorized PE/PB/PS historical & cross-sectional percentiles with SQLite fallback.
+
+
+## `app/research_web/local_store/lake_reader/helpers.py`
+
+Module docstring:
+> Shared constants, normalization helpers, and pure-stdlib adjustment math for UnifiedLakeReader.
+
+Imports:
+- `__future__`
+- `bisect`
+- `collections.abc`
+- `core`
+- `core.observability`
+- `dataclasses`
+- `datahub`
+- `datahub.contracts`
+- `datahub.providers_public_phase2`
+- `datetime`
+- `math`
+- `re`
+- `sqlite3`
+- `threading`
+- `typing`
+- `zoneinfo`
+
+Classes:
+- `LocalReadThroughPlan`
+  - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
+
+Functions:
+- `_utc_now`
+- `_weekday_dates`
+- `_lake_asset_list_date`
+  - Read official listing date from `dim_assets` when present (never synthesize from MIN(trade_date)).
+- `_lake_window_has_coverage_gap`
+  - Return True when lake rows do not cover the requested window and should miss to upstream.
+- `_resolve_global_commodity_lake_candidates`
+  - Resolve DataHub global commodity codes/aliases (incl. COMEXGC <-> GC.CMX) to lake symbols.
+- `_map_lake_source`
+- `_is_live_stock_quote_query`
+  - Live stock quote queries (`get_stock_quote`) must bypass local read-through and hit upstream.
+- `_group_contiguous_date_ranges`
+  - Coalesce sorted ISO dates into compact `(start_date, end_date)` ranges.
+- `_lake_dynamic_adjust_rows`
+  - Pure-stdlib dynamic QFQ/HFQ calculation matching `lake_store.apply_dynamic_adjustment`.
+- `_normalize_batch_symbol_candidates`
+  - Normalize a caller symbol and return `(canonical_symbol, lake_candidates)`.
+- `_json_safe_cell`
+- `_infer_preview_column_types`
+  - Classify each preview column into `'number' | 'date' | 'text'` for Warehouse preview badges.
+
+
+## `app/research_web/local_store/lake_reader/non_bar_queries.py`
+
+Module docstring:
+> Non-bar Option-A unified lake read-through query planners (calendar, financials, derivatives, bonds, funds).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datahub`
+- `datahub.contracts`
+- `datahub.providers_akshare`
+- `datahub.providers_baostock`
+- `datahub.providers_baostock_cashflow`
+- `helpers`
+- `json`
+- `math`
+- `models`
+- `sqlite3`
+- `typing`
+
+Functions:
+- `_opt_finite_float`
+- `_pct_or_ratio`
+- `_plan_trading_calendar`
+- `_plan_financials`
+- `_plan_ext_eastmoney_highlights`
+- `_plan_derivatives`
+- `_plan_bond_data`
+- `_plan_fund_data`
+- `plan_non_bar_query`
+  - Dispatch non-bar DataHub queries against the Option-A unified lake.
+
+
+## `app/research_web/local_store/lake_reader/status_and_preview.py`
+
+Module docstring:
+> Unified lake status summary, asset coverage, open gaps, dim_assets search cache, and table preview.
+
+Imports:
+- `__future__`
+- `cache`
+- `collections.abc`
+- `core`
+- `core.observability`
+- `datetime`
+- `duckdb_accel`
+- `helpers`
+- `models`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `workdisk`
+
+Functions:
+- `detect_external_pit_scheduler`
+  - Inspect Option-A PIT Lake scheduler health (sync_runs + host LaunchAgents if on WorkDisk).
+- `safe_dir_bytes`
+- `compute_disk_usage_cached`
+  - Compute disk usage with a 60s TTL cache auto-invalidated on DB/non-empty WAL writes.
+- `classify_dim_asset_group`
+- `bars_date_bounds_for_types`
+  - Compute `(min_date, max_date)` across `bar_types` via DuckDB or indexed SQLite seeks.
+- `compute_asset_coverage_summary`
+  - Group `dim_assets` counts & vectorized/indexed date bounds into ordered coverage buckets.
+- `compute_unified_lake_status_summary`
+  - Project live Option-A Unified Research Lake metadata into LocalStoreStatusData shape.
+- `list_unified_lake_open_gaps`
+  - Query open `sync_gaps` from Option-A Unified Lake for a registered table/dataset.
+- `load_dim_assets_search_index`
+  - Load or return the in-memory `dim_assets` prefix/code/name index.
+- `search_lake_assets_cached`
+  - Sub-millisecond in-memory `dim_assets` prefix/code/name search cache.
+- `preview_unified_lake_table`
+  - Return a bounded read-only row sample for a `data_catalog`-whitelisted table.
 
 
 ## `app/research_web/local_store/models.py`
@@ -13364,17 +14723,20 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
+- `copy`
 - `core.observability`
 - `datetime`
 - `fastapi`
 - `fastapi.responses`
 - `ingestors`
 - `json`
+- `lake_reader`
 - `models`
 - `pydantic`
 - `storage`
 - `store`
 - `sync_engine`
+- `time`
 - `typing`
 
 Classes:
@@ -13387,6 +14749,8 @@ Functions:
 - `_legacy_store_initialized`
 - `_resolve_store`
 - `_resolve_engine`
+- `_compute_local_store_status_sync`
+  - Compute status summary with single-flight coalescing across concurrent `/status` requests.
 - `local_store_status`
   - Return sanitized WorkDisk readiness, dataset coverage, watermarks, runs, and byte usage.
 - `local_store_dataset_gaps`
@@ -13486,58 +14850,29 @@ Functions:
 ## `app/research_web/local_store/unified_lake_reader.py`
 
 Module docstring:
-> Option-A Unified Research Lake read-through mixin (pure stdlib RO SQLite WAL).
+> Option-A Unified Research Lake read-through mixin (pure stdlib RO SQLite WAL + optional DuckDB).
 
 Imports:
 - `__future__`
-- `bisect`
 - `collections.abc`
-- `core`
 - `core.observability`
-- `dataclasses`
 - `datahub`
 - `datahub.contracts`
 - `datahub.providers`
-- `datahub.providers_akshare`
-- `datahub.providers_baostock`
-- `datahub.providers_baostock_cashflow`
-- `datahub.providers_public_phase2`
 - `datetime`
-- `json`
-- `math`
+- `lake_reader`
 - `models`
-- `os`
 - `pathlib`
 - `re`
 - `sqlite3`
 - `threading`
 - `typing`
 - `workdisk`
-- `zoneinfo`
 
 Classes:
-- `LocalReadThroughPlan`
-  - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
 - `UnifiedLakeReaderMixin`
   - Thread-local RO connection pool and Option-A unified lake read-through methods.
-  - methods: _lake_db_path, _apply_lake_ro_pragmas, _open_lake_ro, _invalidate_lake_ro, _get_lake_ro, close, __del__, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, _normalize_batch_symbol_candidates, read_bars_batch, _detect_external_pit_scheduler, _safe_dir_bytes, _disk_usage_cache_key, _compute_disk_usage_cached, _classify_dim_asset_group, _bars_date_bounds_for_types, _compute_asset_coverage_summary, unified_lake_status_summary, unified_lake_list_open_gaps, _dim_assets_cache_key, _load_dim_assets_search_index, search_lake_assets_cached, _json_safe_cell, unified_lake_preview_table
-
-Functions:
-- `_utc_now`
-- `_weekday_dates`
-- `_lake_asset_list_date`
-  - Read official listing date from `dim_assets` when present (never synthesize from MIN(trade_date)).
-- `_lake_window_has_coverage_gap`
-  - Return True when lake rows do not cover the requested window and should miss to upstream.
-- `_resolve_global_commodity_lake_candidates`
-  - Resolve DataHub global commodity codes/aliases (incl. COMEXGC <-> GC.CMX) to lake symbols.
-- `_map_lake_source`
-- `_is_live_stock_quote_query`
-  - Live stock quote queries (`get_stock_quote`) must bypass local read-through and hit upstream.
-- `_group_contiguous_date_ranges`
-  - Coalesce sorted ISO dates into compact `(start_date, end_date)` ranges.
-- `_lake_dynamic_adjust_rows`
-  - Pure-stdlib dynamic QFQ/HFQ calculation matching `lake_store.apply_dynamic_adjustment`.
+  - methods: _get_metadata_cache, _lake_db_path, _apply_lake_ro_pragmas, _open_lake_ro, _invalidate_lake_ro, _get_lake_ro, close, __del__, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, _normalize_batch_symbol_candidates, read_bars_batch, query_valuation_cross_section, _detect_external_pit_scheduler, _safe_dir_bytes, _disk_usage_cache_key, _compute_disk_usage_cached, _classify_dim_asset_group, _bars_date_bounds_for_types, _compute_asset_coverage_summary, unified_lake_status_summary, unified_lake_list_open_gaps, _dim_assets_cache_key, _load_dim_assets_search_index, search_lake_assets_cached, _json_safe_cell, unified_lake_preview_table
 
 
 ## `app/research_web/local_store/workdisk.py`
@@ -16629,30 +17964,231 @@ Imports:
 - `aihot_routes`
 - `alerts`
 - `asyncio`
-- `base64`
-- `binascii`
 - `contextlib`
 - `core.observability`
+- `data_bridge`
+- `documentation`
+- `fastapi`
+- `fastapi.responses`
+- `fingpt`
+- `gateway_parts`
+- `gateway_parts.schemas`
+- `hmac`
+- `httpx`
+- `mcp_facade.config`
+- `origin`
+- `pathlib`
+- `plugin_routes`
+- `quota`
+- `re`
+- `secrets`
+- `security`
+- `shared_reports`
+- `shared_templates`
+- `shared_watchlists`
+- `system_impact_routes`
+- ... 8 more
+
+Functions:
+- `error`
+- `ai_path`
+- `page_matches`
+  - Keep an old tab from submitting to a newly logged-in account.
+- `documentation_navigation`
+  - Top-level navigation into the fixed, isolated documentation allowlist.
+- `home_navigation`
+- `_forwarded_prefix`
+  - Return one validated reverse-proxy mount prefix such as '/rwb', or ''.
+- `_with_prefix`
+- `_apply_html_base`
+- `_session_token`
+  - The document cookie is only accepted for the fixed documentation allowlist.
+- `_valuation_session`
+  - Page binding only. It cannot authenticate and is invalid after a gateway restart.
+- `_weknora_oauth_navigation`
+  - Allow the validated OAuth navigation and its login redirect only.
+- `create_gateway`
+  - Build one gateway without starting tenant processes or reading model secrets.
+
+
+## `app/research_web/multiuser/gateway_parts/__init__.py`
+
+Module docstring:
+> Cohesive submodules extracted from `app.research_web.multiuser.gateway`.
+
+Imports:
+- `__future__`
+- `auth_admin_routes`
+- `context`
+- `data_bridge_routes`
+- `middleware`
+- `proxy_routes`
+- `static_shell`
+- `team_routes`
+
+
+## `app/research_web/multiuser/gateway_parts/auth_admin_routes.py`
+
+Module docstring:
+> Entry routes (robots, FinGPT, MCP harness), authentication, account, user admin, and security routes.
+
+Imports:
+- `__future__`
+- `accounts`
+- `asyncio`
+- `context`
 - `csv`
+- `datetime`
+- `fastapi`
+- `fastapi.responses`
+- `io`
+- `math`
+- `quota`
+- `runtime`
+- `schemas`
+- `secrets`
+- `security`
+- `typing`
+
+Functions:
+- `register_entry_routes`
+  - Register `/robots.txt`, FinGPT OIDC endpoints, and MCP facade/harness routes.
+- `register_auth_admin_routes`
+  - Register auth, self-service account/MCP-token, health, user governance, and security routes.
+
+
+## `app/research_web/multiuser/gateway_parts/context.py`
+
+Module docstring:
+> Shared gateway runtime context and cohesive helper methods.
+
+Imports:
+- `__future__`
+- `accounts`
+- `alerts`
+- `asyncio`
+- `collections.abc`
+- `data_bridge`
+- `dataclasses`
+- `fastapi`
+- `fastapi.responses`
+- `fingpt`
+- `httpx`
+- `json`
+- `os`
+- `pathlib`
+- `quota`
+- `re`
+- `security`
+- `shared_reports`
+- `shared_templates`
+- `shared_watchlists`
+- `stat`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `GatewayContext`
+  - Shared state and domain helpers wired into a single gateway FastAPI app.
+  - methods: fire_admin_alert, apply_extra_headers, shield_response, original_reading, deployment_fenced, check_system_session, admin, resolve_primary_user_id, resolve_additional_max_instances, resolve_max_instances, user_storage_bytes, quota_exceeded_response, is_quota_gated_proxy_request, request_public_base, request_trusted_public_base, bridge_bearer_user_id, bridge_tenant_user_id
+
+Functions:
+- `gateway_facade`
+  - Return the live gateway facade module so monkeypatches apply at runtime.
+- `resolve_gateway_revision`
+  - Resolve the 40-char git revision of the active gateway checkout/release.
+
+
+## `app/research_web/multiuser/gateway_parts/data_bridge_routes.py`
+
+Module docstring:
+> Local data bridge, installer, local-reports, and valuation pilot routes.
+
+Imports:
+- `__future__`
+- `accounts`
+- `asyncio`
+- `base64`
+- `binascii`
+- `context`
 - `data_bridge`
 - `data_bridge_installer`
-- `datetime`
-- `documentation`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `hmac`
+- `re`
+- `schemas`
+- `typing`
+
+Functions:
+- `register_data_bridge_routes`
+  - Register valuation pilot, local data bridge, installer, and local-reports routes.
+
+
+## `app/research_web/multiuser/gateway_parts/middleware.py`
+
+Module docstring:
+> Boundary security middleware and domain exception handlers for the multiuser gateway.
+
+Imports:
+- `__future__`
+- `accounts`
+- `asyncio`
+- `context`
+- `data_bridge`
 - `fastapi`
 - `fastapi.exceptions`
 - `fastapi.responses`
-- `fastapi.staticfiles`
 - `fingpt`
-- `hashlib`
-- `hmac`
-- `httpx`
-- `io`
-- `json`
-- `math`
 - `mcp_facade.config`
-- `origin`
-- `os`
-- ... 24 more
+- `plugins`
+- `shared_reports`
+- `shared_templates`
+- `shared_watchlists`
+- `static_shell`
+- `urllib.parse`
+
+Functions:
+- `register_exception_handlers`
+  - Register safe, structured JSON error handlers for domain and unexpected errors.
+- `register_boundary_middleware`
+  - Register the HTTP security boundary middleware on ``app``.
+
+
+## `app/research_web/multiuser/gateway_parts/proxy_routes.py`
+
+Module docstring:
+> Tenant backend reverse proxy and MCP readonly mount routes.
+
+Imports:
+- `__future__`
+- `accounts`
+- `asyncio`
+- `context`
+- `fastapi`
+- `fastapi.responses`
+- `httpx`
+- `pathlib`
+- `quota`
+- `runtime`
+- `tenant_policy`
+
+Functions:
+- `register_proxy_routes`
+  - Register the per-tenant backend proxy and fallback MCP readonly mount.
+
+
+## `app/research_web/multiuser/gateway_parts/schemas.py`
+
+Module docstring:
+> Pydantic request body schemas for the multiuser Research Web gateway.
+
+Imports:
+- `__future__`
+- `pydantic`
+- `quota`
+- `typing`
 
 Classes:
 - `StrictBody`
@@ -16687,26 +18223,46 @@ Classes:
 - `DataBridgeQueryBody`
 - `AdminAlertConfigBody`
 
+
+## `app/research_web/multiuser/gateway_parts/static_shell.py`
+
+Module docstring:
+> Static UI pages, protected static mounts, and verified shell-dist asset delivery.
+
+Imports:
+- `__future__`
+- `context`
+- `fastapi`
+- `fastapi.responses`
+- `fastapi.staticfiles`
+
 Functions:
-- `error`
-- `ai_path`
-- `page_matches`
-  - Keep an old tab from submitting to a newly logged-in account.
-- `documentation_navigation`
-  - Top-level navigation into the fixed, isolated documentation allowlist.
-- `home_navigation`
-- `_forwarded_prefix`
-  - Return one validated reverse-proxy mount prefix such as '/rwb', or ''.
-- `_with_prefix`
-- `_apply_html_base`
-- `_session_token`
-  - The document cookie is only accepted for the fixed documentation allowlist.
-- `_valuation_session`
-  - Page binding only. It cannot authenticate and is invalid after a gateway restart.
-- `_weknora_oauth_navigation`
-  - Allow the validated OAuth navigation and its login redirect only.
-- `create_gateway`
-  - Build one gateway without starting tenant processes or reading model secrets.
+- `is_hashed_shell_chunk`
+  - Return True for content-hashed JS chunks under `chunks/*.js`.
+- `register_static_shell_routes`
+  - Register HTML entry pages, `/static/shell-dist/*`, and protected static mounts.
+
+
+## `app/research_web/multiuser/gateway_parts/team_routes.py`
+
+Module docstring:
+> Team-shared templates, watchlists, and shared reports routes.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `context`
+- `data_bridge`
+- `fastapi`
+- `fastapi.responses`
+- `pathlib`
+- `re`
+- `schemas`
+- `urllib.parse`
+
+Functions:
+- `register_team_routes`
+  - Register `/api/server/shared-templates`, `/team-watchlists`, and `/team-reports`.
 
 
 ## `app/research_web/multiuser/origin.py`
@@ -21643,57 +23199,25 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
-- `copy`
 - `core.observability`
-- `datetime`
 - `discovery.news_center`
 - `discovery.opinions`
 - `discovery.sources`
-- `email.utils`
 - `hot_insights`
-- `json`
-- `re`
+- `insights_parts.constants`
+- `insights_parts.detail_mixin`
+- `insights_parts.listing_mixin`
+- `insights_parts.local_docs`
+- `insights_parts.media_mixin`
+- `insights_parts.normalizers_domestic`
+- `insights_parts.normalizers_global`
 - `store`
-- `time`
 - `typing`
-- `urllib.parse`
 
 Classes:
 - `ResearchInsightsService`
   - Bounded aggregator & on-demand reader for Page 3 Research Insights.
-  - methods: __init__, list_docs, read_detail, read_pdf_bytes, ask_docqa, search_charts, read_chart_image_bytes, read_chart_excel_bytes
-
-Functions:
-- `_zhiqiu_pdf_preview_url`
-- `_dedup_title_key`
-- `normalize_lookup_asset`
-- `_clean_report_source`
-- `_normalize_golddata_reports`
-- `_normalize_eastmoney_announcements`
-- `_normalize_transcripts`
-- `_normalize_datahub_reports`
-- `_normalize_zhiqiu_reports`
-- `_normalize_zhiqiu_meetings`
-- `_normalize_zhiqiu_investors`
-- `_normalize_zhiqiu_mornings`
-- `_normalize_zhiqiu_comments`
-- `_normalize_zhiqiu_concept_dailies`
-- `_normalize_zhiqiu_wechat`
-- `_apply_holding_tags`
-  - Deterministically tag ``is_holding: bool`` on every research doc (zero LLM).
-- `_normalize_zhiqiu_announcements`
-- `_normalize_gangtise_announcements`
-- `_normalize_gjresearch_reports`
-- `_parse_rss_or_iso_date`
-- `_normalize_huayuan_papers`
-- `_normalize_guosheng_reports`
-- `_normalize_sec_edgar_submissions`
-- `_normalize_sec_edgar_fulltext`
-- `_normalize_fed_ecb_rss`
-- `_latest_disk_reports_payload`
-- `_collect_local_docs`
-- `_watchlist_assets`
-- `build_research_docs_response`
+  - methods: __init__
 
 
 ## `app/research_web/research_quality.py`
@@ -24095,36 +25619,134 @@ Module docstring:
 
 Imports:
 - `__future__`
-- `contextlib`
-- `control_origin`
-- `core.observability`
-- `dataclasses`
-- `hashlib`
-- `http.client`
-- `json`
-- `lifecycle_lock`
-- `math`
+- `importlib`
 - `os`
 - `pathlib`
 - `process_spec`
-- `re`
-- `research_bot_diagnostics`
-- `research_workbench_entrypoint.platform_capabilities`
-- `research_workbench_entrypoint.runtime_endpoints`
-- `research_workbench_entrypoint.web_contract`
-- `runtime_state`
-- `service_diagnostics`
-- `shutil`
-- `signal`
-- `socket`
-- `stat`
-- `subprocess`
+- `service_manager_parts`
 - `sys`
-- `tempfile`
+- `threading`
 - `time`
 - `typing`
-- `urllib.parse`
-- ... 1 more
+
+Classes:
+- `WebServiceManager`
+  - Start and stop only processes whose private state and command both match.
+  - methods: __init__
+
+Functions:
+- `__getattr__`
+- `__dir__`
+
+
+## `app/research_web/service_manager_parts/__init__.py`
+
+Module docstring:
+> Cohesive submodules backing app.research_web.service_manager.
+
+Imports:
+- `__future__`
+- `_facade`
+- `diagnostics`
+- `formatters`
+- `lifecycle`
+- `models`
+- `process_control`
+- `state_probing`
+
+
+## `app/research_web/service_manager_parts/_facade.py`
+
+Module docstring:
+> Shared facade lookup and lazy logger utilities for service_manager_parts.
+
+Imports:
+- `__future__`
+- `sys`
+- `threading`
+- `typing`
+
+Classes:
+- `_LazyLogger`
+  - Defer importing core.observability (structlog/pydantic) until first log call.
+  - methods: __init__, _resolve, __getattr__
+
+Functions:
+- `_facade`
+  - Return the service_manager facade module so monkeypatching always works.
+
+
+## `app/research_web/service_manager_parts/diagnostics.py`
+
+Module docstring:
+> Installation, runtime, doctor diagnostics, log streaming, and Tabbit status mixin.
+
+Imports:
+- `__future__`
+- `_facade`
+- `json`
+- `pathlib`
+- `re`
+- `stat`
+- `sys`
+- `typing`
+
+Classes:
+- `DiagnosticsMixin`
+  - Environment discovery, doctor checks, active-research checks, logs, and Tabbit status.
+  - methods: _executable_version, _installed_package_versions, _node_diagnosis, _read_install_manifest, _read_resident_service_config, _real_user_home, _resolve_node_executable, _project_release_revision, _is_active_release_checkout, _is_transient_startup_probe, _active_research_read_only, _web_research_active_read_only, _installation_diagnosis, _external_harnesses_diagnostic, _model_diagnosis, _web_access_diagnosis, doctor, _openbb_diagnostic, _weekly_report_diagnostic, _ai_news_diagnostic, _validate_log_ownership, logs, tabbit_status
+
+
+## `app/research_web/service_manager_parts/formatters.py`
+
+Module docstring:
+> Human-readable terminal formatters for Research Web service status and doctor output.
+
+Imports:
+- `__future__`
+- `typing`
+
+Functions:
+- `format_status`
+- `format_tabbit_status`
+  - Render diagnostics without paths, page metadata, cookies, or content.
+- `format_doctor_status`
+  - Render the safe doctor projection for a terminal.
+
+
+## `app/research_web/service_manager_parts/lifecycle.py`
+
+Module docstring:
+> Lifecycle lock, endpoint negotiation, foreign-ledger fencing, and start/stop/restart mixin.
+
+Imports:
+- `__future__`
+- `_facade`
+- `contextlib`
+- `json`
+- `re`
+- `typing`
+
+Classes:
+- `LifecycleMixin`
+  - Service lifecycle operations: lock ownership, fencing, start, stop, restart, status.
+  - methods: _lifecycle_lock, _processes, _require_installation_ready, _start_locked, start, _installation_start_scope, _installation_root_matches, _assert_installation_scope, _start_installed, _fresh_root_proven, _native_quiescent, _listener_recovery_fact, _capture_fresh_recovery, _fresh_recovery_proven, _absent_listener_safe, _assert_foreign_observation, _foreign_spawn_current, _other_runtime_quiescent, _start_with_endpoints, _start_endpoint_attempt, _stop_one, _stop_locked, stop, restart, status
+
+
+## `app/research_web/service_manager_parts/models.py`
+
+Module docstring:
+> Core exceptions, immutable fact models, and standalone diagnostic helpers.
+
+Imports:
+- `__future__`
+- `_facade`
+- `dataclasses`
+- `os`
+- `pathlib`
+- `re`
+- `stat`
+- `typing`
 
 Classes:
 - `ServiceManagerError`
@@ -24139,20 +25761,51 @@ Classes:
 - `_WebReadiness`
   - Complete, allowlisted Research Web protocol readiness.
   - methods: __bool__
-- `WebServiceManager`
-  - Start and stop only processes whose private state and command both match.
-  - methods: __init__, _lifecycle_lock, _processes, _prepare_private_directories, _state_path, _fingerprint, _write_state, _read_state, _probe_state, _probe_pid_and_ownership, _protocol_health, _probe_service, _service_probes, _pid_exists, _command_line, _terminate_pid, _owned_state, _port_open, _text_request, _json_request, _media_type, _web_ready, _web_healthy, _wait, _terminate_failed_spawn, _spawn, _spawn_owned_process, _ensure_startable, _require_installation_ready, _probe_refusal_code, _is_owned_alive, _is_safe_absent, _probe_action, _state_file_identity, _remove_exact_state, _quarantine_invalid_state, _normalize_absent_probe, _spawned_process_pending, _wait_for_ready, _stop_transition_pending, _graceful_stop_identity, _graceful_stop_owned_once, _stop_owned_probe, _rollback_spawned, _spawn_and_wait, _record_attempt_spawn, _confirmed_bind_failure, _start_locked, start, _installation_start_scope, _installation_root_matches, _assert_installation_scope, _start_installed, _fresh_root_proven, _native_quiescent, _listener_recovery_fact, _capture_fresh_recovery, _fresh_recovery_proven, _absent_listener_safe, _assert_foreign_observation, _foreign_spawn_current, _other_runtime_quiescent, _start_with_endpoints, _start_endpoint_attempt, _stop_one, _stop_locked, _probe_stop_action, stop, restart, status, _executable_version, _installed_package_versions, _node_diagnosis, _read_install_manifest, _read_resident_service_config, _real_user_home, _resolve_node_executable, _project_release_revision, _is_active_release_checkout, _is_transient_startup_probe, _active_research_read_only, _web_research_active_read_only, _installation_diagnosis, _external_harnesses_diagnostic, _model_diagnosis, _web_access_diagnosis, doctor, _openbb_diagnostic, _weekly_report_diagnostic, _ai_news_diagnostic, _validate_log_ownership, logs, tabbit_status
 
 Functions:
 - `_is_unsafe_private_directory`
   - Validate directory structure without treating Windows mode bits as ACLs.
 - `openbb_diagnostic`
   - Path-free optional external OpenBB interpreter readiness check.
-- `format_status`
-- `format_tabbit_status`
-  - Render diagnostics without paths, page metadata, cookies, or content.
-- `format_doctor_status`
-  - Render the safe doctor projection for a terminal.
+
+
+## `app/research_web/service_manager_parts/process_control.py`
+
+Module docstring:
+> OS process inspection, spawn/reap, graceful stop, and bind-race diagnostics mixin.
+
+Imports:
+- `__future__`
+- `_facade`
+- `math`
+- `stat`
+- `sys`
+- `typing`
+
+Classes:
+- `ProcessControlMixin`
+  - Process spawning, signaling, readiness waiting, graceful stop, and rollback.
+  - methods: _pid_exists, _command_line, _terminate_pid, _owned_state, _terminate_failed_spawn, _spawn, _spawn_owned_process, _ensure_startable, _spawned_process_pending, _wait_for_ready, _stop_transition_pending, _graceful_stop_identity, _graceful_stop_owned_once, _stop_owned_probe, _rollback_spawned, _spawn_and_wait, _record_attempt_spawn, _confirmed_bind_failure
+
+
+## `app/research_web/service_manager_parts/state_probing.py`
+
+Module docstring:
+> State-file integrity, probe chain, and loopback HTTP readiness mixin.
+
+Imports:
+- `__future__`
+- `_facade`
+- `json`
+- `math`
+- `pathlib`
+- `stat`
+- `typing`
+
+Classes:
+- `StateProbingMixin`
+  - Private directory preparation, state persistence, probing, and loopback HTTP checks.
+  - methods: _prepare_private_directories, _state_path, _fingerprint, _write_state, _read_state, _probe_state, _probe_pid_and_ownership, _protocol_health, _probe_service, _service_probes, _port_open, _text_request, _json_request, _media_type, _web_ready, _web_healthy, _wait, _probe_refusal_code, _is_owned_alive, _is_safe_absent, _probe_action, _probe_stop_action, _state_file_identity, _remove_exact_state, _quarantine_invalid_state, _normalize_absent_probe
 
 
 ## `app/research_web/shared_reports.py`
@@ -25295,39 +26948,178 @@ Imports:
 - `__future__`
 - `analytics_drawdown`
 - `collections.abc`
-- `contextlib`
 - `core.observability`
 - `dataclasses`
-- `datetime`
-- `decimal`
 - `fastapi`
 - `fastapi.responses`
-- `hashlib`
+- `pathlib`
+- `strategy_parts.auth`
+- `strategy_parts.common`
+- `strategy_parts.evaluation`
+- `strategy_parts.models`
+- `strategy_parts.store`
+- `threading`
+- `typing`
+
+Classes:
+- `AuthorizedPrincipal`
+  - Server/tenant-backend verified identity.
+  - methods: __post_init__
+
+Functions:
+- `_resolve_store`
+- `_resolve_watchlist_replay_fn`
+  - Bind the app-configured authorized request-scoped read-only market resolver to `request`.
+- `_require_user_action`
+- `_error_response`
+- `list_drafts_endpoint`
+- `create_draft_endpoint`
+- `get_draft_endpoint`
+- `update_draft_endpoint`
+- `list_runs_endpoint`
+- `create_run_endpoint`
+- `get_run_endpoint`
+- `replay_run_endpoint`
+- `revise_run_endpoint`
+- `verify_experiment_access_endpoint`
+  - Server-side visibility & validity verification endpoint for Harness R29.8.
+- `compare_runs_endpoint`
+
+
+## `app/research_web/strategy_parts/__init__.py`
+
+Module docstring:
+> Internal modular parts for ``app.research_web.strategy_experiments``.
+
+
+## `app/research_web/strategy_parts/auth.py`
+
+Module docstring:
+> Server-injected authorization principals, tenant bindings, and access verdict models.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `common`
+- `core.observability`
+- `dataclasses`
+- `fastapi`
 - `hmac`
+- `os`
+- `typing`
+
+Classes:
+- `ExperimentAccessVerdict`
+  - Server-side visibility & validity verdict returned to Harness R29.8 and API callers.
+  - methods: to_dict
+
+Functions:
+- `_facade`
+- `_read_tenant_gateway_key_live`
+  - Read the tenant backend's gateway key live from its protected 0600 file.
+- `_tenant_backend_binding`
+  - Return `(tenant_user, workspace_id, generation)` from process-level tenant env.
+- `_enforce_tenant_binding`
+  - Verify `principal` matches live tenant-backend process bindings when tenant mode is on.
+- `resolve_service_principal`
+  - Construct a verified server-side `AuthorizedPrincipal` for in-process callers (e.g. Harness R29.8).
+- `resolve_authorized_principal`
+  - Resolve the verified server-side principal via `strategy_experiment_access` (fail-closed).
+- `_check_revocation`
+
+
+## `app/research_web/strategy_parts/common.py`
+
+Module docstring:
+> Shared constants, types, errors, hashing, and validation primitives for strategy experiments.
+
+Imports:
+- `__future__`
+- `analytics_drawdown`
+- `collections.abc`
+- `datetime`
+- `decimal`
+- `hashlib`
 - `inspect`
 - `json`
 - `math`
-- `os`
-- `pathlib`
 - `pydantic`
 - `re`
-- `stat`
-- `tempfile`
-- `threading`
 - `time`
 - `typing`
-- `uuid`
 
 Classes:
 - `StrategyExperimentError`
   - API-safe domain error for strategy experiment operations.
   - methods: __init__
-- `AuthorizedPrincipal`
-  - Server/tenant-backend verified identity.
-  - methods: __post_init__
-- `ExperimentAccessVerdict`
-  - Server-side visibility & validity verdict returned to Harness R29.8 and API callers.
-  - methods: to_dict
+
+Functions:
+- `_canonical_json`
+- `_sha256_text`
+- `_sha256_canonical`
+- `_max_drawdown_implementation_sha256`
+  - Deterministic digest of the active `MaxDrawdown` formula and helper implementations.
+- `_utc_now_iso`
+- `_parse_utc_instant`
+- `_format_utc`
+- `_parse_iso_date`
+- `_check_no_control_chars`
+- `_validate_json_value`
+- `_parse_numeric_observation`
+
+
+## `app/research_web/strategy_parts/evaluation.py`
+
+Module docstring:
+> Deterministic PIT manifest evaluation, replay verification, and side-by-side comparison.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `common`
+- `core.observability`
+- `datetime`
+- `hmac`
+- `math`
+- `models`
+- `time`
+- `typing`
+
+Functions:
+- `_facade`
+- `_build_canonical_manifest`
+  - Build deterministic canonical representation of the 6 locked inputs + frozen intervals.
+- `_dedupe_latest_observations`
+  - Select the latest <= cutoff revision per observation instant using UTC datetimes.
+- `_evaluate_manifest`
+  - Deterministically evaluate frozen inputs under strict `known_as_of` PIT rules.
+- `_verify_builtin_implementations`
+- `replay_experiment`
+  - Deterministically replay a frozen formal experiment and detect any tamper or drift.
+- `_primary_metric_value`
+- `compare_runs`
+  - Compare two immutable formal experiments across all 6 locked inputs and results.
+
+
+## `app/research_web/strategy_parts/models.py`
+
+Module docstring:
+> Strict Pydantic v2 request/snapshot models and authoritative watchlist verification.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `common`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `hmac`
+- `json`
+- `math`
+- `pydantic`
+- `typing`
+
+Classes:
 - `_StrictModel`
 - `ClaimVersionRef`
   - Locked Logic OS claim version (Input #1).
@@ -25362,33 +27154,9 @@ Classes:
 - `FormalExperimentRevisionRequest`
   - Revise any subset of the 6 locked inputs and run a brand-new linked experiment.
   - methods: clean_texts, validate_params, normalize_cutoff
-- `StrategyExperimentStore`
-  - Atomic JSON store for drafts and immutable formal strategy experiments.
-  - methods: __init__, _ensure_safe_root, _load_locked, _enforce_store_tenant_binding, _save_locked, _owns, _check_principal, create_draft, list_drafts, get_draft, update_draft, _create_run_locked, create_run, list_runs, get_run, set_run_status, replay_run, revise_and_rerun, compare_runs, verify_experiment_access
 
 Functions:
-- `_canonical_json`
-- `_sha256_text`
-- `_sha256_canonical`
-- `_max_drawdown_implementation_sha256`
-  - Deterministic digest of the active `MaxDrawdown` formula and helper implementations.
-- `_utc_now_iso`
-- `_parse_utc_instant`
-- `_format_utc`
-- `_parse_iso_date`
-- `_check_no_control_chars`
-- `_validate_json_value`
-- `_parse_numeric_observation`
-- `_read_tenant_gateway_key_live`
-  - Read the tenant backend's gateway key live from its protected 0600 file.
-- `_tenant_backend_binding`
-  - Return `(tenant_user, workspace_id, generation)` from process-level tenant env.
-- `_enforce_tenant_binding`
-  - Verify `principal` matches live tenant-backend process bindings when tenant mode is on.
-- `resolve_service_principal`
-  - Construct a verified server-side `AuthorizedPrincipal` for in-process callers (e.g. Harness R29.8).
-- `resolve_authorized_principal`
-  - Resolve the verified server-side principal via `strategy_experiment_access` (fail-closed).
+- `_facade`
 - `compute_sample_membership_sha256`
   - Compute canonical SHA-256 over sorted frozen sample members.
 - `freeze_watchlist_sample`
@@ -25402,38 +27170,41 @@ Functions:
 - `_invoke_watchlist_replay`
 - `_verify_watchlist_sample_against_market`
 - `_sample_identity_tuple`
-- `_build_canonical_manifest`
-  - Build deterministic canonical representation of the 6 locked inputs + frozen intervals.
-- `_dedupe_latest_observations`
-  - Select the latest <= cutoff revision per observation instant using UTC datetimes.
-- `_evaluate_manifest`
-  - Deterministically evaluate frozen inputs under strict `known_as_of` PIT rules.
-- `_verify_builtin_implementations`
-- `replay_experiment`
-  - Deterministically replay a frozen formal experiment and detect any tamper or drift.
-- `_primary_metric_value`
-- `compare_runs`
-  - Compare two immutable formal experiments across all 6 locked inputs and results.
-- `_check_revocation`
+
+
+## `app/research_web/strategy_parts/store.py`
+
+Module docstring:
+> Thread-safe atomic JSON store and server-side access verification for strategy experiments.
+
+Imports:
+- `__future__`
+- `auth`
+- `collections.abc`
+- `common`
+- `contextlib`
+- `core.observability`
+- `hmac`
+- `json`
+- `models`
+- `os`
+- `pathlib`
+- `stat`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `StrategyExperimentStore`
+  - Atomic JSON store for drafts and immutable formal strategy experiments.
+  - methods: __init__, _ensure_safe_root, _load_locked, _enforce_store_tenant_binding, _save_locked, _owns, _check_principal, create_draft, list_drafts, get_draft, update_draft, _create_run_locked, create_run, list_runs, get_run, set_run_status, replay_run, revise_and_rerun, compare_runs, verify_experiment_access
+
+Functions:
+- `_facade`
 - `verify_experiment_access`
   - Public server-side verification entrypoint for Harness R29.8 and downstream services.
-- `_resolve_store`
-- `_resolve_watchlist_replay_fn`
-  - Bind the app-configured authorized request-scoped read-only market resolver to `request`.
-- `_require_user_action`
-- `_error_response`
-- `list_drafts_endpoint`
-- `create_draft_endpoint`
-- `get_draft_endpoint`
-- `update_draft_endpoint`
-- `list_runs_endpoint`
-- `create_run_endpoint`
-- `get_run_endpoint`
-- `replay_run_endpoint`
-- `revise_run_endpoint`
-- `verify_experiment_access_endpoint`
-  - Server-side visibility & validity verification endpoint for Harness R29.8.
-- `compare_runs_endpoint`
 
 
 ## `app/research_web/strategy_validation/__init__.py`
@@ -28385,1514 +30156,6 @@ Functions:
   - 获取交易日历实例
 
 
-## `data_layer/__init__.py`
-
-Module docstring:
-> Research Workbench Data Layer - 数据层。按需导入，避免启动时全量加载。
-
-
-## `data_layer/adapters/__init__.py`
-
-Module docstring:
-> 数据适配器的惰性公开入口。
-
-Imports:
-- `__future__`
-- `importlib`
-- `logging`
-- `typing`
-
-Functions:
-- `__getattr__`
-  - 只在调用方请求具体适配器时装载其依赖。
-- `__dir__`
-
-
-## `data_layer/adapters/base.py`
-
-Module docstring:
-> 数据适配器基类
-
-Imports:
-- `abc`
-- `core.contracts`
-- `core.interfaces`
-- `core.observability`
-- `datetime`
-- `hashlib`
-- `pathlib`
-- `typing`
-
-Classes:
-- `BaseDataAdapter`
-  - 数据适配器抽象基类
-  - methods: __init__, _generate_idempotency_key, _create_document_envelope, fetch_batch
-
-
-## `data_layer/adapters/wind/__init__.py`
-
-Module docstring:
-> Wind 数据适配器 —— 通过 Excel Wind 插件获取数据
-
-Imports:
-- `data_layer.adapters.wind.client`
-- `data_layer.adapters.wind.exceptions`
-- `data_layer.adapters.wind.wind_adapter`
-
-
-## `data_layer/adapters/wind/client.py`
-
-Module docstring:
-> Wind Excel 客户端 —— 通过 xlwings 操控 Excel Wind 插件
-
-Imports:
-- `collections.abc`
-- `core.observability`
-- `data_layer.adapters.wind.excel_instances`
-- `data_layer.adapters.wind.exceptions`
-- `datetime`
-- `hashlib`
-- `math`
-- `sys`
-- `threading`
-- `time`
-- `typing`
-
-Classes:
-- `WindExcelClient`
-  - 通过 xlwings 操控 Excel 中的 Wind 插件执行公式
-  - methods: __init__, _connect, _connect_existing_workbook, _get_or_create_helper_sheet, _get_formula_sheet, heartbeat, _ensure_connected, _ensure_session, _execute_raw, _allocate_helper_rows, execute, _wsd_timeout, execute_wsd, _execute_wsd_once, execute_batch, _execute_batch_unlocked, _write_formula_column, _read_formula_column, _clear_formula_column, _normalize_column_values, start_keepalive, stop_keepalive, _keepalive_loop, close, __enter__, __exit__
-
-Functions:
-- `_is_error_value`
-  - 检查返回值是否是 Excel 错误
-- `_offset_excel_column`
-  - Return an Excel column name offset from ``column`` without Excel APIs.
-- `build_wsd_formula`
-  - Serialize worksheet options as individual function arguments.
-- `_trim_wsd_matrix`
-  - Trim a rectangular Excel spill range to its populated rows and columns.
-- `_clear_spill_range`
-  - Clear owned cells without the Mac wrapper's global UI setting changes.
-
-
-## `data_layer/adapters/wind/excel_instances.py`
-
-Module docstring:
-> Read macOS Excel instance identities without starting another application.
-
-Imports:
-- `__future__`
-- `core.observability`
-- `exceptions`
-- `importlib`
-- `re`
-- `sys`
-- `threading`
-- `typing`
-
-Classes:
-- `_ProcessOutputCompat`
-  - Normalize only xlwings' PID reads; leave the subprocess module untouched.
-  - methods: __init__, __getattr__, check_output
-
-Functions:
-- `prepare_macos_excel_compat`
-  - Prepare a loaded native bridge without inspecting any user's instances.
-- `running_excel_apps`
-  - Recover the known xlwings parser failure; refuse other inventory errors.
-
-
-## `data_layer/adapters/wind/exceptions.py`
-
-Module docstring:
-> Wind Excel 插件自定义异常
-
-Classes:
-- `WindError`
-  - Wind 插件通用错误基类
-- `WindCleanupError`
-  - 受管 Excel 生命周期未能确认结束。
-  - methods: __init__
-- `WindNotConnectedError`
-  - Excel 未运行或 Wind 插件未加载
-  - methods: __init__
-- `WindSessionExpiredError`
-  - Wind 会话过期，需要用户重新登录
-  - methods: __init__
-- `WindFormulaError`
-  - Wind 公式执行错误（#N/A, #VALUE! 等）
-  - methods: __init__
-- `WindTimeoutError`
-  - Wind 公式执行超时
-  - methods: __init__
-
-
-## `data_layer/adapters/wind/formulas.py`
-
-Module docstring:
-> Wind 公式常量定义 —— Mac 版 Wind Excel 插件
-
-Imports:
-- `datetime`
-- `typing`
-
-Functions:
-- `_td`
-  - 默认交易日期为今日
-- `s_info_compname`
-  - 公司全称
-- `s_info_windcode`
-  - Wind 代码
-- `s_info_name`
-  - 证券简称 / 指数名称
-- `s_info_industry`
-  - Wind 行业分类
-- `s_info_listeddate`
-  - 上市日期
-- `s_info_shares`
-  - 总股本
-- `cons_net_profit`
-  - 一致预测净利润 —— 算术平均值，单位: 元
-- `cons_eps`
-  - 一致预测 EPS —— 算术平均值，单位: 元/股
-- `cons_revenue`
-  - 一致预测营业收入 —— 算术平均值，单位: 元
-- `cons_target_price`
-  - 一致预测目标价（万得一致预测，180天） —— 算术平均值，单位: 元
-- `cons_target_price_ex`
-  - 一致预测目标价（可选综合值类型）
-- `cons_rating`
-  - 综合评级(数值) —— 算术平均值，1-5分
-- `cons_rating_chn`
-  - 综合评级(中文) —— 如 "买入"、"增持+"、"中性-" 等
-- `cons_rating_eng`
-  - 综合评级(英文) —— 如 "Buy"、"Outperform"、"Hold" 等
-- `cons_rating_num`
-  - 参与评级的机构数量 [待验证]
-- `margin_balance`
-  - 融资余额（元）
-- `short_balance`
-  - 融券余量（股）
-- `margin_buy`
-  - 融资买入额（元）
-- `margin_repay`
-  - 融资偿还额（元）
-- `short_sell_vol`
-  - 融券卖出量（股）
-- `short_repay_vol`
-  - 融券偿还量（股）
-- `lhb_net_buy`
-  - 龙虎榜净买入额 —— 单日（元）
-- `lhb_buy_amt`
-  - 龙虎榜买入金额 —— 单日，用区间公式 start=end（元）
-- `lhb_sell_amt`
-  - 龙虎榜卖出金额 —— 单日，用区间公式 start=end（元）
-- `lhb_buy_seat`
-  - 龙虎榜买入席位 [待验证]
-- `lhb_sell_seat`
-  - 龙虎榜卖出席位 [待验证]
-- `lhb_count`
-  - 区间龙虎榜上榜次数
-- `daily_open`
-  - 开盘价（元） ✅ 已确认
-- `daily_high`
-  - 最高价（元） ✅ 已确认
-- `daily_low`
-  - 最低价（元） ✅ 已确认
-- `daily_close`
-  - 收盘价（元） ✅ 已确认
-- `daily_volume`
-  - 成交量 ✅ 已确认（2 参数，无复权方式）
-- `daily_amount`
-  - 成交额（元） ✅ 已确认
-- `daily_turnover`
-  - 换手率（%） ✅ 已确认
-- `daily_adj_factor`
-  - 复权因子 ✅ 已确认
-- `daily_vwap`
-  - 均价（元） ✅ 已确认 (Wind 函数名: s_dq_avgprice)
-- `daily_pct_change`
-  - 涨跌幅（%） ✅ 已确认
-- `daily_amplitude`
-  - 振幅（%） ✅ 已确认 (Wind 函数名: s_dq_swing)
-- `daily_open_range`
-- `daily_high_range`
-- `daily_low_range`
-- `daily_close_range`
-- `daily_volume_range`
-- `daily_amount_range`
-- `daily_turnover_range`
-- `daily_adj_factor_range`
-- `daily_vwap_range`
-- `daily_pct_change_range`
-- `daily_amplitude_range`
-- `rt_last`
-  - 实时最新价。
-- `rt_pre_close`
-  - 实时昨收价。
-- `rt_open`
-  - 实时开盘价。
-- `rt_high`
-  - 实时最高价。
-- `rt_low`
-  - 实时最低价。
-- `rt_volume`
-  - 实时成交量。
-- `rt_amount`
-  - 实时成交额。
-- `rt_turnover`
-  - 实时换手率。
-- `rt_pct_change`
-  - 实时涨跌幅。
-- `fin_revenue`
-  - 营业收入 TTM（元） ✅ 已确认
-- `fin_operating_cost`
-  - 营业成本 TTM（元） ✅ 已确认
-- `fin_gross_profit`
-  - 毛利（元）—— 单报告期版 ✅ 已确认
-- `fin_gross_profit_ttm`
-  - 毛利 TTM（元） ✅ 已确认
-- `fin_gross_profit_margin`
-  - 销售毛利率（%） ✅ 已确认
-- `fin_net_profit`
-  - 净利润 TTM（元） ✅ 已确认
-- `fin_eps`
-  - 基本每股收益 TTM（元/股） ✅ 已确认
-- `fin_roe`
-  - 净资产收益率 ROE TTM（%） ✅ 已确认
-- `fin_total_assets`
-  - 总资产（元）—— 业绩快报版
-- `fin_debt_yoy`
-  - 总负债同比增长率（%） ✅ 已确认
-- `fin_equity`
-  - 归属母公司股东权益 MRQ（元） ✅ 已确认
-- `fin_equity_yoy_growth`
-  - 归属母公司股东权益 比年初增长率（%）—— 业绩快报版
-- `fin_free_cf`
-  - 企业自由现金流量 FCFF（元） ✅ 已确认
-- `fin_free_cf_per_share`
-  - 每股企业自由现金流量（元） ✅ 已确认
-- `val_pe_ttm`
-  - 市盈率 PE(TTM) ✅ 已确认
-- `val_pb_lf`
-  - 市净率 PB(LF) ✅ 已确认
-- `val_pcf_ocf_ttm`
-  - 市现率 PCF（经营现金流 TTM，可回测） ✅ 已确认
-- `val_pcf_ocf_lyr`
-  - 市现率 PCF（经营现金流，最新年报 LYR） ✅ 已确认
-- `industry_sw`
-  - 申万行业分类 (2021) ✅ 已确认
-- `industry_sw_level2`
-  - 申万二级行业分类（industry_sw 的便捷包装）
-- `industry_sw_level3`
-  - 申万三级行业分类（industry_sw 的便捷包装）
-- `index_close`
-  - 指数收盘价 ✅ 已确认（i_dq_* 为指数专用前缀）
-- `index_pct_change`
-  - 指数涨跌幅（%） ✅ 已确认
-- `index_rt_last`
-  - 指数实时最新价.
-- `index_rt_pre_close`
-  - 指数实时昨收价.
-- `index_rt_pct_change`
-  - 指数实时涨跌幅（%）.
-- `index_weight`
-  - 所属指数权重（%） ✅ 已确认
-- `moneyflow_main_force`
-  - 主力净流入额（元） ✅ 已确认
-- `moneyflow_main_force_open`
-  - 开盘主力净流入额（元） ✅ 已确认
-- `moneyflow_main_force_close`
-  - 尾盘主力净流入额（元） ✅ 已确认
-- `north_bound_shares`
-  - 沪(深)股通持股数量（股） ✅ 已确认
-- `north_bound_pct`
-  - 沪(深)股通持股占比（%） ✅ 已确认
-- `holder_num`
-  - 股东户数 ✅ 已确认
-- `holder_liq_num`
-  - 流通股东户数 ✅ 已确认
-- `holder_avg_hold`
-  - 户均持股数量（股） ✅ 已确认
-- `holder_avg_pct`
-  - 户均持股比例（‰） ✅ 已确认
-- `top10_holder_pct`
-  - 前十大股东持股比例合计（%） ✅ 已确认
-- `top10_holder_quantity`
-  - 前十大股东持股数量合计（股） ✅ 已确认
-- `institutional_hold`
-  - 机构持股数量合计（股） ✅ 已确认
-- `institutional_hold_pct`
-  - 机构持股比例合计（%） ✅ 已确认
-- `s_info_top10_holdername`
-  - 前十大股东名称（按排名）
-- `s_info_top10_holderratio`
-  - 前十大股东持股比例（按排名）
-- `s_info_top10_holderquantity`
-  - 前十大股东持股数量（按排名）
-
-
-## `data_layer/adapters/wind/wind_adapter.py`
-
-Module docstring:
-> Wind 数据适配器 —— 通过 Excel 插件获取 Wind 数据
-
-Imports:
-- `collections.abc`
-- `contextlib`
-- `core.contracts`
-- `core.observability`
-- `data_layer.adapters.base`
-- `data_layer.adapters.wind`
-- `data_layer.adapters.wind.client`
-- `datetime`
-- `functools`
-- `pandas`
-- `pathlib`
-- `typing`
-
-Classes:
-- `WindAdapter`
-  - Wind 数据适配器
-  - methods: __init__, _get_client, is_available, close, fetch_consensus_estimates, fetch_margin_trading, fetch_block_trades, _daily_formulas, fetch_daily_quotes, _dq_row_to_dict, _fetch_dq_recent_batch, fetch_market_snapshot, fetch_realtime_quotes, fetch_index_quotes, fetch_financial_statements, fetch_industry_data, fetch_fund_flow, fetch_holder_data, fetch_top10_holder_details, fetch, parse
-
-Functions:
-- `_optional_query`
-- `_batch_value`
-- `_safe_float_wind`
-  - Wind 公式返回值转 float，None/非数字返回 None
-
-
-## `data_layer/crawlers/__init__.py`
-
-Module docstring:
-> Crawlers module
-
-
-## `data_layer/crawlers/akshare/__init__.py`
-
-Module docstring:
-> AkShare 数据适配器模块
-
-Imports:
-- `base`
-- `config`
-- `financial`
-- `macro`
-- `market`
-- `news`
-
-
-## `data_layer/crawlers/akshare/base.py`
-
-Module docstring:
-> AkShare 基础适配器模块
-
-Imports:
-- `abc`
-- `config`
-- `core.observability`
-- `dataclasses`
-- `datetime`
-- `typing`
-
-Classes:
-- `MarketData`
-  - 统一市场数据结构 (K线/行情)
-- `StockInfo`
-  - 股票基本信息
-- `FinancialData`
-  - 财务数据
-- `NewsData`
-  - 统一新闻数据结构
-- `MacroData`
-  - 宏观经济数据
-- `BaseAkShareFetcher`
-  - AkShare 数据获取器基类
-  - methods: __init__, _initialize, ak
-- `AkShareAdapter`
-  - AkShare 统一适配器
-  - methods: __init__, market, financial, news, macro, health_check, _initialize
-
-
-## `data_layer/crawlers/akshare/board.py`
-
-Module docstring:
-> AkShare 板块行情获取器
-
-Imports:
-- `contextlib`
-- `core.observability`
-- `dataclasses`
-- `os`
-- `time`
-- `typing`
-
-Classes:
-- `SectorBoardItem`
-  - 板块行情数据
-- `SectorBoardSnapshot`
-  - 板块行情快照
-
-Functions:
-- `_without_proxy_env`
-  - 临时绕过桌面代理，避免本地坏代理导致 AKShare 请求失败
-- `_without_tqdm_output`
-  - 在非 TTY 环境（如 Tauri sidecar）禁用 tqdm 进度条输出。
-- `_is_cache_valid`
-- `_is_cache_stale`
-  - 缓存是否过期但仍在可容忍范围内（用于刷新失败时兜底）
-- `_fetch_with_retry`
-  - 带重试的 AKShare 板块数据获取
-- `fetch_sector_board`
-  - 获取同花顺行业板块实时行情（带缓存）
-- `get_last_fetch_time`
-  - 获取板块数据最后获取时间（Unix timestamp），用于前端显示数据日期
-- `get_top_gainers`
-  - 获取涨幅最高的板块（仅返回 change_pct > 0 的上涨板块）
-- `get_top_losers`
-  - 获取跌幅最高的板块（仅返回 change_pct < 0 的下跌板块）
-
-
-## `data_layer/crawlers/akshare/config.py`
-
-Module docstring:
-> AkShare 配置模块
-
-Imports:
-- `dataclasses`
-- `datetime`
-- `typing`
-
-Classes:
-- `AkShareConfig`
-  - AkShare 适配器配置
-
-
-## `data_layer/crawlers/akshare/financial.py`
-
-Module docstring:
-> AkShare 财务数据获取器
-
-Imports:
-- `base`
-- `config`
-- `core.observability`
-- `datetime`
-- `pandas`
-- `typing`
-- `utils`
-
-Classes:
-- `AkShareFinancialFetcher`
-  - AkShare 财务数据获取器
-  - methods: __init__, get_financial_abstract, get_financial_indicators, get_earnings_report, get_balance_sheet, get_cash_flow_sheet, _clean_symbol, _safe_float, _parse_report_date, _infer_report_type
-
-
-## `data_layer/crawlers/akshare/macro.py`
-
-Module docstring:
-> AkShare 宏观数据获取器
-
-Imports:
-- `base`
-- `config`
-- `core.observability`
-- `pandas`
-- `typing`
-
-Classes:
-- `AkShareMacroFetcher`
-  - AkShare 宏观数据获取器
-  - methods: __init__, get_gdp, get_cpi, get_pmi, get_interest_rate, get_money_supply, get_all_macro, _safe_float
-
-
-## `data_layer/crawlers/akshare/market.py`
-
-Module docstring:
-> AkShare 行情数据获取器
-
-Imports:
-- `base`
-- `config`
-- `core.observability`
-- `datetime`
-- `pandas`
-- `typing`
-- `utils`
-
-Classes:
-- `AkShareMarketFetcher`
-  - AkShare 行情数据获取器
-  - methods: __init__, get_stock_list, get_historical_data, get_realtime_quotes, get_index_historical, _normalize_symbol, _clean_symbol, _infer_market, _parse_date
-
-
-## `data_layer/crawlers/akshare/news.py`
-
-Module docstring:
-> AkShare 新闻数据获取器
-
-Imports:
-- `base`
-- `config`
-- `core.observability`
-- `datetime`
-- `pandas`
-- `typing`
-- `utils`
-
-Classes:
-- `AkShareNewsFetcher`
-  - AkShare 新闻数据获取器
-  - methods: __init__, fetch_sina_news, fetch_eastmoney_news, fetch_caixin_news, fetch_all_news, fetch_stock_news, _parse_time, _try_parse_time, _clean_symbol, _get_stock_name
-
-
-## `data_layer/crawlers/akshare/utils.py`
-
-Module docstring:
-> AkShare 工具函数模块
-
-Imports:
-- `core.observability`
-- `datetime`
-- `pandas`
-- `typing`
-
-Functions:
-- `df_to_dict_list`
-  - 将 DataFrame 转换为字典列表
-- `safe_float`
-  - 安全转换为浮点数
-- `safe_int`
-  - 安全转换为整数
-- `parse_date`
-  - 解析日期字符串
-- `parse_datetime`
-  - 解析日期时间字符串
-- `normalize_symbol`
-  - 标准化股票代码
-- `clean_symbol`
-  - 清理股票代码，去除市场后缀
-- `get_date_range`
-  - 获取日期范围
-- `format_date_for_akshare`
-  - 格式化日期为 AkShare 要求的格式 (YYYYMMDD)
-- `deduplicate_by_key`
-  - 根据键去重
-
-
-## `data_layer/crawlers/zq/__init__.py`
-
-
-## `data_layer/crawlers/zq/zhiqiu/__init__.py`
-
-Module docstring:
-> 知丘 (www.kanzhiqiu.com) 核心客户端、流量治理与多账号池模块。
-
-Imports:
-- `anti_scrape`
-- `client`
-- `ejection_detector`
-- `exceptions`
-- `facade`
-- `pdf_utils`
-- `pool`
-- `processor`
-- `utils`
-
-
-## `data_layer/crawlers/zq/zhiqiu/account_manager.py`
-
-Module docstring:
-> 并发安全的账号管理器 - 支持多进程/多模块同时调用
-
-Imports:
-- `dataclasses`
-- `datetime`
-- `importlib`
-- `json`
-- `logging`
-- `pathlib`
-- `random`
-- `time`
-- `types`
-- `typing`
-- `yaml`
-
-Classes:
-- `AccountStats`
-  - 账号统计信息
-- `RotationConfig`
-  - 轮询配置
-- `AccountManagerState`
-  - 账号管理器持久化状态
-- `FileLock`
-  - 跨平台文件锁 - 用于跨进程同步
-  - methods: __init__, acquire, release, __enter__, __exit__
-- `AccountManager`
-  - 并发安全的账号管理器
-  - methods: __init__, _load_config, _load_accounts_from_env, _parse_accounts_json, _parse_rotation_config, _init_state, _init_new_state, _load_state, _save_state, _clean_expired_leases, _is_account_available, _should_auto_recover, get_available_accounts, acquire_account, _lease_account, release_account, _round_robin_select, record_success, record_failure, get_account_credentials, get_account_stats, get_all_stats
-- `AccountLease`
-  - 账号租借上下文管理器
-  - methods: __init__, __enter__, __exit__
-
-
-## `data_layer/crawlers/zq/zhiqiu/anti_scrape.py`
-
-Module docstring:
-> Per-account traffic governance, session-sticky browser profiles, and respectful pacing.
-
-Imports:
-- `__future__`
-- `collections`
-- `collections.abc`
-- `dataclasses`
-- `datetime`
-- `exceptions`
-- `hashlib`
-- `logging`
-- `os`
-- `random`
-- `threading`
-- `time`
-- `typing`
-- `zoneinfo`
-
-Classes:
-- `BrowserProfile`
-  - Internally consistent desktop browser identity bound to one session.
-  - methods: base_headers
-- `HumanSchedulePolicy`
-  - Human-like circadian work schedule (Asia/Shanghai) — strictly avoids nighttime scraping.
-  - methods: _tz, _stagger_offsets, _next_active_datetime, evaluate, assert_active
-- `AntiScrapeConfig`
-  - Per-account pacing, backoff, human circadian rhythm, and safety quota settings.
-- `RequestTiming`
-  - Thread-safe sliding window request counter (minute / hour / day).
-  - methods: __init__, record_request, _cleanup_locked, get_minute_count, get_hour_count, get_day_count, time_since_last_request, next_window_wait, export_timestamps, import_timestamps
-- `UserAgentRotator`
-  - Selects a consistent desktop browser profile (compatible with legacy callers).
-  - methods: __init__, _pick_profile, profile, get_random
-- `RefererRotator`
-  - Contextual Referer builder matching real kanzhiqiu.com navigation.
-  - methods: __init__, get_random, get_for_pdf, get_for_meeting, get_for_news
-- `HeaderRandomizer`
-  - Applies consistent browser headers without contradicting User-Agent or OS.
-  - methods: __init__, get_random_headers
-- `SmartDelayer`
-  - Human-like jittered pacing + circadian rhythm + reading micro-breaks + true exponential backoff.
-  - methods: __init__, _next_burst_limit, _current_schedule, reading_pause_remaining, record_success, record_failure, quota_wait_seconds, get_delay, sleep
-- `AntiScrapeManager`
-  - Per-account traffic governance, circadian work schedule & consistent browser header manager.
-  - methods: __init__, get_headers, export_quota_timestamps, import_quota_timestamps, before_request, after_success, after_failure, quota_wait_seconds, reading_pause_remaining, schedule_status, get_current_stats
-
-Functions:
-- `get_manager`
-  - Create an isolated manager when config is provided, or reuse default for legacy callers.
-- `reset_manager`
-
-
-## `data_layer/crawlers/zq/zhiqiu/base_fetcher.py`
-
-Module docstring:
-> 知丘爬取基类模块
-
-Imports:
-- `account_manager`
-- `client`
-- `dataclasses`
-- `datetime`
-- `ejection_detector`
-- `json`
-- `logging`
-- `os`
-- `pathlib`
-- `progress_tracker`
-- `sys`
-- `typing`
-
-Classes:
-- `BaseStateManager`
-  - 状态管理基类 - 处理持久化去重
-  - methods: __init__, _load_state, _get_default_state, save, is_report_processed, add_processed_report, get_processed_count, set_watermark, get_watermark, has_reached_watermark, clear_watermark
-- `BaseConfig`
-  - 配置基类 - 包含通用配置项
-  - methods: __post_init__
-- `BaseFetcher`
-  - 爬取器基类 - 包含通用逻辑
-  - methods: __init__, initialize, _init_advanced_components, _load_config_file, _setup_logging, _login, _test_login, _handle_account_ejection, _log_feature_status, fetch, _fetch_with_account_lease, _save_processed_item, _search_homepage, _process_search_result, _fetch_single_term
-
-
-## `data_layer/crawlers/zq/zhiqiu/client.py`
-
-Module docstring:
-> Official Zhiqiu (www.kanzhiqiu.com) API client with consistent sessions and typed errors.
-
-Imports:
-- `__future__`
-- `anti_scrape`
-- `ejection_detector`
-- `exceptions`
-- `hashlib`
-- `json`
-- `logging`
-- `os`
-- `pathlib`
-- `re`
-- `requests`
-- `requests.adapters`
-- `typing`
-- `urllib.parse`
-- `utils`
-
-Classes:
-- `ZhiQiuClient`
-  - 知丘客户端：登录、全类型检索、研报原版 PDF、公众号全文、会议纪要与 AI 问答。
-  - methods: __init__, close, __enter__, __exit__, export_cookies, load_cookies, _parse_retry_after, _classify_and_raise, _request_json_any, _request_json, login, check_login_status, search_reports, search_homepage, _convert_new_format, search_homepage_all_pages, search_cast, get_news_detail, get_my_rights, get_report_detail, get_stock_expectation, get_stock_graph, get_hot_product_stocks, get_hot_products_rank, search_charts, search_comments, search_announcements, search_interactions, search_investor_relations, search_conferences, get_conference_calendar, get_morning_reports, get_concept_daily_list, get_concept_daily_detail, get_analyst_cover_stocks, get_analyst_cover_reports, get_news_focus, get_viewpoint_news, get_hot_search, get_hot_questions, get_industries, get_sectors, get_stock_quotes_close, get_meeting_detail, download_pdf_bytes, _stream_binary, download_chart_image_bytes, download_chart_excel_bytes, download_investor_pdf_bytes, fetch_morning_report_text, download_pdf, docqa, extract_core_viewpoint, extract_focus_companies, _sanitize_filename
-
-
-## `data_layer/crawlers/zq/zhiqiu/ejection_detector.py`
-
-Module docstring:
-> Response classifier & session ejection detector grounded in kanzhiqiu.com frontend contracts.
-
-Imports:
-- `__future__`
-- `collections.abc`
-- `dataclasses`
-- `logging`
-- `typing`
-
-Classes:
-- `DetectionConfig`
-  - Detection rules aligned with kanzhiqiu.com axios response interceptor.
-- `AccountEjectionDetector`
-  - Classifies upstream HTTP/JSON responses and tracks consecutive session failures.
-  - methods: __init__, add_checker, reset, classify_response, check_response, _contains_any, _check_response_text, _check_exception, _check_threshold, should_try_recovery
-
-
-## `data_layer/crawlers/zq/zhiqiu/exceptions.py`
-
-Module docstring:
-> Typed exception hierarchy for the Zhiqiu client and multi-account pool.
-
-Imports:
-- `__future__`
-
-Classes:
-- `ZhiQiuError`
-  - Base error with stable non-sensitive machine code.
-  - methods: __init__
-- `ZhiQiuAuthError`
-  - Login rejected due to invalid credentials or disabled account.
-  - methods: __init__
-- `ZhiQiuSessionExpiredError`
-  - Session cookie expired or account was kicked out by another login.
-  - methods: __init__
-- `ZhiQiuRateLimitError`
-  - Server rate limit (429/403) or local account safety quota exceeded.
-  - methods: __init__
-- `ZhiQiuCaptchaError`
-  - Server requested CAPTCHA/human verification; never bypass, quarantine account.
-  - methods: __init__
-- `ZhiQiuNetworkError`
-  - Transient network timeout or connection error.
-  - methods: __init__
-- `ZhiQiuSchemaError`
-  - Unexpected response structure from upstream endpoint.
-  - methods: __init__
-- `ZhiQiuPdfError`
-  - PDF download failed, invalid header, or size limit exceeded.
-  - methods: __init__
-- `ZhiQiuQuietHoursError`
-  - Blocked by human-habit schedule policy (nighttime quiet hours or off-work window).
-  - methods: __init__
-
-
-## `data_layer/crawlers/zq/zhiqiu/facade.py`
-
-Module docstring:
-> High-level ZhiQiuCrawler facade: TTL caching, bounded multi-account batching, and 360° stock panorama.
-
-Imports:
-- `__future__`
-- `anti_scrape`
-- `collections`
-- `collections.abc`
-- `concurrent.futures`
-- `datetime`
-- `logging`
-- `pathlib`
-- `pdf_utils`
-- `pool`
-- `threading`
-- `time`
-- `typing`
-
-Classes:
-- `_BoundedTTLCache`
-  - Thread-safe LRU + TTL cache to avoid redundant upstream hits on slow-changing endpoints.
-  - methods: __init__, get, set, clear, size
-- `ZhiQiuCrawler`
-  - Production-grade unified facade over ZhiQiuAccountPool + ZhiQiuClient.
-  - methods: __init__, _normalize_accounts, account_count, close, __enter__, __exit__, execute, _cached_execute, batch_execute, search_reports, get_report_detail, download_pdf_bytes, download_pdf_and_extract_text, download_chart_image_bytes, download_chart_excel_bytes, download_investor_pdf_bytes, fetch_morning_report_text, docqa, get_stock_expectation, get_stock_graph, get_my_rights, get_industries, get_sectors, fetch_stock_panorama, stats, health_summary
-
-
-## `data_layer/crawlers/zq/zhiqiu/pdf_utils.py`
-
-Module docstring:
-> PDF 处理工具模块
-
-Imports:
-- `__future__`
-- `dataclasses`
-- `datetime`
-- `hashlib`
-- `os`
-- `typing`
-
-Classes:
-- `PDFMetadata`
-  - PDF 元数据
-  - methods: to_dict
-
-Functions:
-- `calculate_file_hash`
-  - 计算文件哈希
-- `get_file_size`
-  - 获取文件大小（字节）
-- `ensure_pdf_dirs`
-  - 确保 PDF 相关目录存在
-- `save_pdf_metadata`
-  - 保存 PDF 元数据到 JSON 文件
-- `load_pdf_metadata`
-  - 加载 PDF 元数据
-- `is_pdf_available`
-  - 检查 PDF 文件是否已存在
-- `get_pdf_path`
-  - 获取已下载 PDF 的路径
-- `verify_pdf_bytes`
-  - 校验 PDF 字节头与完整性，返回大小与 SHA-256 摘要。
-- `extract_pdf_text`
-  - 从内存 PDF 字节或本地文件路径提取纯文本（优雅兼容已安装的 pypdf / pdfplumber）。
-
-
-## `data_layer/crawlers/zq/zhiqiu/pool.py`
-
-Module docstring:
-> Health-weighted LRU multi-account pool with warm cookie reuse and smart cooldown failover.
-
-Imports:
-- `__future__`
-- `anti_scrape`
-- `client`
-- `collections.abc`
-- `contextlib`
-- `dataclasses`
-- `datetime`
-- `exceptions`
-- `hashlib`
-- `json`
-- `logging`
-- `os`
-- `pathlib`
-- `random`
-- `threading`
-- `time`
-- `typing`
-
-Classes:
-- `_PoolEntry`
-- `ZhiQiuAccountPool`
-  - Thread-safe health-weighted LRU multi-account pool.
-  - methods: __init__, schedule_status, _state_file_lock, _close_client, reset, _load_persisted_state, _save_persisted_state, _restore_entry_telemetry_locked, _sync_accounts_locked, _account_load_score, _ordered_candidates, _build_client, _get_or_login, _record_success, _record_failure, execute, health_summary, stats
-
-Functions:
-- `credential_digest`
-  - Short non-reversible fingerprint used only to invalidate stale sessions on password change.
-- `default_client_factory`
-  - Create an isolated, browser-consistent ZhiQiuClient with respectful per-account quotas.
-
-
-## `data_layer/crawlers/zq/zhiqiu/processor.py`
-
-Module docstring:
-> 知丘数据处理器（向后兼容版本）
-
-Imports:
-- `os`
-- `processors.base`
-- `processors.meeting_processor`
-- `processors.news_processor`
-- `processors.report_processor`
-- `typing`
-- `utils`
-
-Classes:
-- `_CompatibleProcessor`
-  - 兼容旧接口的处理器，将请求分发到新的处理器
-  - methods: __init__, process, _process_mixed, _process_old_format, _process_new_format
-
-Functions:
-- `process_reports`
-- `_build_item_report`
-- `_build_item_from_report`
-- `_build_item_from_news`
-- `_fetch_news_content`
-- `_build_item_from_meeting`
-- `_build_item_generic`
-
-
-## `data_layer/crawlers/zq/zhiqiu/processors/__init__.py`
-
-Module docstring:
-> 数据处理器模块
-
-Imports:
-- `base`
-- `meeting_processor`
-- `news_processor`
-- `report_processor`
-
-
-## `data_layer/crawlers/zq/zhiqiu/processors/base.py`
-
-Module docstring:
-> 处理器基类模块
-
-Imports:
-- `abc`
-- `pandas`
-- `typing`
-
-Classes:
-- `BaseProcessor`
-  - 数据处理器基类
-  - methods: __init__, process, build_item
-
-Functions:
-- `_clean_html`
-  - 移除 HTML 标签（工具函数）
-
-
-## `data_layer/crawlers/zq/zhiqiu/processors/meeting_processor.py`
-
-Module docstring:
-> 纪要数据处理器
-
-Imports:
-- `base`
-- `json`
-- `os`
-- `pandas`
-- `typing`
-- `utils`
-
-Classes:
-- `MeetingProcessor`
-  - 纪要数据处理器
-  - methods: __init__, process, build_item
-
-
-## `data_layer/crawlers/zq/zhiqiu/processors/news_processor.py`
-
-Module docstring:
-> 公众号数据处理器
-
-Imports:
-- `base`
-- `functools`
-- `json`
-- `os`
-- `pandas`
-- `pathlib`
-- `typing`
-- `utils`
-
-Classes:
-- `NewsProcessor`
-  - 公众号数据处理器
-  - methods: __init__, _get_cached_allowed_names, _is_allowed_cached, process, build_item, _fetch_news_content, _extract_text_from_html
-
-Functions:
-- `_get_allowed_open_names`
-  - 获取允许的公众号列表（带缓存）
-- `_is_allowed_open_name`
-  - 判断公众号是否在允许列表中
-
-
-## `data_layer/crawlers/zq/zhiqiu/processors/report_processor.py`
-
-Module docstring:
-> 研报数据处理器
-
-Imports:
-- `base`
-- `datetime`
-- `json`
-- `os`
-- `pandas`
-- `pdf_utils`
-- `re`
-- `typing`
-- `utils`
-- `uuid`
-
-Classes:
-- `ReportProcessor`
-  - 研报数据处理器
-  - methods: __init__, process, build_item, _process_old_format, _process_new_format, _build_item_report, _build_item_from_report, _download_and_record_pdf, _download_and_record_pdf_old_format
-
-Functions:
-- `_is_valid_core`
-  - 判断核心观点是否有效
-- `_is_valid_companies`
-  - 判断公司提取结果是否有效
-- `_parse_companies`
-  - 解析 AI 返回的公司信息
-- `_is_prompt_needed`
-  - 判断是否需要使用 prompt（非空且有实际内容）
-
-
-## `data_layer/crawlers/zq/zhiqiu/progress_tracker.py`
-
-Module docstring:
-> 爬取进度追踪器 - 负责保存和恢复爬取进度
-
-Imports:
-- `dataclasses`
-- `datetime`
-- `json`
-- `logging`
-- `pathlib`
-- `typing`
-
-Classes:
-- `ReportProgress`
-  - 单个研报的处理进度
-- `CrawlProgress`
-  - 整体爬取进度
-- `ProgressStateManager`
-  - 进度状态管理器
-  - methods: __init__, generate_session_id, create_new_progress, has_saved_progress, load, save, checkpoint, initialize_reports, get_next_pending_report, mark_report_completed, mark_report_failed, _find_report, _update_report_status, update_last_account, is_complete, clear_progress, get_summary
-
-
-## `data_layer/crawlers/zq/zhiqiu/utils.py`
-
-Imports:
-- `base64`
-- `datetime`
-- `logging`
-- `os`
-- `pathlib`
-- `re`
-- `sys`
-- `typing`
-
-Functions:
-- `rsa_encrypt`
-  - 使用 RSA 公钥加密文本（优先使用 cryptography，兼容 pycryptodome）
-- `parse_timestamp`
-  - 统一处理时间戳解析
-- `ensure_dir`
-  - 确保目录存在，使用缓存避免重复系统调用
-- `load_config`
-  - 加载配置文件，使用缓存避免重复读取
-- `setup_logger`
-  - 设置日志记录器，避免重复添加 handler
-- `extract_text_from_html`
-  - 从 HTML 中提取纯文本内容，使用预编译正则表达式
-- `clean_unwanted_content`
-  - 清理无关内容
-
-
-## `data_layer/repositories/__init__.py`
-
-Module docstring:
-> Active legacy repository facade (retained only for ZhiQiu & FinGPT cutover shims).
-
-Imports:
-- `base`
-- `pdf_artifact_repository`
-
-
-## `data_layer/repositories/base.py`
-
-Imports:
-- `collections.abc`
-- `core.observability`
-- `core.settings`
-- `sqlalchemy`
-- `sqlalchemy.exc`
-- `sqlalchemy.orm`
-- `types`
-- `typing`
-
-Classes:
-- `Base`
-  - SQLAlchemy declarative base with mypy-visible type information.
-- `db_session`
-  - Database session context manager for direct use.
-  - methods: __enter__, __exit__
-- `BaseRepository`
-  - Base repository class.
-  - methods: __init__, db, db
-
-Functions:
-- `check_database_connection`
-  - Check database connectivity on startup without exposing connection details.
-- `ensure_schema`
-  - Create registered ORM objects after required extension preflight succeeds.
-- `get_db`
-  - Get database session for FastAPI dependency injection.
-- `get_session`
-  - Return a raw SQLAlchemy session for scheduler and script compatibility.
-
-
-## `data_layer/repositories/fingpt_repository.py`
-
-Module docstring:
-> Persistence for FinGPT governance records, deliberately excluding chat bodies.
-
-Imports:
-- `__future__`
-- `data_layer.repositories.models`
-- `datetime`
-- `sqlalchemy.orm`
-- `uuid`
-
-Classes:
-- `FinGPTRepository`
-  - methods: __init__, create_task, get_task_or_raise, list_tasks, consume_launch, upsert_session, append_sync_event, list_sessions, attach_workflow, link_artifacts_for_workflow, list_artifacts, add_evidence_reference
-
-
-## `data_layer/repositories/models.py`
-
-Imports:
-- `data_layer.repositories.base`
-- `datetime`
-- `sqlalchemy`
-- `sqlalchemy.dialects.postgresql`
-- `sqlalchemy.orm`
-
-Classes:
-- `Entity`
-  - 实体模型
-- `SourceDocument`
-  - 源文档模型
-- `Assertion`
-  - 断言模型
-- `CanonicalEvent`
-  - 规范事件模型
-- `ReasoningTrace`
-  - 推理追踪模型
-- `AssetSnapshot`
-  - 资产分析快照模型
-- `AlphaSignalDB`
-  - Alpha 信号数据库模型
-- `TradeCandidateDB`
-  - 交易候选数据库模型
-- `AgentViewDB`
-  - Agent 观点数据库模型
-- `BlackboardConflictDB`
-  - 黑板冲突数据库模型
-- `SignalOutcomeDB`
-  - 事件信号结果评估数据库模型
-- `TimingDecisionDB`
-  - Timing Engine 择时决策数据库模型
-- `IngestionQueueItemDB`
-  - 统一摄取队列数据库模型
-- `ReplayJobDB`
-  - 回放任务数据库模型
-- `ReplayResultDB`
-  - 回放结果数据库模型
-- `PortfolioProposalDB`
-  - 组合提案数据库模型
-- `AuditLogDB`
-  - 审计日志数据库模型
-- `PaperPortfolioDB`
-  - 模拟组合数据库模型
-- `SimulationResultDB`
-  - 模拟结果数据库模型
-- `StrategyVersionDB`
-  - 策略版本数据库模型
-- `ExperimentRecordDB`
-  - 实验记录数据库模型
-- `HealthMetricsDB`
-  - 健康指标数据库模型
-- `DriftReportDB`
-  - 漂移报告数据库模型
-- `AlertThresholdDB`
-  - 告警阈值数据库模型
-- `AlertPayloadDB`
-  - 告警记录数据库模型
-- `IncidentRecordDB`
-  - 事件记录数据库模型
-- `DecisionWorkspaceDB`
-  - 决策工作区数据库模型
-- `AnalystDecisionDB`
-  - 分析师决策数据库模型
-- `DecisionAuditDB`
-  - 决策审计数据库模型
-- `PostMortemRecordDB`
-  - 决策复盘数据库模型
-- `OutcomeRecordDB`
-  - Trade outcome record for outcome journal
-- `AssetSnapshotModel`
-  - Asset analysis snapshot persistent model
-  - methods: from_contract, to_contract
-- `StockPriceData`
-  - 股票历史价格数据（本地真实数据存储）
-- `DocumentV1DB`
-  - v1 统一文档表.
-  - methods: from_contract, to_contract
-- `DocumentChunkV1DB`
-  - 文档分块表.
-  - methods: from_contract, to_contract
-- `DocumentTagV1DB`
-  - 文档标签表.
-  - methods: from_contract, to_contract
-- `DocumentSummaryV1DB`
-  - 文档摘要表.
-  - methods: from_contract, to_contract
-- `EntityMentionV1DB`
-  - 实体提及表.
-  - methods: from_contract, to_contract
-- `DocumentEventV1DB`
-  - 文档事件表 - 与现有 canonical_event 集成.
-  - methods: from_contract, to_contract
-- `CrawlRunV1DB`
-  - 抓取运行记录表.
-  - methods: from_contract, to_contract
-- `SourceCursorV1DB`
-  - 来源游标表 - 用于增量抓取.
-  - methods: from_contract, to_contract
-- `ReportRunV1DB`
-  - 报告运行记录表.
-  - methods: from_contract, to_contract
-- `ResearchRunDB`
-  - Persistent source of truth for an evidence-first research execution.
-- `ResearchTaskDB`
-  - Durable task snapshot for a ResearchRun graph execution.
-- `ResearchArtifactDB`
-  - Immutable materialized output of a research stage.
-- `ResearchClaimDB`
-  - Claim-to-evidence association created by a ResearchRun.
-- `ResearchQualityGateDB`
-  - Latest quality-gate evaluation for a ResearchRun.
-- `RuntimeWorkflowRunDB`
-  - Durable v2 workflow plan and execution state, independent of a runtime SDK.
-- `RuntimeWorkflowStepDB`
-  - Latest durable state for an individual workflow step.
-- `RuntimeEventDB`
-  - Append-only event ledger used to resume SSE clients.
-- `RuntimeEvidenceDB`
-  - Evidence ledger for runtime-neutral workflow executions.
-- `RuntimeArtifactDB`
-  - Immutable v2 artifacts.  New revisions receive a distinct content hash.
-- `FinGPTSessionIndexDB`
-  - Governance index for a DSH session; conversation bodies remain in DSH.
-- `FinGPTTaskDB`
-  - AlphaFoundry-owned FinGPT task state; never stores complete chat messages.
-- `FinGPTSyncEventDB`
-  - Idempotent, sanitised DSH event index -- never a chat transcript.
-- `FinGPTEvidenceReferenceDB`
-  - External and captured evidence references attached to a FinGPT task.
-- `FinGPTArtifactLinkDB`
-  - Pointers to immutable AlphaFoundry artifacts, not copied render payloads.
-- `PDFArtifactV1DB`
-  - PDF 制品表 - 存储下载的 PDF 文件元数据.
-- `PDFConversionV1DB`
-  - PDF 转换结果表 - 存储 PDF 转换为 Markdown 或文本的结果.
-- `CrawlStateV1DB`
-  - 爬虫状态表 - 持久化存储爬虫状态、水位线、去重信息.
-- `ProcessedItemV1DB`
-  - 已处理项目表 - 用于去重，支持快速检查项目是否已处理.
-- `StockMasterDB`
-  - 股票基础信息表
-- `StockDailyBarDB`
-  - 日行情表
-- `StockQuoteSnapshotDB`
-  - 实时行情快照表
-- `StockFinancialMetricDB`
-  - 财务指标表
-- `StockValuationDB`
-  - 估值指标表
-- `StockShareholderDB`
-  - 股东信息表
-- `IndexProviderDB`
-  - 指数发布方表
-- `IndexMasterDB`
-  - 指数主数据表
-- `IndexComponentSnapshotDB`
-  - 指数成分权重快照表
-- `ETFMasterDB`
-  - ETF 主数据表
-- `IndexETFLinkDB`
-  - 指数与 ETF 跟踪关系表
-- `ETFDailyMetricDB`
-  - ETF 日度规模与资金流指标表
-- `ETLRunDB`
-  - ETL 运行记录表
-- `WindConsensusEstimateDB`
-  - Wind 一致预期数据
-- `WindMarginTradingDB`
-  - Wind 融资融券数据
-- `WindBlockTradeDB`
-  - Wind 龙虎榜数据
-- `WindDailyBarDB`
-  - Wind 日行情数据（含 Wind 独家字段：adj_close, adj_factor, vwap）
-- `FactorDefinitionDB`
-  - 因子元数据定义
-- `FactorValueDB`
-  - 点时因子观察值
-- `FactorEvaluationDB`
-  - 因子评估指标
-- `DynamicFactorWeightDB`
-  - 动态因子权重快照
-- `AssetRegistryDB`
-  - Canonical identity that maps to existing asset fact tables.
-- `AssetIdentifierDB`
-  - Time-bounded vendor or market code for a canonical asset.
-- `ThemeObservationDB`
-  - Only persisted fact table shared by every Research Pack.
-- `ScheduledJobDB`
-  - PostgreSQL-coordinated single-flight scheduled work.
-- `DomainEventDB`
-  - Durable event authority; in-process buses are delivery adapters only.
-- `ThemePackDB`
-  - Versioned manifest and validation result for a Research Pack.
-- `MarketHomeSnapshotDB`
-  - Immutable market-home section snapshot for historical reads.
-- `ResearchWorkspaceDB`
-  - Project-isolated home for research sessions, runs, and notes.
-- `ResearchSessionDB`
-  - Temporary or workspace-scoped persisted conversation.
-- `ResearchMessageDB`
-  - Idempotent message whose workspace scope is derived from its session.
-- `RuntimeProviderDB`
-  - Research runtime capability and health declaration without secrets.
-- `SkillDefinitionDB`
-  - Versioned persisted SkillManifest.
-- `AgentTeamDB`
-  - Supervisor-led Agent Team with persisted hard bounds.
-- `AgentScheduleDB`
-  - Team schedule delegating lease ownership to scheduled_job.
-- `ResearchNoteDB`
-  - Immutable revision with exactly one Claim or paragraph source shape.
-- `WatchlistDB`
-  - Named local-profile asset collection.
-- `WatchlistItemDB`
-  - Watchlist membership keyed by canonical asset identity.
-- `AlertRuleDB`
-  - Unit-aware deterministic alert rule for one canonical asset.
-- `AlertEventDB`
-  - Persisted false-to-true alert edge and lifecycle.
-- `NotificationDB`
-  - Authoritative in-app notification with optional desktop delivery state.
-
-Functions:
-- `utc_now`
-
-
-## `data_layer/repositories/pdf_artifact_repository.py`
-
-Module docstring:
-> PDF Artifact Repository — PDF 制品仓储
-
-Imports:
-- `core.observability`
-- `data_layer.repositories.models`
-- `datetime`
-- `sqlalchemy`
-- `sqlalchemy.orm`
-
-Functions:
-- `add_pdf_artifact`
-  - 添加 PDF 制品
-- `get_pdf_by_id`
-  - 通过 ID 获取 PDF
-- `get_pdf_by_doc_id`
-  - 通过文档 ID 获取 PDF
-- `get_pdf_by_hash`
-  - 通过哈希获取 PDF
-- `get_pdfs_by_source`
-  - 按来源获取 PDFs
-- `add_conversion`
-  - 添加转换记录
-- `update_conversion_status`
-  - 更新转换状态
-- `get_conversion_stats`
-  - 获取转换统计
-- `get_pending_conversions`
-  - 获取待处理的转换 — 查询 parse_status=pending 的 PDF 制品
-
-
-## `data_layer/repositories/runtime_workflow_repository.py`
-
-Module docstring:
-> PostgreSQL repository for the runtime-neutral v2 workflow ledger.
-
-Imports:
-- `__future__`
-- `core.contracts.runtime`
-- `data_layer.repositories.models`
-- `hashlib`
-- `json`
-- `sqlalchemy.orm`
-- `uuid`
-
-Classes:
-- `RuntimeWorkflowRepository`
-  - methods: __init__, create_run, get_run_or_raise, update_status, append_events, list_events, replace_evidence, append_result_artifact
-
-
-## `cron_jobs/auto_ingest_service.py`
-
-Module docstring:
-> 全自动数据抓取服务：定时自动抓取财联社、中国证券网、知丘研报、股票行情等真实数据
-
-Imports:
-- `apscheduler.schedulers.asyncio`
-- `asyncio`
-- `datetime`
-- `fake_useragent`
-- `logging`
-- `os`
-- `random`
-- `requests`
-- `sys`
-
-Functions:
-- `backend_endpoint`
-  - Return an Research Workbench API endpoint from the effective runtime URL.
-- `get_random_headers`
-  - 生成随机请求头，防爬
-- `fetch_with_retry`
-  - 带重试的请求，防爬
-- `_run_crawl`
-  - 在线程池中运行同步的 CrawlOrchestrator.crawl_source()
-- `ingest_all_sources`
-  - 抓取所有已注册的数据源（通过 CrawlOrchestrator）
-- `ingest_cls_data`
-  - 抓取所有已注册来源（兼容旧调用方）
-- `ingest_cnstock_data`
-  - 由 ingest_all_sources 覆盖，保留别名向后兼容
-- `ingest_zq_data`
-  - 由 ingest_all_sources 覆盖，保留别名向后兼容
-- `ingest_stock_master`
-  - 同步股票列表到 stock_master 表
-- `ingest_daily_bars`
-  - 同步日行情数据到 stock_daily_bar 表
-- `ingest_stock_snapshots`
-  - 生成资产快照（依赖 stock_master + stock_daily_bar 已有数据）
-- `health_check`
-  - 健康检查，确保服务正常运行
-- `run_scheduler`
-  - 启动定时任务调度器
-
-
 ## `scripts/add_event_type_column.py`
 
 Module docstring:
@@ -29993,47 +30256,6 @@ Functions:
 - `durable_receipt`
 - `execute_request`
   - Execute at most once; a durable UNKNOWN receipt permanently fences retries.
-- `main`
-
-
-## `scripts/backfill_from_objects.py`
-
-Module docstring:
-> Backfill source documents and factual layers from object storage artifacts.
-
-Imports:
-- `argparse`
-- `core.observability`
-- `core.settings`
-- `data_layer.repositories.base`
-- `data_layer.repositories.document_repository`
-- `data_layer.repositories.event_repository`
-- `data_layer.repositories.models`
-- `hashlib`
-- `ingestion.structured_event_ingestion`
-- `json`
-- `pathlib`
-- `sys`
-- `typing`
-
-Classes:
-- `BackfillReporter`
-  - Collect and report backfill statistics.
-  - methods: __init__, add_success, add_failure, add_extraction_result, print_summary
-
-Functions:
-- `compute_content_hash`
-  - Compute SHA-256 content hash for deduplication.
-- `generate_doc_id`
-  - Generate stable doc id from content hash.
-- `load_artifact`
-  - Load an artifact from storage. Supports:
-- `upsert_source_document`
-  - Upsert source document into database. Idempotent: existing document with
-- `generate_assertion_id`
-  - Generate deterministic assertion id for deduplication based on source doc and content
-- `run_extraction`
-  - Re-run extraction pipeline from restored source content.
 - `main`
 
 
@@ -30269,124 +30491,6 @@ Functions:
   - Main bootstrap flow.
 
 
-## `scripts/bootstrap_market_data.py`
-
-Module docstring:
-> bootstrap 脚本：填充初始结构化行情数据
-
-Imports:
-- `__future__`
-- `core.observability`
-- `core.settings`
-- `datetime`
-- `pathlib`
-- `sys`
-
-Functions:
-- `main`
-
-
-## `scripts/build_etf_gap_report_excel_wind.py`
-
-Module docstring:
-> Build Huaan ETF gap dataset through Excel Wind add-in.
-
-Imports:
-- `__future__`
-- `argparse`
-- `data_layer.adapters.wind.client`
-- `datetime`
-- `json`
-- `logging`
-- `math`
-- `openpyxl`
-- `pathlib`
-- `re`
-- `sys`
-- `time`
-- `typing`
-
-Functions:
-- `_setup_logging`
-- `_as_text`
-- `_as_float`
-- `_jsonable`
-- `_excel_serial_to_date`
-- `_five_year_start`
-- `_is_loading`
-- `_is_error`
-- `read_etf_rows`
-- `_wind_result_to_value`
-- `normalize_wind_index_code`
-  - Return a valid Wind index code and status.
-- `is_pe_fetch_eligible`
-  - Limit WSD PE pulls to A-share/China equity index namespaces.
-- `_cache_is_reusable`
-- `fetch_wss_batch`
-- `_get_formula_sheet`
-- `fetch_wsd_weekly_pe`
-- `summarize_pe`
-- `build_dataset`
-- `_parse_args`
-- `main`
-
-
-## `scripts/build_wind_index_catalog.py`
-
-Module docstring:
-> Build a local Wind index catalog through Wind Excel formulas.
-
-Imports:
-- `__future__`
-- `argparse`
-- `data_layer.adapters.wind`
-- `pathlib`
-- `services.wind_index_catalog`
-- `sys`
-
-Functions:
-- `_is_valid_name`
-- `_family_for_code`
-- `discover_entries`
-- `merge_entries`
-- `main`
-
-
-## `scripts/build_wind_realtime_workbook.py`
-
-Module docstring:
-> Build the local Wind realtime workbook from the versioned index catalog.
-
-Imports:
-- `__future__`
-- `argparse`
-- `core.observability`
-- `pathlib`
-- `services.wind_index_catalog`
-- `services.wind_realtime_workbook`
-- `sys`
-
-Functions:
-- `build_parser`
-- `main`
-
-
-## `scripts/check_db_data.py`
-
-Module docstring:
-> 检查数据库中的数据量
-
-Imports:
-- `data_layer.repositories.base`
-- `data_layer.repositories.models`
-- `pathlib`
-- `sys`
-
-Functions:
-- `check_data`
-  - 检查数据库中的数据
-
-
 ## `scripts/check_dependency_hygiene.py`
 
 Module docstring:
@@ -30485,21 +30589,6 @@ Functions:
 - `_iter_rule_files`
 - `check_layer_boundaries`
   - Run all hard-deny and ratchet layer rules against `project_root`.
-- `main`
-
-
-## `scripts/check_market_data_schema.py`
-
-Module docstring:
-> 验证结构化行情数据表是否存在
-
-Imports:
-- `data_layer.repositories.base`
-- `pathlib`
-- `sqlalchemy`
-- `sys`
-
-Functions:
 - `main`
 
 
@@ -30619,33 +30708,6 @@ Functions:
 - `main`
 
 
-## `scripts/crawl_full_data.py`
-
-Module docstring:
-> 全量数据爬取脚本
-
-Imports:
-- `core.observability`
-- `json`
-- `os`
-- `sys`
-- `time`
-
-Functions:
-- `save_envelopes`
-  - 保存 envelopes 到 JSON 文件
-- `crawl_cls`
-  - 爬取 CLS 近30天数据
-- `crawl_zq_reports`
-  - 爬取 ZQ 全量研报（多关键词覆盖）
-- `crawl_zq_news`
-  - 爬取 ZQ 公众号
-- `crawl_zq_meetings`
-  - 爬取 ZQ 会议纪要
-- `main`
-  - 主入口
-
-
 ## `scripts/daemonize.py`
 
 Module docstring:
@@ -30664,72 +30726,6 @@ Functions:
 - `parse_args`
 - `child_main`
 - `main`
-
-
-## `scripts/debug_api.py`
-
-Module docstring:
-> 调试资产分析API
-
-Imports:
-- `asyncio`
-- `data_layer.coordinator.multi_source_coordinator`
-- `datetime`
-- `json`
-- `pathlib`
-- `services`
-- `sys`
-
-Functions:
-- `test_analysis_card`
-  - 测试生成分析卡片
-- `main`
-  - 主函数
-
-
-## `scripts/debug_wind_formulas.py`
-
-Module docstring:
-> 测试 per-field range 公式 — 每字段独立列溢位
-
-Imports:
-- `data_layer.adapters.wind.client`
-- `datetime`
-- `string`
-- `time`
-
-Functions:
-- `to_num`
-- `col_name`
-
-
-## `scripts/demo_closed_loop.py`
-
-Module docstring:
-> 最小可行闭环演示脚本
-
-Imports:
-- `core.observability`
-- `data_layer.repositories.base`
-- `data_layer.repositories.models`
-- `pathlib`
-- `services.closed_loop_service`
-- `sqlalchemy`
-- `sys`
-
-Functions:
-- `print_divider`
-  - 打印分隔线
-- `check_current_state`
-  - 检查当前数据库状态
-- `run_closed_loop`
-  - 运行完整闭环
-- `print_summary`
-  - 打印闭环摘要
-- `query_new_data`
-  - 查询新生成的数据
-- `main`
-  - 主函数
 
 
 ## `scripts/dev_preview.py`
@@ -30842,31 +30838,6 @@ Functions:
 - `main`
 
 
-## `scripts/diag_zq_login.py`
-
-Module docstring:
-> 知丘账号登录诊断脚本（一次性运维工具）。
-
-Imports:
-- `__future__`
-- `data_layer.crawlers.zq.zhiqiu.account_manager`
-- `data_layer.crawlers.zq.zhiqiu.client`
-- `datetime`
-- `json`
-- `logging`
-- `pathlib`
-- `sys`
-- `traceback`
-- `typing`
-
-Functions:
-- `load_accounts`
-  - 复用 AccountManager 的环境变量账号加载逻辑。
-- `diagnose_one`
-  - 对单个账号分步诊断登录。
-- `main`
-
-
 ## `scripts/documentation_center.py`
 
 Module docstring:
@@ -30954,66 +30925,6 @@ Functions:
 - `inline`
 - `slug`
 - `render`
-
-
-## `scripts/e2e_phase2_facts_store.py`
-
-Module docstring:
-> 第二阶段 2.1+2.2 端到端 DB 验证（一次性脚本，验证后清理）.
-
-Imports:
-- `core.contracts`
-- `core.contracts.documents_v1`
-- `core.services.source_grader`
-- `data_layer.repositories.base`
-- `data_layer.repositories.models`
-- `datetime`
-- `sys`
-- `uuid`
-
-Functions:
-- `main`
-
-
-## `scripts/enrich_events.py`
-
-Module docstring:
-> 补充事件的 subject_ids，让它们能生成信号
-
-Imports:
-- `data_layer.repositories.base`
-- `data_layer.repositories.models`
-- `pathlib`
-- `sys`
-
-Functions:
-- `main`
-  - 补充事件数据
-
-
-## `scripts/example_dual_source.py`
-
-Module docstring:
-> Research Workbench 双源数据系统使用示例
-
-Imports:
-- `datetime`
-- `pathlib`
-- `sys`
-
-Functions:
-- `example_basic_usage`
-  - 基本使用示例
-- `example_time_window`
-  - 时间窗口策略示例
-- `example_dual_validation`
-  - 双源校验示例
-- `example_adjustment_flags`
-  - 复权标志示例
-- `example_audit_log`
-  - 审计日志示例
-- `main`
-  - 运行示例
 
 
 ## `scripts/feishu_personal_bot.py`
@@ -31129,39 +31040,6 @@ Functions:
 - `main`
 
 
-## `scripts/fix_event_dates.py`
-
-Module docstring:
-> 修正事件时间为历史日期，这样 AKShare 能获取到价格数据
-
-Imports:
-- `data_layer.repositories.base`
-- `data_layer.repositories.models`
-- `datetime`
-- `pathlib`
-- `sys`
-
-Functions:
-- `main`
-  - 修正事件时间
-
-
-## `scripts/fix_event_subjects.py`
-
-Module docstring:
-> 修正事件的 subject_ids 为 AKShare 能获取的股票代码
-
-Imports:
-- `data_layer.repositories.base`
-- `data_layer.repositories.models`
-- `pathlib`
-- `sys`
-
-Functions:
-- `main`
-  - 修正事件数据
-
-
 ## `scripts/generate_datahub_tool_docs.py`
 
 Module docstring:
@@ -31211,22 +31089,6 @@ Functions:
 - `main`
 
 
-## `scripts/import_outcomes_to_memory.py`
-
-Module docstring:
-> Import existing outcomes to memory learning module.
-
-Imports:
-- `data_layer.repositories.base`
-- `json`
-- `memory_learning.contracts`
-- `memory_learning.journal`
-- `pathlib`
-- `sqlalchemy`
-- `sys`
-- `uuid`
-
-
 ## `scripts/import_real_data.py`
 
 Module docstring:
@@ -31255,44 +31117,6 @@ Functions:
   - Insert sample real events (from insert_real_data.py).
 - `main`
   - Main import process.
-
-
-## `scripts/init_db.py`
-
-Module docstring:
-> 初始化数据库
-
-Imports:
-- `data_layer.repositories.base`
-- `pathlib`
-- `sys`
-
-Functions:
-- `init_db`
-  - 初始化数据库
-
-
-## `scripts/init_price_data.py`
-
-Module docstring:
-> 初始化本地真实价格数据
-
-Imports:
-- `core.observability`
-- `data_layer.repositories.base`
-- `data_layer.repositories.models`
-- `datetime`
-- `pathlib`
-- `sys`
-- `typing`
-
-Classes:
-- `TrendConfig`
-
-Functions:
-- `generate_realistic_price_data`
-  - 生成真实的历史价格数据（基于实际市场波动模式）
-- `main`
 
 
 ## `scripts/merge_huaan_layout_with_native_charts.py`
@@ -31464,86 +31288,6 @@ Functions:
 - `main`
 
 
-## `scripts/prime_wind_realtime_workbook.py`
-
-Module docstring:
-> Prime Wind realtime workbook formulas through Excel.
-
-Imports:
-- `__future__`
-- `argparse`
-- `core.observability`
-- `pathlib`
-- `services.wind_realtime_workbook`
-
-Functions:
-- `_parse_args`
-- `main`
-
-
-## `scripts/prime_wind_workbook_remaining.py`
-
-Module docstring:
-> Prime remaining Wind formula rows that are still missing G-column data.
-
-Imports:
-- `dotenv`
-- `openpyxl`
-- `os`
-- `services.wind_realtime_workbook`
-- `sys`
-- `time`
-- `xlwings`
-
-
-## `scripts/re_extract_with_llm.py`
-
-Module docstring:
-> 重新提取脚本 - 用 LLM 替代 rule-based 提取断言和事件
-
-Imports:
-- `argparse`
-- `core.contracts`
-- `core.model_gateway.gateway`
-- `core.observability`
-- `data_layer.repositories.assertion_repository`
-- `data_layer.repositories.base`
-- `data_layer.repositories.event_repository`
-- `json`
-- `pathlib`
-- `services.ingest_service`
-- `sqlalchemy`
-- `sys`
-- `time`
-
-Functions:
-- `main`
-
-
-## `scripts/re_ingest_with_llm.py`
-
-Module docstring:
-> 重新导入+LLM提取脚本 - 从原始数据文件重新摄入，使用 LLM 提取断言和事件
-
-Imports:
-- `core.contracts`
-- `core.model_gateway.gateway`
-- `core.observability`
-- `data_layer.repositories.assertion_repository`
-- `data_layer.repositories.base`
-- `data_layer.repositories.event_repository`
-- `json`
-- `os`
-- `pathlib`
-- `services.ingest_service`
-- `sqlalchemy`
-- `sys`
-- `time`
-
-Functions:
-- `main`
-
-
 ## `scripts/rebuild_derived_state.py`
 
 Module docstring:
@@ -31698,22 +31442,6 @@ Functions:
 - `inspect`
 - `prepare`
 - `main`
-
-
-## `scripts/reset_demo.py`
-
-Module docstring:
-> 重置演示数据
-
-Imports:
-- `data_layer.repositories.base`
-- `pathlib`
-- `sqlalchemy`
-- `sys`
-
-Functions:
-- `main`
-  - 重置演示
 
 
 ## `scripts/restore_db.py`
@@ -32154,21 +31882,6 @@ Functions:
 - `main`
 
 
-## `scripts/seed_stock_master_static.py`
-
-Module docstring:
-> 用静态预定义列表填充 stock_master 表。
-
-Imports:
-- `__future__`
-- `core.observability`
-- `pathlib`
-- `sys`
-
-Functions:
-- `main`
-
-
 ## `scripts/select_ci_pytest_shard.py`
 
 Module docstring:
@@ -32191,22 +31904,6 @@ Functions:
 - `extract_ast_selectors`
 - `weighted_selectors`
 - `assign_shards_lpt`
-- `main`
-
-
-## `scripts/setup_price_cache.py`
-
-Module docstring:
-> 设置价格数据缓存
-
-Imports:
-- `core.observability`
-- `data_layer.adapters.hybrid_price_adapter`
-- `data_layer.repositories.base`
-- `pathlib`
-- `sys`
-
-Functions:
 - `main`
 
 
@@ -32377,41 +32074,6 @@ Functions:
   - Replace chart images in the Huaan Word template with native chart drawings.
 
 
-## `scripts/test_akshare.py`
-
-Module docstring:
-> 测试AKShare连接性
-
-Imports:
-- `asyncio`
-- `core.observability`
-- `data_layer.adapters.akshare_adapter`
-- `pathlib`
-- `sys`
-- `time`
-
-Functions:
-- `test_akshare_direct`
-  - 直接测试AKShare
-- `test_adapter`
-  - 测试AKShareAdapter
-- `test_multiple_stocks`
-  - 测试多个股票
-- `main`
-
-
-## `scripts/test_all_iterations.py`
-
-Module docstring:
-> Final test of all iterations together.
-
-Imports:
-- `app.api.main`
-- `fastapi.testclient`
-- `pathlib`
-- `sys`
-
-
 ## `scripts/test_artifact_retention.py`
 
 Module docstring:
@@ -32496,172 +32158,6 @@ Functions:
 - `retire_root`
 - `recover_interrupted`
 - `main`
-
-
-## `scripts/test_asset_analysis.py`
-
-Module docstring:
-> 资产分析端到端测试脚本
-
-Imports:
-- `core.contracts`
-- `core.observability`
-- `data_layer.repositories`
-- `data_layer.repositories.base`
-- `datetime`
-- `pathlib`
-- `reporting.projections`
-- `services`
-- `sys`
-
-Functions:
-- `init_database`
-  - 初始化数据库表
-- `test_asset_snapshot`
-  - 测试资产快照生成
-- `test_report_generation`
-  - 测试报告生成
-- `main`
-  - 主函数
-
-
-## `scripts/test_closed_loop_api.py`
-
-Module docstring:
-> Test the closed loop API
-
-Imports:
-- `app.api.main`
-- `fastapi.testclient`
-- `pathlib`
-- `sys`
-
-
-## `scripts/test_dashboard_data.py`
-
-Module docstring:
-> 测试 DashboardDataRepository 的功能
-
-Imports:
-- `data_layer.repositories.base`
-- `data_layer.repositories.dashboard_data`
-- `pathlib`
-- `sys`
-
-Functions:
-- `test_dashboard_repo`
-  - 测试 DashboardDataRepository
-
-
-## `scripts/test_dual_source.py`
-
-Module docstring:
-> 双源系统测试脚本
-
-Imports:
-- `core.observability`
-- `datetime`
-- `pathlib`
-- `sys`
-
-Functions:
-- `test_baostock_adapter`
-  - 测试 BaoStock 适配器
-- `test_akshare_adapter`
-  - 测试 AkShare 适配器
-- `test_time_window_strategy`
-  - 测试时间窗口策略
-- `test_dual_source_validator`
-  - 测试双源校验器
-- `test_adjustment_normalizer`
-  - 测试复权对齐器
-- `test_alert_manager`
-  - 测试告警管理器
-- `test_coordinator`
-  - 测试协调器（这个需要真实网络，可能失败）
-- `main`
-  - 运行所有测试
-
-
-## `scripts/test_dual_source_core.py`
-
-Module docstring:
-> 双源系统核心逻辑测试（不需要网络）
-
-Imports:
-- `core.observability`
-- `datetime`
-- `pathlib`
-- `sys`
-
-Functions:
-- `test_time_window_strategy`
-  - 测试时间窗口策略
-- `test_dual_source_validator`
-  - 测试双源校验器
-- `test_adjustment_normalizer`
-  - 测试复权对齐器
-- `test_alert_manager`
-  - 测试告警管理器
-- `test_audit_logger`
-  - 测试审计日志
-- `test_coordinator_init`
-  - 测试协调器初始化
-- `main`
-  - 运行所有测试
-
-
-## `scripts/test_fix.py`
-
-Module docstring:
-> 测试 DashboardService 修复
-
-Imports:
-- `data_layer.repositories.base`
-- `pathlib`
-- `services.dashboard_service`
-- `sys`
-
-Functions:
-- `test_dashboard_service`
-  - 测试 DashboardService 的修复
-
-
-## `scripts/test_memory_learning.py`
-
-Module docstring:
-> Test Memory & Learning module integration.
-
-Imports:
-- `app.api.main`
-- `fastapi.testclient`
-- `pathlib`
-- `services.closed_loop_service`
-- `sys`
-
-
-## `scripts/test_outcome_api.py`
-
-Module docstring:
-> Test outcome API endpoint directly to see the full error.
-
-Imports:
-- `app.api.main`
-- `fastapi.testclient`
-- `pathlib`
-- `sys`
-
-
-## `scripts/test_signal_lab.py`
-
-Module docstring:
-> Test Signal Lab API
-
-Imports:
-- `app.api.main`
-- `fastapi.testclient`
-- `pathlib`
-- `sys`
 
 
 ## `scripts/update_ci_pytest_weights.py`

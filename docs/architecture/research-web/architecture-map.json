@@ -307,7 +307,8 @@
         "app/research_web/analytics_splits.py",
         "app/research_web/strategy_experiment_access.py",
         "app/research_web/host_wiring.py",
-        "app/research_web/p3_platform/"
+        "app/research_web/p3_platform/",
+        "app/research_web/service_manager_parts/"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
@@ -1204,7 +1205,8 @@
       "id": "discovery",
       "sources": [
         "app/research_web/discovery/",
-        "app/research_web/research_insights.py"
+        "app/research_web/research_insights.py",
+        "app/research_web/insights_parts/"
       ],
       "documents": [
         "docs/research-web-discovery.md",
@@ -1359,7 +1361,8 @@
       "id": "strategy-validation",
       "sources": [
         "app/research_web/strategy_validation/",
-        "app/research_web/strategy_experiments.py"
+        "app/research_web/strategy_experiments.py",
+        "app/research_web/strategy_parts/"
       ],
       "documents": [
         "docs/research-web-strategy-validation.md",
@@ -3216,21 +3219,21 @@
     {
       "method": "GET",
       "path": "/",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/static_shell.py",
       "declaredPath": "/",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/.well-known/openid-configuration",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/.well-known/openid-configuration",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/account",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/static_shell.py",
       "declaredPath": "/account",
       "prefix": ""
     },
@@ -9101,7 +9104,7 @@
       "prefix": ""
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "DELETE",
       "path": "/api/research/{path:path}",
       "declaredPath": "/api/research/{path:path}",
@@ -9109,7 +9112,7 @@
       "condition": "mcp-enabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "GET",
       "path": "/api/research/{path:path}",
       "declaredPath": "/api/research/{path:path}",
@@ -9117,7 +9120,7 @@
       "condition": "mcp-enabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "HEAD",
       "path": "/api/research/{path:path}",
       "declaredPath": "/api/research/{path:path}",
@@ -9125,7 +9128,7 @@
       "condition": "mcp-enabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "PATCH",
       "path": "/api/research/{path:path}",
       "declaredPath": "/api/research/{path:path}",
@@ -9133,7 +9136,7 @@
       "condition": "mcp-enabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "POST",
       "path": "/api/research/{path:path}",
       "declaredPath": "/api/research/{path:path}",
@@ -9141,7 +9144,7 @@
       "condition": "mcp-enabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "PUT",
       "path": "/api/research/{path:path}",
       "declaredPath": "/api/research/{path:path}",
@@ -9151,224 +9154,224 @@
     {
       "method": "GET",
       "path": "/api/server/data-bridge/cjpy.whl",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/cjpy.whl",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/data-bridge/clear-cache",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/clear-cache",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/data-bridge/client-bundle",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/client-bundle",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/data-bridge/confirm",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/confirm",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/data-bridge/devices/{client_id}/disconnect",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/devices/{client_id}/disconnect",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/data-bridge/diagnose",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/diagnose",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/data-bridge/disconnect",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/disconnect",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/data-bridge/install.ps1",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/install.ps1",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/data-bridge/install.sh",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/install.sh",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/data-bridge/manifest",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/manifest",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/data-bridge/pick-directory",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/pick-directory",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/data-bridge/poll",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/poll",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/data-bridge/preferences",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/preferences",
       "prefix": ""
     },
     {
       "method": "PUT",
       "path": "/api/server/data-bridge/preferences",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/preferences",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/data-bridge/result",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/result",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/data-bridge/script",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/script",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/data-bridge/self-update",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/self-update",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/data-bridge/sources",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/sources",
       "prefix": ""
     },
     {
       "method": "DELETE",
       "path": "/api/server/data-bridge/sources/{source_id}/configuration",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/sources/{source_id}/configuration",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/data-bridge/sources/{source_id}/configuration",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/sources/{source_id}/configuration",
       "prefix": ""
     },
     {
       "method": "PUT",
       "path": "/api/server/data-bridge/sources/{source_id}/configuration",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/sources/{source_id}/configuration",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/data-bridge/sources/{source_id}/probe",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/sources/{source_id}/probe",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/data-bridge/status",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/data-bridge/status",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/discovery-tracking-status",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/discovery-tracking-status",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/discovery-tracking/control",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/discovery-tracking/control",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/fingpt/authorize",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/fingpt/authorize",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/fingpt/token",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/fingpt/token",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/fingpt/userinfo",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/fingpt/userinfo",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/fingpt/workspace",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/fingpt/workspace",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/health",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/health",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/internal/data-bridge/query",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/internal/data-bridge/query",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/internal/data-bridge/status",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/internal/data-bridge/status",
       "prefix": ""
     },
@@ -9382,98 +9385,98 @@
     {
       "method": "GET",
       "path": "/api/server/local-reports",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/local-reports",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/local-reports/file",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/local-reports/file",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/login",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/login",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/logout",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/logout",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/me",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/me",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/me/mcp-tokens",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/me/mcp-tokens",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/me/mcp-tokens",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/me/mcp-tokens",
       "prefix": ""
     },
     {
       "method": "DELETE",
       "path": "/api/server/me/mcp-tokens/{token_id}",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/me/mcp-tokens/{token_id}",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/me/password",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/me/password",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/me/sessions",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/me/sessions",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/me/sessions/revoke-others",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/me/sessions/revoke-others",
       "prefix": ""
     },
     {
       "method": "DELETE",
       "path": "/api/server/me/sessions/{session_id}",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/me/sessions/{session_id}",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/me/valuation/personal",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/me/valuation/personal",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/me/valuation/shared",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/data_bridge_routes.py",
       "declaredPath": "/api/server/me/valuation/shared",
       "prefix": ""
     },
@@ -9564,63 +9567,63 @@
     {
       "method": "GET",
       "path": "/api/server/security/alerts",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/security/alerts",
       "prefix": ""
     },
     {
       "method": "PUT",
       "path": "/api/server/security/alerts",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/security/alerts",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/security/alerts/test",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/security/alerts/test",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/security/overview",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/security/overview",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/security/unban-ip",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/security/unban-ip",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/security/unlock-account",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/security/unlock-account",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/shared-templates",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/team_routes.py",
       "declaredPath": "/api/server/shared-templates",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/shared-templates",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/team_routes.py",
       "declaredPath": "/api/server/shared-templates",
       "prefix": ""
     },
     {
       "method": "DELETE",
       "path": "/api/server/shared-templates/{template_id}",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/team_routes.py",
       "declaredPath": "/api/server/shared-templates/{template_id}",
       "prefix": ""
     },
@@ -9725,56 +9728,56 @@
     {
       "method": "GET",
       "path": "/api/server/team-reports",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/team_routes.py",
       "declaredPath": "/api/server/team-reports",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/team-reports",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/team_routes.py",
       "declaredPath": "/api/server/team-reports",
       "prefix": ""
     },
     {
       "method": "DELETE",
       "path": "/api/server/team-reports/{report_id}",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/team_routes.py",
       "declaredPath": "/api/server/team-reports/{report_id}",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/team-reports/{report_id}",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/team_routes.py",
       "declaredPath": "/api/server/team-reports/{report_id}",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/team-watchlists",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/team_routes.py",
       "declaredPath": "/api/server/team-watchlists",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/team-watchlists",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/team_routes.py",
       "declaredPath": "/api/server/team-watchlists",
       "prefix": ""
     },
     {
       "method": "DELETE",
       "path": "/api/server/team-watchlists/{pool_id}",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/team_routes.py",
       "declaredPath": "/api/server/team-watchlists/{pool_id}",
       "prefix": ""
     },
     {
       "method": "PATCH",
       "path": "/api/server/team-watchlists/{pool_id}",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/team_routes.py",
       "declaredPath": "/api/server/team-watchlists/{pool_id}",
       "prefix": ""
     },
@@ -9795,110 +9798,110 @@
     {
       "method": "GET",
       "path": "/api/server/users",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/users",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/users/batch",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users/batch",
       "prefix": ""
     },
     {
       "method": "DELETE",
       "path": "/api/server/users/{user_id}",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users/{user_id}",
       "prefix": ""
     },
     {
       "method": "PATCH",
       "path": "/api/server/users/{user_id}",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users/{user_id}",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/users/{user_id}/force-logout",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users/{user_id}/force-logout",
       "prefix": ""
     },
     {
       "method": "PATCH",
       "path": "/api/server/users/{user_id}/governance",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users/{user_id}/governance",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/users/{user_id}/hibernate",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users/{user_id}/hibernate",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/api/server/users/{user_id}/mcp-tokens",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users/{user_id}/mcp-tokens",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/users/{user_id}/mcp-tokens",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users/{user_id}/mcp-tokens",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/users/{user_id}/mcp-tokens/revoke-all",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users/{user_id}/mcp-tokens/revoke-all",
       "prefix": ""
     },
     {
       "method": "DELETE",
       "path": "/api/server/users/{user_id}/mcp-tokens/{token_id}",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users/{user_id}/mcp-tokens/{token_id}",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/users/{user_id}/password",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users/{user_id}/password",
       "prefix": ""
     },
     {
       "method": "POST",
       "path": "/api/server/users/{user_id}/stop",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/api/server/users/{user_id}/stop",
       "prefix": ""
     },
     {
       "method": "GET",
       "path": "/auth",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/static_shell.py",
       "declaredPath": "/auth",
       "prefix": ""
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "DELETE",
       "path": "/frameworks-embed/{path:path}",
       "declaredPath": "/frameworks-embed/{path:path}",
@@ -9906,7 +9909,7 @@
       "condition": "mcp-enabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "GET",
       "path": "/frameworks-embed/{path:path}",
       "declaredPath": "/frameworks-embed/{path:path}",
@@ -9914,7 +9917,7 @@
       "condition": "mcp-enabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "HEAD",
       "path": "/frameworks-embed/{path:path}",
       "declaredPath": "/frameworks-embed/{path:path}",
@@ -9922,7 +9925,7 @@
       "condition": "mcp-enabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "PATCH",
       "path": "/frameworks-embed/{path:path}",
       "declaredPath": "/frameworks-embed/{path:path}",
@@ -9930,7 +9933,7 @@
       "condition": "mcp-enabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "POST",
       "path": "/frameworks-embed/{path:path}",
       "declaredPath": "/frameworks-embed/{path:path}",
@@ -9938,7 +9941,7 @@
       "condition": "mcp-enabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "PUT",
       "path": "/frameworks-embed/{path:path}",
       "declaredPath": "/frameworks-embed/{path:path}",
@@ -9955,7 +9958,7 @@
     {
       "method": "GET",
       "path": "/mcp/harness",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/mcp/harness",
       "prefix": ""
     },
@@ -9969,7 +9972,7 @@
     {
       "method": "POST",
       "path": "/mcp/harness",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/mcp/harness",
       "prefix": ""
     },
@@ -9990,7 +9993,7 @@
     {
       "method": "GET",
       "path": "/robots.txt",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/auth_admin_routes.py",
       "declaredPath": "/robots.txt",
       "prefix": ""
     },
@@ -10004,12 +10007,12 @@
     {
       "method": "GET",
       "path": "/static/shell-dist/{name:path}",
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/static_shell.py",
       "declaredPath": "/static/shell-dist/{name:path}",
       "prefix": ""
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "DELETE",
       "path": "/{path:path}",
       "declaredPath": "/{path:path}",
@@ -10017,7 +10020,7 @@
       "condition": "mcp-disabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "GET",
       "path": "/{path:path}",
       "declaredPath": "/{path:path}",
@@ -10025,7 +10028,7 @@
       "condition": "mcp-disabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "HEAD",
       "path": "/{path:path}",
       "declaredPath": "/{path:path}",
@@ -10033,7 +10036,7 @@
       "condition": "mcp-disabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "PATCH",
       "path": "/{path:path}",
       "declaredPath": "/{path:path}",
@@ -10041,7 +10044,7 @@
       "condition": "mcp-disabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "POST",
       "path": "/{path:path}",
       "declaredPath": "/{path:path}",
@@ -10049,7 +10052,7 @@
       "condition": "mcp-disabled"
     },
     {
-      "source": "app/research_web/multiuser/gateway.py",
+      "source": "app/research_web/multiuser/gateway_parts/proxy_routes.py",
       "method": "PUT",
       "path": "/{path:path}",
       "declaredPath": "/{path:path}",
