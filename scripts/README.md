@@ -15,11 +15,15 @@ Categorized reference of active automation, verification, build, governance, dat
 | `research_web_test_env.py` | Prepare a project-shared Python test environment without touching resident runtimes. |
 | `check_layer_boundaries.py` | AST-based architectural layer and dependency boundary gate. |
 | `check_dependency_hygiene.py` | AST-based dependency hygiene and overlap auditor. |
+| `check_dep_security_and_drift.py` | Zero-pydantic offline dependency security, hash integrity, and manifest drift auditor. |
+| `check_legacy_sunset_guard.py` | Zero-pydantic AST/static guard for legacy `core/` boundary leaks, ghost env flags, and UI sunset hygiene. |
 | `check_product_identity.py` | Fail when tracked product code leaks retired names or legacy command prefixes. |
 | `check_task_completion.py` | Verify code changes are paired with expected tests and documentation. |
 | `check_asset_vendor.mjs` | Verify vendored local chart distributions offline without network installs. |
 | `check_ui_route_integrity.mjs` | Zero-browser static guardrail for UI routes, shell chunks, and navigation parity. |
 | `check_ui_tokens.mjs` | Enforce CSS design-token compliance and debt ratchets (`app/research_web/ui/.token-debt.json`). |
+| `ui_perf_and_compat_smoke.mjs` | Static performance budget, chunk ceiling, and browser/runtime compatibility smoke gate for `shell-dist`. |
+| `platform_handoff_verify.py` | Zero-pydantic cross-platform handoff verifier (Windows/Linux/macOS locking, encoding, path & health checks). |
 | `contract_reuse.mjs` | Evaluate safe reuse of Web contract verification results across main-branch updates. |
 | `delivery_preflight.mjs` | Early read-only preflight feedback against `.agents/verification-policy.json`. |
 | `local_node_checks.mjs` | Run the Node test slice of a clean Git-bound verification plan. |
@@ -39,6 +43,7 @@ Categorized reference of active automation, verification, build, governance, dat
 | Script | Purpose |
 |---|---|
 | `setup_web.py` | Create, verify, and diagnose an isolated cross-platform Research Workbench Web environment. |
+| `deploy_prod.py` | Zero-pydantic production Docker/native deployment orchestrator with preflight, health verification, and rollback support. |
 | `dev_preview.py` | Isolated local Dev Preview (`18088`) supervisor, UI builder (`build-ui`), and ASGI wrapper. |
 | `dev_preview.sh` | Shell convenience wrapper for launching the local Dev Preview server. |
 | `daemonize.py` | Start a command in a detached POSIX session and record its PID. |
@@ -65,6 +70,7 @@ Categorized reference of active automation, verification, build, governance, dat
 | `documentation_markdown.py` | Minimal dependency-free Markdown-to-HTML converter for API manual samples. |
 | `generate_datahub_tool_docs.py` | Generate structured DataHub tool reference docs from manual pages. |
 | `generate_py_file_index.py` | Generate or verify (`--check`) `docs/generated/py_file_index.md`. |
+| `sync_all_contracts.py` | One-command contract syncer (`--sync`) and drift verifier (`--check`) covering documentation center, API atlas, Python file index, and layer boundaries. |
 | `context_bootstrap.py` | Fast, deterministic context-recovery CLI for AI coding sessions. |
 
 ## 4. Data Lake, Ingestion, Database & Report Tooling
@@ -72,6 +78,7 @@ Categorized reference of active automation, verification, build, governance, dat
 | Script | Purpose |
 |---|---|
 | `pit_lake_schedule.py` | Mac mini L0/L1/L2 multi-frequency PIT lake operations scheduler and `launchd` generator. |
+| `lake_hot_backup.py` | Online SQLite PIT data-lake hot backup utility with integrity verification and retention rotation. |
 | `backfill_qdii_etf_adjustments.py` | Backfill official share-split adjustment factors for QDII ETFs in the PIT SQLite lake. |
 | `run_official_index_structure_ingestion.py` | Run official CSI/CNI index constituent and structure ingestion. |
 | `run_wind_index_structure_probe.py` | Build, prime, and read the Wind index structure probe workbook. |

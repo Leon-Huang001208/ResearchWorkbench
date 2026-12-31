@@ -186,11 +186,11 @@ test('local settings forwards busy state to the environment probe action', () =>
 test('settings navigation and responsive CSS keep desktop rail and 44px mobile tabs', async () => {
   const { readFile } = await import('node:fs/promises');
   const css = await readFile(new URL('../../app/research_web/ui/appearance.css', import.meta.url), 'utf8');
-  assert.match(css, /\.settings-layout\s*\{[^}]*grid-template-columns:\s*200px minmax\(0, 1fr\)/);
-  assert.match(css, /@media \(max-width:\s*760px\)[\s\S]*?\.settings-navigation\s*\{[^}]*display:\s*flex/);
-  assert.match(css, /\.settings-navigation-link\s*\{[^}]*min-height:\s*44px/);
-  assert.match(css, /\.local-diagnosis-action \.button\s*\{[^}]*min-height:\s*44px/);
-  assert.match(css, /@media \(max-width:\s*860px\)[\s\S]*?\.local-check-row\s*\{[^}]*grid-template-columns:\s*1fr/);
+  assert.match(css, /\.settings-layout\s*\{[^}]*grid-template-columns:\s*12\.5rem minmax\(0, 1fr\)/);
+  assert.match(css, /@media \(max-width:\s*47\.5rem\)[\s\S]*?\.settings-navigation\s*\{[^}]*display:\s*flex/);
+  assert.match(css, /\.settings-navigation-link\s*\{[^}]*min-height:\s*2\.75rem/);
+  assert.match(css, /\.local-diagnosis-action \.button\s*\{[^}]*min-height:\s*2\.75rem/);
+  assert.match(css, /@media \(max-width:\s*53\.75rem\)[\s\S]*?\.local-check-row\s*\{[^}]*grid-template-columns:\s*1fr/);
   assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)/);
 });
 

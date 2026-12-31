@@ -664,3 +664,5 @@ AlphaDesk 收到 Host 固定且已验证的能力资源。原目录批准、资�
 > **2026-12-25 V3-M1 去内置化**：能力目录移除内置 DSH 提交号绑定，保留全量 DataHub 工具与外置 Harness 能力契约。
 
 > **2026-12-31 Swarm Wave 4**：将 `capabilities/catalog.py` 拆分为 `capabilities/catalog_parts/` 子模块（保留原 `CapabilityCatalog` 公开门面与夹具克隆契约），不改变能力审批、原生投影或插件沙箱安全边界。
+
+> **2026-12-31 Swarm Wave 5**：将 `capabilities/seeds.py` 拆分为 `capabilities/seed_parts/` 子模块（主入口降至 388L，保持既有 179 项内置能力种子定义与审批/沙箱边界不变）。

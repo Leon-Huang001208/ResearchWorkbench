@@ -1700,3 +1700,341 @@ def test_wave3_real_duckdb_incremental_export_and_local_store_accel_parity(
                 "ps_ttm_xsec_pct",
             ):
                 assert val_dk[sym][fld] == pytest.approx(val_sq[sym][fld], abs=1e-2)
+
+
+# ---------------------------------------------------------------------------
+# Wave 5 Track D: Multi-Table EXPLAIN Zero-SCAN, DuckDB F9/Screening Parity & Hot Backup
+# ---------------------------------------------------------------------------
+
+
+def test_wave5_all_six_core_lake_tables_explain_query_plan_zero_scan(tmp_path: Path) -> None:
+    """Offline EXPLAIN QUERY PLAN regression on real Option-A schema: SEARCH ... USING across 6 core tables."""
+    db_path = tmp_path / "lake" / "research.sqlite3"
+    kdb_path = tmp_path / "knowledge" / "knowledge.sqlite3"
+    ls.ensure_databases(db_path=db_path, knowledge_path=kdb_path)
+
+    with ls.connect_research(db_path=db_path, readonly=False) as conn:
+        asset_variants = [
+            ("stock", "SH", "core"),
+            ("stock", "SZ", "growth"),
+            ("etf", "SH", "etf_broad"),
+            ("etf", "SZ", "etf_sector"),
+            ("index", "CSI", "benchmark"),
+            ("bond", "SH", "cb"),
+        ]
+        index_codes = ("000300.SH", "000905.SH", "000852.SH", "399006.SZ", "801010.SI")
+        for i in range(1, 31):
+            sym = f"600{i:03d}.SH"
+            d = f"2026-03-{(i % 20) + 1:02d}"
+            atype, exch, tag = asset_variants[(i - 1) % len(asset_variants)]
+            idx_code = index_codes[(i - 1) % len(index_codes)]
+            conn.execute(
+                """
+                INSERT INTO dim_assets
+                (symbol, code, name, asset_type, exchange, board_type, tag, as_of_date, source)
+                VALUES (?, ?, ?, ?, ?, 'MAIN', ?, ?, 'test')
+                """,
+                (sym, f"600{i:03d}", f"Asset{i}", atype, exch, tag, d),
+            )
+            conn.execute(
+                """
+                INSERT INTO bars_daily_raw
+                (symbol, trade_date, asset_type, open, high, low, close, available_at, pit_basis, source)
+                VALUES (?, ?, ?, 10.0, 11.0, 9.5, 10.5, ?, 'vendor_native', 'test')
+                """,
+                (sym, d, atype, d),
+            )
+            conn.execute(
+                """
+                INSERT INTO financial_records_pit
+                (symbol, business_date, available_at, pit_basis, report_type, metric_key, roe_avg, source)
+                VALUES (?, '2025-12-31', '2026-03-20', 'official_release', 'profit', 'summary', 0.18, 'test')
+                """,
+                (sym,),
+            )
+            conn.execute(
+                """
+                INSERT INTO fund_records_pit
+                (symbol, business_date, available_at, pit_basis, record_type, item_key, unit_nav, source)
+                VALUES (?, ?, ?, 'official_release', 'nav', 'default', 1.25, 'test')
+                """,
+                (f"510{i:03d}.SH", d, d),
+            )
+            conn.execute(
+                """
+                INSERT INTO fund_records_pit
+                (symbol, business_date, available_at, pit_basis, record_type, item_key, unit_nav, source)
+                VALUES (?, ?, ?, 'official_release', 'holdings', '600519.SH', 0.08, 'test')
+                """,
+                (f"510{i:03d}.SH", d, d),
+            )
+            conn.execute(
+                """
+                INSERT INTO holders_events_pit
+                (symbol, business_date, available_at, pit_basis, record_type, holder_name, holder_count, source)
+                VALUES (?, '2025-12-31', '2026-03-20', 'official_release', 'holder_count', '__ALL__', 50000, 'test')
+                """,
+                (sym,),
+            )
+            conn.execute(
+                """
+                INSERT INTO industry_membership_pit
+                (index_code, symbol, effective_from, business_date, available_at, pit_basis, weight, source)
+                VALUES (?, ?, '2025-01-01', ?, ?, 'official_release', 0.04, 'test')
+                """,
+                (idx_code, sym, d, d),
+            )
+        conn.execute("ANALYZE")
+
+    with ls.connect_research(db_path=db_path, readonly=True) as conn:
+        checks = [
+            (
+                "bars_daily_raw",
+                "SELECT symbol, trade_date, close FROM bars_daily_raw WHERE symbol = ? AND trade_date >= ?",
+                ("600001.SH", "2026-03-01"),
+            ),
+            (
+                "bars_daily_raw",
+                "SELECT MAX(trade_date) FROM bars_daily_raw WHERE asset_type = ?",
+                ("stock",),
+            ),
+            (
+                "financial_records_pit",
+                "SELECT symbol, stat_date, roe_avg FROM financials_pit WHERE symbol = ? AND available_at <= ?",
+                ("600001.SH", "2026-03-25"),
+            ),
+            (
+                "dim_assets",
+                "SELECT symbol, name FROM dim_assets WHERE asset_type = ? AND exchange = ?",
+                ("stock", "SH"),
+            ),
+            (
+                "fund_records_pit",
+                (
+                    "SELECT symbol, business_date, unit_nav FROM fund_records_pit "
+                    "WHERE symbol = ? AND business_date >= ? AND record_type = 'nav'"
+                ),
+                ("510001.SH", "2026-03-01"),
+            ),
+            (
+                "fund_records_pit",
+                (
+                    "SELECT symbol, item_key, unit_nav FROM fund_records_pit "
+                    "WHERE symbol = ? AND business_date >= ? AND record_type = 'holdings'"
+                ),
+                ("510001.SH", "2026-03-01"),
+            ),
+            (
+                "holders_events_pit",
+                "SELECT symbol, holder_count FROM holders_events_pit WHERE symbol = ? AND available_at <= ?",
+                ("600001.SH", "2026-03-25"),
+            ),
+            (
+                "industry_membership_pit",
+                "SELECT symbol, weight FROM industry_membership_pit WHERE index_code = ?",
+                ("000300.SH",),
+            ),
+            (
+                "industry_membership_pit",
+                "SELECT index_code, weight FROM industry_membership_pit WHERE symbol = ? AND effective_from <= ?",
+                ("600001.SH", "2026-03-25"),
+            ),
+        ]
+        for table_name, sql, params in checks:
+            plan = "\n".join(
+                str(r[-1]) for r in conn.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()
+            )
+            assert f"SEARCH {table_name} USING" in plan, f"{table_name}: {plan}"
+            assert f"SCAN {table_name}" not in plan, f"{table_name}: {plan}"
+
+
+def test_wave5_real_duckdb_financials_pit_and_screening_exact_parity(tmp_path: Path) -> None:
+    """Real DuckDB 2.0.1 + PyArrow exact numeric parity test for F9 financials_pit & screening (zero-pydantic safe)."""
+    import importlib.util
+    import os
+
+    pytest.importorskip("duckdb")
+    pytest.importorskip("pyarrow")
+
+    accel_path = (
+        Path(__file__).resolve().parents[2]
+        / "app"
+        / "research_web"
+        / "local_store"
+        / "lake_reader"
+        / "duckdb_accel.py"
+    )
+    accel_spec = importlib.util.spec_from_file_location("_w5_local_duckdb_accel", accel_path)
+    assert accel_spec is not None and accel_spec.loader is not None
+    accel_mod = importlib.util.module_from_spec(accel_spec)
+    accel_spec.loader.exec_module(accel_mod)
+
+    lake_root = tmp_path / "real_w5_fin_lake"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    kdb_path = lake_root / "knowledge" / "knowledge.sqlite3"
+    ls.ensure_databases(db_path=db_path, knowledge_path=kdb_path)
+
+    with ls.connect_research(db_path=db_path, readonly=False) as conn:
+        conn.executemany(
+            """
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, pe_ttm, pb_mrq, ps_ttm,
+             pct_chg, turnover_rate_pct, available_at, pit_basis, source)
+            VALUES (?, ?, 'stock', 100.0, 102.0, 99.0, ?, ?, ?, ?, 1.2, 0.45, ?, 'vendor_native', 'baostock')
+            """,
+            [
+                ("600519.SH", "2026-03-20", 1500.0, 22.5, 7.1, 10.1, "2026-03-20"),
+                ("600519.SH", "2026-04-30", 1610.0, 25.0, 7.6, 10.6, "2026-04-30"),
+                ("601318.SH", "2026-04-30", 52.0, 8.8, 0.95, 0.78, "2026-04-30"),
+                ("300750.SZ", "2026-04-30", 230.0, 17.5, 4.1, 2.4, "2026-04-30"),
+            ],
+        )
+        conn.executemany(
+            """
+            INSERT INTO financial_records_pit
+            (symbol, business_date, available_at, pit_basis, report_type, metric_key,
+             roe_avg, net_profit, np_margin, gp_margin, eps_ttm, yoy_ni, yoy_equity,
+             cash_div_ps, source)
+            VALUES (?, ?, ?, 'official_release', 'profit', 'summary', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    "600519.SH",
+                    "2025-12-31",
+                    "2026-03-15",
+                    0.30,
+                    80000.0,
+                    0.50,
+                    0.91,
+                    63.0,
+                    0.14,
+                    0.11,
+                    30.0,
+                    "baostock",
+                ),
+                (
+                    "600519.SH",
+                    "2025-12-31",
+                    "2026-03-25",
+                    0.315,
+                    82000.0,
+                    0.51,
+                    0.92,
+                    65.25,
+                    0.155,
+                    0.12,
+                    31.0,
+                    "eastmoney_pit_cpd",
+                ),
+                (
+                    "600519.SH",
+                    "2026-03-31",
+                    "2026-04-28",
+                    0.325,
+                    24500.0,
+                    0.52,
+                    0.925,
+                    67.1,
+                    0.165,
+                    0.13,
+                    None,
+                    "eastmoney_pit_cpd",
+                ),
+                (
+                    "601318.SH",
+                    "2025-12-31",
+                    "2026-03-18",
+                    0.145,
+                    120000.0,
+                    0.12,
+                    0.25,
+                    6.8,
+                    0.08,
+                    0.06,
+                    2.5,
+                    "baostock",
+                ),
+                (
+                    "300750.SZ",
+                    "2025-12-31",
+                    "2026-03-16",
+                    0.245,
+                    50000.0,
+                    0.14,
+                    0.26,
+                    11.2,
+                    0.25,
+                    0.20,
+                    5.0,
+                    "baostock",
+                ),
+            ],
+        )
+        ls.refresh_data_catalog_stats(conn, tables=["bars_daily_raw", "financial_records_pit"])
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    edp.export_lake_to_parquet_and_duckdb(
+        db_path=db_path,
+        knowledge_path=kdb_path,
+        lake_root=lake_root,
+        tables=["bars_daily_raw", "financial_records_pit"],
+        hive_partition_bars=True,
+        incremental_dirty=True,
+    )
+
+    # Plant a 0-byte WAL with future mtime to prove 0-byte WAL safety
+    wal_path = Path(f"{db_path}-wal")
+    wal_path.write_bytes(b"")
+    future_ns = os.stat(db_path).st_mtime_ns + 10_000_000_000
+    os.utime(wal_path, ns=(future_ns, future_ns))
+
+    with ls.connect_research(db_path=db_path, readonly=True) as sconn:
+        fin_dk, eng_f_dk = accel_mod.query_financials_pit_accelerated(
+            db_path,
+            sconn,
+            symbols=["600519.SH", "601318.SH", "300750.SZ"],
+            report_types=["profit"],
+            as_of_date="2026-04-30",
+            use_duckdb=True,
+        )
+        fin_sq, eng_f_sq = accel_mod.query_financials_pit_accelerated(
+            db_path,
+            sconn,
+            symbols=["600519.SH", "601318.SH", "300750.SZ"],
+            report_types=["profit"],
+            as_of_date="2026-04-30",
+            use_duckdb=False,
+        )
+        assert eng_f_dk == "duckdb_parquet"
+        assert eng_f_sq == "sqlite_fallback"
+        assert list(fin_dk.keys()) == list(fin_sq.keys())
+        for sym in fin_sq:
+            dk_rows = [{k: v for k, v in r.items() if k != "engine"} for r in fin_dk[sym]]
+            sq_rows = [{k: v for k, v in r.items() if k != "engine"} for r in fin_sq[sym]]
+            assert dk_rows == sq_rows
+
+        scr_dk, eng_s_dk = accel_mod.screen_pit_symbols_accelerated(
+            db_path,
+            sconn,
+            symbols=["600519.SH", "601318.SH", "300750.SZ"],
+            as_of_date="2026-04-30",
+            min_roe_avg=0.14,
+            max_pe_ttm=26.0,
+            use_duckdb=True,
+        )
+        scr_sq, eng_s_sq = accel_mod.screen_pit_symbols_accelerated(
+            db_path,
+            sconn,
+            symbols=["600519.SH", "601318.SH", "300750.SZ"],
+            as_of_date="2026-04-30",
+            min_roe_avg=0.14,
+            max_pe_ttm=26.0,
+            use_duckdb=False,
+        )
+        assert eng_s_dk == "duckdb_parquet"
+        assert eng_s_sq == "sqlite_fallback"
+        dk_norm = [{k: v for k, v in r.items() if k != "engine"} for r in scr_dk]
+        sq_norm = [{k: v for k, v in r.items() if k != "engine"} for r in scr_sq]
+        assert dk_norm == sq_norm
+        assert [r["symbol"] for r in dk_norm] == ["600519.SH", "300750.SZ", "601318.SH"]

@@ -256,3 +256,47 @@ def test_sse_keepalive_heartbeat_emits_ping_without_dropping_events(monkeypatch)
     assert frames.count(SSE_HEARTBEAT_FRAME) >= 2
     assert any("event: delta" in f and '"hello"' in f for f in frames)
     assert any("event: done" in f and '"completed"' in f for f in frames)
+
+
+def test_runtime_telemetry_endpoint_exposes_latencies_rss_lag_finops_and_deprecations():
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+
+    from app.research_web.main import create_app
+    from app.research_web.runtime_telemetry import apply_deprecation_headers
+
+    app = create_app()
+    telemetry = app.state.runtime_telemetry
+    telemetry.llm_ledger.record("ws-finops", "deepseek-chat", 2000, 1000, estimated_cost_usd=0.05)
+    apply_deprecation_headers(
+        JSONResponse({"ok": True}),
+        "2026-12-31",
+        successor_url="/api/research/v2/items",
+        route_key="GET /api/research/v1/items",
+        telemetry=telemetry,
+    )
+    client = TestClient(app)
+
+    # Hit a normal read route so route latency stats populate
+    reg = client.get("/api/research/data/registry")
+    assert reg.status_code == 200
+
+    resp = client.get("/api/research/runtime/telemetry")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["schema"] == "runtime-telemetry-v1"
+    assert isinstance(data["uptime_seconds"], (int, float))
+    assert data["memory"]["rss_bytes"] >= 0
+    assert data["memory"]["rss_mb"] >= 0.0
+    assert "event_loop_lag_ms" in data
+    assert "GET /api/research/data/registry" in data["routes"]
+    route_stats = data["routes"]["GET /api/research/data/registry"]
+    assert route_stats["count"] >= 1
+    assert {"p50_ms", "p95_ms", "max_ms"}.issubset(route_stats.keys())
+    assert data["deprecations"]["GET /api/research/v1/items"] == 1
+    assert data["llm_costs"]["total_calls"] == 1
+    assert data["llm_costs"]["workspaces"]["ws-finops"]["estimated_cost_usd"] == 0.05
+    # Verify zero secret keys leaked in telemetry payload
+    serialized = str(data).lower()
+    for secret_marker in ("api_key", "password", "secret", "token_value", "authorization"):
+        assert secret_marker not in serialized

@@ -383,3 +383,5 @@ FinGPT 的 web 检索范围同时约束 tabbit_tabs 附加与 tabbit_browser 调
 > **2026-12-25 V3-M1 去内置化**：移除 `vendor/dsh-tabbit/` 与 `launch_runtime.py`/`staged_runtime.py`/`runtime_auth.py` 内置 DSH Tabbit 挂载链。
 
 > **2026-12-31 Swarm Wave 3**：Wind 客户端由遗留目录迁入 `app/research_web/datahub/wind_client/`，本机集成模块仅更新内部导入路径，Tabbit 与 Wind 探测/授权边界保持不变。
+
+> **2026-12-31 Swarm Wave 5**：将 `local_integrations/verifiers.py` 拆分为 `local_integrations/verifier_parts/` 子模块并保留既有公开校验入口，Tabbit/Office/Wind 探测与授权边界保持不变。

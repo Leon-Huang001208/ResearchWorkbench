@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+策略研究（RSI Wave 11）在 `/api/research/research-drafts` 前缀下新增 8 条按会话身份严格隔离的接口（静态路由全部注册在 `/{draft_id}` 之前，避免 `"rsi"` 被误匹配为草稿编号）：`GET/POST /api/research/research-drafts/rsi/forecasts` 与 `POST /api/research/research-drafts/rsi/forecasts/{forecast_id}/settle`（追加式基本面预测与核销，重复核销返回 409）；`GET /api/research/research-drafts/rsi/evolution/summary`、`POST /api/research/research-drafts/rsi/evolution/distill`、`POST /api/research/research-drafts/rsi/evolution/components` 与 `PATCH /api/research/research-drafts/rsi/evolution/components/{component_id}`（L2 资产蒸馏/登记/生命周期流转与只读 L3 进展统计）；以及 100% 只读的 `GET /api/research/research-drafts/{draft_id}/rsi/prelive-readiness`（A03–A20 实盘前门禁与 JSON/Markdown 月度审计包）。
+
 普通会话查询、读取和冻结复核当前同步状态。停用同步返回 `409 knowledge_sync_disabled`，远端资料库撤权返回 `403 knowledge_library_access_revoked`。已停用的文档不能用旧回执读取或冻结，返回 `409 knowledge_document_not_ready`。
 
 `GET` 和 `PUT /api/research/projects/{project_id}/plan?mode=claw` 分别恢复和保存长期项目计划，模式也可取 `fingpt`。首次写入提供 `revision=0`、`goal` 和 `owner`。`GET /api/server/system/retention` 仅向管理员返回汇总，未配置清单时仅复用当前账号有效的配额用量估计，清单与候选容量为 null，缺少估计时返回 503。知识库冻结回执不含当前研究摘录，读取证据与下载原件分别复核授权。
@@ -150,6 +152,14 @@ HTTP、入站 MCP、CLI 和 DSH 共用十域 48 项规范业务工具。下段�
 `POST /api/research/internal/data/business-query` 新增 `InternalToolQuery`（按 `tool_name` + `arguments` 路由至 `DataHub.execute_tool` 并传递 `refresh`/`source`/`allow_fallback`/`purpose`/`quality`/`as_of` 覆盖），与公开 HTTP（`/api/research/data/tools*`）、入站 MCP（`/mcp`）及 `./rwb data` CLI 共用同一 7 域 52 工具契约；`NativeSearchActivity` 同步接纳规范检索工具（`web_search`、`search_research_reports`、`search_announcements`、`get_financial_news`、`get_stock_news`、`get_intel_feed`）及历史只读别名。`ResearchService` 与 `automation/service.py` 在新建/更新提交严格执行 `SELECTABLE`（拒绝新增旧 `datahub_*`），同时兼容已持久化会话、幂等重放与锁定 Automation 的只读延续；未新增公开 HTTP 路由，OpenAPI 保持 454 个操作。
 
 八个股市分析 Skill 由既有能力列表返回，研究消息仍使用现有 `capability_id` 和 `capability_version` 选择相应方法。
+
+## RSI 600-Question Batch A 路由家族（2026-12-31）
+
+`app/research_web/main_parts/routers.py` 新增挂接四组账号隔离 FastAPI 路由（均复用 `resolve_request_principal` 失败关闭 403、`Cache-Control: private, no-store` 与纯标准库 WAL SQLite，零新增第三方依赖）：`app/research_web/rsi_autopilot/routes.py`（`/api/research/rsi-autopilot/*`，8 项：总览、研究指令创建/详情/推进、IC 评审、人工裁决、急停、预算策略）；`app/research_web/rsi_today/routes.py`（`/api/research/rsi-today/*`，5 项：4 区指挥台聚合、独立待决登记与裁决、事件归并入库、中断断点保存与恢复）；`app/research_web/rsi_strategy_studio/routes.py`（`/api/research/rsi-studio/*`，9 项：策略五视图列表/创建/详情/双向补丁、因子库列表/创建/评估、ML Walk-Forward 基准、T-1 行业轮动回测）；`app/research_web/rsi_knowledge/routes.py`（`/api/research/rsi-knowledge/*`，18 项：总览、研报入库与分层晋升、方法谱系登记/关联/失效传播、实体与边管理/可逆合并/多跳冲击仿真、Obsidian 导出与待审批注队列）。全部 40 项接口与新增参数说明同步登记至 `api_parameter_docs.py`、`architecture-map.json` 与文档中心。
+
+## RSI 600-Question Batch B 路由家族（2026-12-31）
+
+`app/research_web/main_parts/routers.py` 继续挂接 Batch B 四组账号隔离 FastAPI 路由（共 41 项，均复用 `resolve_request_principal` 失败关闭 403、`Cache-Control: private, no-store` 与纯标准库 WAL SQLite）：`app/research_web/rsi_deep_research/routes.py`（`/api/research/rsi-deep/*`，7 项：总览、宏观四周期与本土化时钟分析、五类行业景气模板/档案、三表核平估值/隐含预期反推、重复与补充合同订单去重核查）；`app/research_web/rsi_portfolio/routes.py`（`/api/research/rsi-portfolio/*`，12 项：总览、模拟与个人只读账户建账/事件账本/快照/跨日缺口对账，严格 `live_execution_enabled=False`、多层穿透风控与最优减仓方案、机会池与强制反证不可变决策书、TWR/MWR 分层人机归因）；`app/research_web/rsi_personal_exam/routes.py`（`/api/research/rsi-personal/*`，20 项：总览、分层投资手册/硬红线豁免拦截/事前检查、可撤销长期记忆及派生传播清理、三池独立盲评考场/退库与成对盲评、个人投研流程模板创建/三阶干跑/分支局部对比）；`app/research_web/rsi_matrix/routes.py`（`/api/research/rsi-matrix/*`，2 项只读接口：`GET /audit` 八大支柱与 `mode=ro` SQLite 实时租户自检、`GET /questions` Q1–Q600 分页检索台账）。全部接口与新增参数说明同步登记至 `api_parameter_docs.py`、`architecture-map.json` 与文档中心。
 
 ## 常驻状态与网关健康解耦（2026-12-02）
 
@@ -1465,3 +1475,7 @@ Store 按账号在 `research_drafts` 下保存 `items` 和 `requests`。旧索�
 > **2026-12-31 Swarm Wave 3**：将 `multiuser/gateway.py` 拆分为 `multiuser/gateway_parts/` 子模块（路由清单 103 项 1:1 映射至各子模块），不新增、删减或变更任何公开或内部 HTTP 路由、鉴权或隔离边界。
 
 > **2026-12-31 Swarm Wave 4**：在 `multiuser/team_handoff_routes.py` 既有 `/api/server/team-handoff` 路由前缀下新增 5 项团队协作治理端点：`PUT /projects/{team_id}/{project_id}/roles/{user_id}`（项目角色管理）、`DELETE /projects/{team_id}/{project_id}/items/{kind}/{object_id}`（软删除）、`POST /projects/{team_id}/{project_id}/items/{kind}/{object_id}/restore`（恢复）、`GET /projects/{team_id}/{project_id}/deleted`（回收站列表）与 `GET /projects/{team_id}/{project_id}/audit`（审计日志）；同步接入请求追踪 ID、静态/API ETag/304 与 SSE 心跳（主 FastAPI OpenAPI 仍为 871 项操作，新增 5 项已同步至独立网关 API 清单与 Atlas）。
+
+> **2026-12-31 Swarm Wave 5 观测/BFF 路由与后端巨石拆解**：新增 3 项只读/观测接口（`GET /api/research/data/reliability`、`GET /api/research/runtime/telemetry`、`GET /api/research/assets/{symbol}/bootstrap`）并在本地湖数据集预览支持 `?format=columnar`；接线 ETag/304、SSE `Last-Event-ID` 重放与分级 429 限流；拆分 `calendar_parts/`、`pit_cockpit_parts/`、`report_workflows/{route_parts,office_parts}/`，新增 `ai_finops.py`、`product_analytics.py`、`decision_attribution.py`、`ai_native_copilot.py`、`domain_events.py`、`task_backpressure.py`、`llm_privacy_guard.py` 及 `multiuser/{share_links,sso_oauth}.py`（OpenAPI 操作数 871 → 874）。
+
+> **2026-12-31 Swarm Wave 6 平台引擎全量实时接线、多用户安全与十模块拆解**：(1) 将 `main.py` 拆入 `main_parts/`（降至 864L）并新增 11 项 `/api/research/platform/*` 平台引擎路由（`wave6_platform_routes.py`，涵盖 FinOps、产品漏斗分析、PIT 决策归因、AI Copilot、领域事件统计、背压状态与 LLM 脱敏预览，主 FastAPI OpenAPI 操作数 `875 → 886`，业务参数 `970`）；(2) 私网网关新增 14 项协作与安全路由（`auth_admin_routes.py` 6 项 SSO PKCE / 离职交接与审计日志、`team_routes.py` 8 项限时水印分享链接与 SSRF 校验团队通知），接线 `idor_guard.py` IDOR/409 并发守卫与严格 CSP；(3) 拆分 `mentions_parts/`、`mcp_bridge_parts/`、`draft_handoff_parts/`、`external_harness_parts/`、`akshare_parts/`、`zhiqiu_parts/`、`calendar_insights_parts/`、`hot_insights_parts/`、`docker_runtime_parts/`、`hot_manager_parts/`，新增 `static_delivery.py` 与 `deprecation_sunset.py`（RFC 8594 废弃注册表），不改变单进程/私网双入口鉴权与租户隔离边界。

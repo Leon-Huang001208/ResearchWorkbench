@@ -25,6 +25,7 @@ from .research_rsi import (
     service,
 )
 from .research_rsi import sources as material
+from .research_rsi import wave11_routes as wave11
 from .research_rsi.contracts import Command
 from .store import StoreError
 
@@ -34,6 +35,8 @@ DraftId = Annotated[str, Path(description="研究项目草稿编号")]
 UploadVersion = Annotated[str, Path(description="已上传原件的 SHA-256 版本")]
 GrantId = Annotated[str, Path(description="模型提取授权编号")]
 BindingId = Annotated[str, Path(description="月度数据源绑定编号")]
+ForecastId = Annotated[str, Path(description="预测追踪记录编号")]
+ComponentId = Annotated[str, Path(description="研究资产组件编号")]
 _BINDING_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,128}$")
 _PREVIEW_CSP = (
     "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
@@ -916,6 +919,144 @@ def backtest_compare(
         slippage_bps=body.slippage_bps,
         fill_price_basis=body.fill_price_basis,
         include_dividends=body.include_dividends,
+    )
+
+
+@router.get("/rsi/forecasts")
+def rsi_list_forecasts(
+    request: Request,
+    response: Response,
+    draft_id: Annotated[str | None, Query(max_length=128, description="按研究草稿编号筛选")] = None,
+    symbol: Annotated[str | None, Query(max_length=64, description="按标的代码筛选")] = None,
+    status: Annotated[
+        str | None,
+        Query(max_length=16, description="按预测状态筛选：all、open 或 settled"),
+    ] = None,
+    limit: Annotated[
+        int, Query(ge=1, le=500, description="返回预测记录条数上限（1–500，默认 100）")
+    ] = 100,
+):
+    drafts = _drafts(request, response)
+    return wave11.list_forecasts_adapter(
+        drafts,
+        draft_id=draft_id,
+        symbol=symbol,
+        status=status,
+        limit=limit,
+    )
+
+
+@router.post("/rsi/forecasts", status_code=201)
+def rsi_create_forecast(
+    request: Request,
+    response: Response,
+    body: wave11.ForecastCreateBody,
+):
+    drafts = _drafts(request, response)
+    return wave11.create_forecast_adapter(drafts, body)
+
+
+@router.post("/rsi/forecasts/{forecast_id}/settle")
+def rsi_settle_forecast(
+    request: Request,
+    response: Response,
+    forecast_id: ForecastId,
+    body: wave11.ForecastSettleBody,
+):
+    drafts = _drafts(request, response)
+    return wave11.settle_forecast_adapter(drafts, forecast_id, body)
+
+
+@router.get("/rsi/evolution/summary")
+def rsi_evolution_summary(
+    request: Request,
+    response: Response,
+    kind: Annotated[
+        str | None,
+        Query(
+            max_length=32,
+            description="按研究资产类型筛选：rule、factor、template_preset 或 risk_guard",
+        ),
+    ] = None,
+    lifecycle: Annotated[
+        str | None,
+        Query(
+            max_length=32,
+            description="按资产状态筛选：candidate、verified、adopted 或 retired",
+        ),
+    ] = None,
+    q: Annotated[
+        str | None, Query(max_length=200, description="按标题、摘要或标签关键词筛选")
+    ] = None,
+    months: Annotated[
+        int, Query(ge=1, le=24, description="纵向研究进展统计月数（1–24，默认 6）")
+    ] = 6,
+    limit: Annotated[
+        int, Query(ge=1, le=500, description="返回研究资产条数上限（1–500，默认 100）")
+    ] = 100,
+):
+    drafts = _drafts(request, response)
+    return wave11.evolution_summary_adapter(
+        drafts,
+        kind=kind,
+        lifecycle=lifecycle,
+        q=q,
+        months=months,
+        limit=limit,
+    )
+
+
+@router.post("/rsi/evolution/distill")
+def rsi_evolution_distill(
+    request: Request,
+    response: Response,
+    body: wave11.EvolutionDistillBody,
+):
+    drafts = _drafts(request, response)
+    return wave11.evolution_distill_adapter(drafts, body)
+
+
+@router.post("/rsi/evolution/components", status_code=201)
+def rsi_evolution_register_component(
+    request: Request,
+    response: Response,
+    body: wave11.EvolutionComponentCreateBody,
+):
+    drafts = _drafts(request, response)
+    return wave11.evolution_register_component_adapter(drafts, body)
+
+
+@router.patch("/rsi/evolution/components/{component_id}")
+def rsi_evolution_patch_component(
+    request: Request,
+    response: Response,
+    component_id: ComponentId,
+    body: wave11.EvolutionComponentPatchBody,
+):
+    drafts = _drafts(request, response)
+    return wave11.evolution_patch_component_adapter(drafts, component_id, body)
+
+
+@router.get("/{draft_id}/rsi/prelive-readiness")
+def rsi_prelive_readiness(
+    request: Request,
+    response: Response,
+    draft_id: DraftId,
+    min_months: Annotated[
+        int, Query(ge=1, le=60, description="实盘前最少连续月度模拟观察月数（1–60，默认 3）")
+    ] = 3,
+    account_id: Annotated[
+        str | None,
+        Query(max_length=128, description="可选账号上下文标识（服务端按会话身份严格隔离）"),
+    ] = None,
+):
+    del account_id
+    drafts = _drafts(request, response)
+    return wave11.prelive_readiness_adapter(
+        drafts,
+        draft_id,
+        min_months=min_months,
+        daily_host=getattr(request.app.state.research, "daily_host", None),
     )
 
 

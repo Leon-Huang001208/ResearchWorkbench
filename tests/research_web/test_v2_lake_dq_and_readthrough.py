@@ -3146,3 +3146,159 @@ def test_datahub_trailing_today_gap_and_storage_only_fallback_preserves_local_ro
     finally:
         asyncio.run(hub.close())
         reader.close()
+
+
+def test_w5_duckdb_accel_financials_pit_and_screening_sqlite_fallback(tmp_path: Path) -> None:
+    """Verify query_financials_pit_accelerated and screen_pit_symbols_accelerated PIT filtering & fallback."""
+    from app.research_web.local_store.lake_reader.duckdb_accel import (
+        query_financials_pit_accelerated,
+        screen_pit_symbols_accelerated,
+    )
+
+    lake_root = tmp_path / "w5_fin_accel_lake"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    kdb_path = lake_root / "knowledge" / "knowledge.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=kdb_path)
+
+    with connect_research(db_path=db_path, readonly=False) as conn:
+        conn.executemany(
+            """
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, pe_ttm, pb_mrq, ps_ttm,
+             pct_chg, turnover_rate_pct, available_at, pit_basis, source)
+            VALUES (?, ?, 'stock', 100, 102, 99, ?, ?, ?, ?, 1.0, 0.5, ?, 'vendor_native', 'baostock')
+            """,
+            [
+                ("600519.SH", "2026-03-20", 1500.0, 22.0, 7.0, 10.0, "2026-03-20"),
+                ("600519.SH", "2026-04-30", 1600.0, 25.0, 7.5, 10.5, "2026-04-30"),
+                ("601318.SH", "2026-03-20", 50.0, 8.5, 0.9, 0.7, "2026-03-20"),
+                ("601318.SH", "2026-04-30", 52.0, 9.0, 1.0, 0.8, "2026-04-30"),
+                ("300750.SZ", "2026-04-30", 220.0, 18.0, 4.2, 2.5, "2026-04-30"),
+            ],
+        )
+        conn.executemany(
+            """
+            INSERT INTO financial_records_pit
+            (symbol, business_date, available_at, pit_basis, report_type, metric_key,
+             roe_avg, net_profit, np_margin, gp_margin, eps_ttm, yoy_ni, yoy_equity,
+             cash_div_ps, source)
+            VALUES (?, ?, ?, 'official_release', 'profit', 'summary', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                # 600519.SH: two revisions for 2025-12-31 + a Q1 2026 disclosed on 2026-04-28
+                (
+                    "600519.SH",
+                    "2025-12-31",
+                    "2026-03-15",
+                    0.30,
+                    800e8,
+                    0.50,
+                    0.91,
+                    63.0,
+                    0.14,
+                    0.11,
+                    30.0,
+                    "baostock",
+                ),
+                (
+                    "600519.SH",
+                    "2025-12-31",
+                    "2026-03-25",
+                    0.31,
+                    820e8,
+                    0.51,
+                    0.92,
+                    65.0,
+                    0.15,
+                    0.12,
+                    31.0,
+                    "eastmoney_pit_cpd",
+                ),
+                (
+                    "600519.SH",
+                    "2026-03-31",
+                    "2026-04-28",
+                    0.32,
+                    240e8,
+                    0.52,
+                    0.92,
+                    67.0,
+                    0.16,
+                    0.13,
+                    None,
+                    "eastmoney_pit_cpd",
+                ),
+                # 601318.SH: lower ROE, low PE
+                (
+                    "601318.SH",
+                    "2025-12-31",
+                    "2026-03-18",
+                    0.14,
+                    1200e8,
+                    0.12,
+                    0.25,
+                    6.8,
+                    0.08,
+                    0.06,
+                    2.5,
+                    "baostock",
+                ),
+                # 300750.SZ: high ROE, high growth
+                (
+                    "300750.SZ",
+                    "2025-12-31",
+                    "2026-03-16",
+                    0.24,
+                    500e8,
+                    0.14,
+                    0.26,
+                    11.2,
+                    0.25,
+                    0.20,
+                    5.0,
+                    "baostock",
+                ),
+            ],
+        )
+
+    with connect_research(db_path=db_path, readonly=True) as conn:
+        # 1. Strict PIT cutoff at 2026-03-20 sees ONLY the 2026-03-15 revision (zero look-ahead!)
+        fin_pit, eng_pit = query_financials_pit_accelerated(
+            db_path,
+            conn,
+            symbols=["600519.SH"],
+            report_types=["profit"],
+            as_of_date="2026-03-20",
+            use_duckdb=False,
+        )
+        assert eng_pit == "sqlite_fallback"
+        assert len(fin_pit["600519.SH"]) == 1
+        assert fin_pit["600519.SH"][0]["business_date"] == "2025-12-31"
+        assert fin_pit["600519.SH"][0]["available_at"] == "2026-03-15"
+        assert fin_pit["600519.SH"][0]["roe_avg"] == pytest.approx(0.30)
+
+        # 2. Without cutoff, latest revision per (symbol, business_date, report_type) wins, ordered DESC
+        fin_all, _ = query_financials_pit_accelerated(
+            db_path,
+            conn,
+            symbols=["600519.SH", "601318.SH"],
+            use_duckdb=False,
+        )
+        assert [r["business_date"] for r in fin_all["600519.SH"]] == ["2026-03-31", "2025-12-31"]
+        assert fin_all["600519.SH"][1]["available_at"] == "2026-03-25"
+        assert fin_all["600519.SH"][1]["roe_avg"] == pytest.approx(0.31)
+
+        # 3. Multi-symbol PIT screening with ROE & PE filters
+        screened, eng_scr = screen_pit_symbols_accelerated(
+            db_path,
+            conn,
+            symbols=["600519.SH", "601318.SH", "300750.SZ"],
+            as_of_date="2026-04-30",
+            min_roe_avg=0.20,
+            max_pe_ttm=26.0,
+            use_duckdb=False,
+        )
+        assert eng_scr == "sqlite_fallback"
+        assert [r["symbol"] for r in screened] == ["600519.SH", "300750.SZ"]
+        assert screened[0]["roe_avg"] == pytest.approx(0.32)
+        assert screened[1]["roe_avg"] == pytest.approx(0.24)

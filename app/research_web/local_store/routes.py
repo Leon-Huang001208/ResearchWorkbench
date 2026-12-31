@@ -7,7 +7,7 @@ import copy
 import json
 import time
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
@@ -255,6 +255,7 @@ async def local_store_dataset_preview(
     dataset_id: str,
     request: Request,
     limit: int = Query(default=10),
+    response_format: Literal["records", "columnar"] = Query(default="records", alias="format"),
 ) -> Any:
     """Return a bounded read-only row preview for a `data_catalog`-whitelisted lake table."""
     clamped_limit = max(1, min(int(limit), 20))
@@ -279,6 +280,23 @@ async def local_store_dataset_preview(
         )
 
     if preview is not None:
+        if response_format == "columnar":
+            columns = list(preview.get("columns") or [])
+            raw_rows = preview.get("rows") or []
+            columnar_rows = [
+                [row.get(col) if isinstance(row, dict) else None for col in columns]
+                for row in raw_rows
+            ]
+            return {
+                "dataset_id": preview.get("dataset_id", dataset_id),
+                "columns": columns,
+                "column_types": dict(preview.get("column_types") or {}),
+                "rows": columnar_rows,
+                "total_count": int(preview.get("total_count") or 0),
+                "sampled_count": int(preview.get("sampled_count") or len(columnar_rows)),
+                "parquet_synced_at": preview.get("parquet_synced_at"),
+                "format": "columnar",
+            }
         return preview
 
     get_lake_ro = getattr(reader, "_get_lake_ro", None)

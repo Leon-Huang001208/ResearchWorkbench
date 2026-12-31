@@ -338,9 +338,46 @@ export function checkResearchArchitecture({projectRoot,changedFiles=[],base}) {
         /app\s*=\s*create_gateway\s*\(/.test(command) &&
         /uvicorn\.run\s*\(\s*app\s*,/.test(command)) mountedSources.add(gatewaySource);
   }
-  for (const match of mainCode.matchAll(/^from\s+\.(\w+(?:\.\w+)*)\s+import\s+router(?:\s+as\s+(\w+))?\s*$/gm)) {
+  for (const match of mainCode.matchAll(/^from\s+\.(\w+(?:\.\w+)*)\s+import\s+(?:router|private_router)(?:\s+as\s+(\w+))?\s*$/gm)) {
     const alias=match[2] || 'router';
     if (new RegExp(`app\\.include_router\\(\\s*${alias}\\s*\\)`).test(mainCode)) mountedSources.add(`app/research_web/${match[1].replaceAll('.','/')}.py`);
+  }
+  const mainPartsInit='app/research_web/main_parts/__init__.py';
+  if (researchFiles.includes(mainPartsInit)) {
+    const mainPartsInitCode=read(mainPartsInit)?.toString('utf8') || '';
+    const importedFromMainParts=new Set();
+    for (const block of mainCode.matchAll(/^from\s+\.main_parts\s+import\s+(?:\(([^)]*)\)|([^\n]+))/gm)) {
+      for (const sym of (block[1] || block[2] || '').split(',')) {
+        const clean=sym.trim().split(/\s+as\s+/)[0]?.trim();
+        if (clean) importedFromMainParts.add(clean);
+      }
+    }
+    const exportedMainParts=new Map();
+    for (const exp of mainPartsInitCode.matchAll(/^from\s+\.(\w+)\s+import\s+(?:\(([^)]*)\)|([^\n]+))/gm)) {
+      const modName=exp[1];
+      for (const sym of (exp[2] || exp[3] || '').split(',')) {
+        const clean=sym.trim().split(/\s+as\s+/)[0]?.trim();
+        if (clean) exportedMainParts.set(clean, modName);
+      }
+    }
+    if (importedFromMainParts.has('register_routers') && exportedMainParts.get('register_routers') === 'routers' && /\bregister_routers\(\s*app\b/.test(mainCode)) {
+      const routersCode=read('app/research_web/main_parts/routers.py')?.toString('utf8') || '';
+      for (const match of routersCode.matchAll(/^from\s+\.\.(\w+(?:\.\w+)*)\s+import\s+(?:router|private_router)(?:\s+as\s+(\w+))?\s*$/gm)) {
+        const alias=match[2] || 'router';
+        if (new RegExp(`app\\.include_router\\(\\s*${alias}\\s*\\)`).test(routersCode)) mountedSources.add(`app/research_web/${match[1].replaceAll('.','/')}.py`);
+      }
+    }
+    if (importedFromMainParts.has('register_resident_routes') && exportedMainParts.get('register_resident_routes') === 'resident' && /\bregister_resident_routes\(\s*app\s*\)/.test(mainCode)) {
+      mountedSources.add('app/research_web/main_parts/resident.py');
+    }
+  }
+  const mcpBridgeSource='app/research_web/fingpt_harness/mcp_bridge.py';
+  if (mountedSources.has(mcpBridgeSource)) {
+    const mcpBridgeCode=read(mcpBridgeSource)?.toString('utf8') || '';
+    if (/from\s+\.mcp_bridge_parts\.local_router\s+import\b[\s\S]*?\bcreate_local_mcp_harness_router\b/.test(mcpBridgeCode) &&
+        /\brouter\s*=\s*create_local_mcp_harness_router\s*\(/.test(mcpBridgeCode)) {
+      mountedSources.add('app/research_web/fingpt_harness/mcp_bridge_parts/local_router.py');
+    }
   }
   // Independently mounted private gateway routers use its package-relative imports.
   if (mountedSources.has(gatewaySource)) {

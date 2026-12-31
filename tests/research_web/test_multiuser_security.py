@@ -1536,3 +1536,46 @@ def test_gateway_x_request_id_propagation_and_tiered_sliding_window_limiter(tmp_
         assert sanitized != bad_id
         assert REQUEST_ID_PATTERN.fullmatch(sanitized)
         assert seen_upstream_ids[-1] == sanitized
+
+
+def test_gateway_boundary_middleware_enforces_tiered_rate_limit_with_429_and_retry_after(tmp_path):
+    from app.research_web.multiuser.security import TieredSlidingWindowLimiter
+
+    clock = _FakeClock(start=6000.0)
+    accounts = AccountStore(tmp_path / "accounts", clock=clock)
+    alice = accounts.create_user("alice", ALICE_PW, role="user")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"ok": True})
+
+    upstream = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    pool = _FakePool({alice.id: Backend("http://alice.local", "a" * 40)}, {alice.id: "a" * 40})
+    shield = GatewaySecurityShield(
+        SecurityConfig(trusted_proxies=frozenset({"testclient", "127.0.0.1"})),
+        clock=clock,
+    )
+    shield._tiered_limiter = TieredSlidingWindowLimiter(
+        {"auth": (10, 60.0), "export": (2, 60.0), "ai": (2, 60.0), "default": (20, 60.0)},
+        clock=clock,
+    )
+    app = create_gateway(accounts, pool, origin=ORIGIN, upstream=upstream, security_shield=shield)
+
+    with TestClient(app, base_url=ORIGIN) as client:
+        _login(client, "alice", ALICE_PW, ip="203.0.113.55")
+        hdr = {"X-Forwarded-For": "203.0.113.55"}
+
+        # First 2 export requests succeed; 3rd trips tiered sliding window -> 429 + Retry-After
+        assert client.get("/api/research/reports/1/export", headers=hdr).status_code == 200
+        assert client.get("/api/research/reports/1/export", headers=hdr).status_code == 200
+        blocked = client.get("/api/research/reports/1/export", headers=hdr)
+        assert blocked.status_code == 429
+        assert blocked.json()["error"]["code"] == "rate_limited"
+        retry_after = int(blocked.headers.get("retry-after", "0"))
+        assert 1 <= retry_after <= 60
+
+        # Same user on a different tier ("default") remains unaffected
+        assert client.get("/api/research/assets/list", headers=hdr).status_code == 200
+
+        # Sliding window expiry restores access cleanly
+        clock.advance(61.0)
+        assert client.get("/api/research/reports/1/export", headers=hdr).status_code == 200

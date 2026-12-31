@@ -923,3 +923,569 @@ def compute_valuation_percentile_cross_section(
         as_of_date=as_of_day,
         lookback_bars=eff_lookback,
     )
+
+
+# ---------------------------------------------------------------------------
+# 4. Accelerated F9 Financial PIT History & Multi-Symbol PIT Screening
+# ---------------------------------------------------------------------------
+
+_FIN_PIT_SELECT_COLS = (
+    "symbol, business_date, available_at, pit_basis, report_type, "
+    "roe_avg, net_profit, np_margin, gp_margin, eps_ttm, "
+    "yoy_ni, yoy_equity, cash_div_ps, forecast_type, "
+    "forecast_chg_up, forecast_chg_down, source"
+)
+
+_FIN_PIT_DEDUP_SQL = """
+WITH filtered AS (
+    SELECT
+        symbol,
+        business_date,
+        available_at,
+        pit_basis,
+        report_type,
+        CAST(roe_avg AS DOUBLE) AS roe_avg,
+        CAST(net_profit AS DOUBLE) AS net_profit,
+        CAST(np_margin AS DOUBLE) AS np_margin,
+        CAST(gp_margin AS DOUBLE) AS gp_margin,
+        CAST(eps_ttm AS DOUBLE) AS eps_ttm,
+        CAST(yoy_ni AS DOUBLE) AS yoy_ni,
+        CAST(yoy_equity AS DOUBLE) AS yoy_equity,
+        CAST(cash_div_ps AS DOUBLE) AS cash_div_ps,
+        forecast_type,
+        CAST(forecast_chg_up AS DOUBLE) AS forecast_chg_up,
+        CAST(forecast_chg_down AS DOUBLE) AS forecast_chg_down,
+        source,
+        ROW_NUMBER() OVER (
+            PARTITION BY symbol, business_date, report_type
+            ORDER BY available_at DESC, source DESC
+        ) AS rev_rn
+    FROM {source_expr}
+    WHERE {where_sql}
+),
+dedup AS (
+    SELECT
+        symbol, business_date, available_at, pit_basis, report_type,
+        roe_avg, net_profit, np_margin, gp_margin, eps_ttm,
+        yoy_ni, yoy_equity, cash_div_ps, forecast_type,
+        forecast_chg_up, forecast_chg_down, source,
+        ROW_NUMBER() OVER (
+            PARTITION BY symbol
+            ORDER BY business_date DESC, report_type ASC
+        ) AS sym_rn
+    FROM filtered
+    WHERE rev_rn = 1
+)
+SELECT
+    symbol, business_date, available_at, pit_basis, report_type,
+    roe_avg, net_profit, np_margin, gp_margin, eps_ttm,
+    yoy_ni, yoy_equity, cash_div_ps, forecast_type,
+    forecast_chg_up, forecast_chg_down, source
+FROM dedup
+WHERE sym_rn <= ?
+ORDER BY symbol ASC, business_date DESC, report_type ASC
+"""
+
+
+def _format_financial_pit_row(row: Sequence[Any], engine: str) -> dict[str, Any]:
+    return {
+        "symbol": str(row[0]),
+        "business_date": str(row[1]),
+        "available_at": str(row[2]),
+        "pit_basis": str(row[3] or "official_release"),
+        "report_type": str(row[4]),
+        "roe_avg": _round_opt(row[5], 6),
+        "net_profit": _round_opt(row[6], 4),
+        "np_margin": _round_opt(row[7], 6),
+        "gp_margin": _round_opt(row[8], 6),
+        "eps_ttm": _round_opt(row[9], 6),
+        "yoy_ni": _round_opt(row[10], 6),
+        "yoy_equity": _round_opt(row[11], 6),
+        "cash_div_ps": _round_opt(row[12], 6),
+        "forecast_type": str(row[13]) if row[13] is not None else None,
+        "forecast_chg_up": _round_opt(row[14], 4),
+        "forecast_chg_down": _round_opt(row[15], 4),
+        "source": str(row[16] or ""),
+        "engine": engine,
+    }
+
+
+def _query_financials_pit_sqlite(
+    conn: sqlite3.Connection,
+    *,
+    clean_syms: Sequence[str],
+    clean_rtypes: Sequence[str],
+    start_day: str | None,
+    end_day: str | None,
+    as_of_day: str | None,
+    limit_per_symbol: int,
+) -> dict[str, list[dict[str, Any]]]:
+    raw_by_key: dict[tuple[str, str, str], tuple[Any, ...]] = {}
+    for idx in range(0, len(clean_syms), _BATCH_SQL_CHUNK_SIZE):
+        chunk = clean_syms[idx : idx + _BATCH_SQL_CHUNK_SIZE]
+        ph = ",".join("?" for _ in chunk)
+        clauses = [f"symbol IN ({ph})"]
+        params: list[Any] = list(chunk)
+        if clean_rtypes:
+            r_ph = ",".join("?" for _ in clean_rtypes)
+            clauses.append(f"report_type IN ({r_ph})")
+            params.extend(clean_rtypes)
+        if start_day is not None:
+            clauses.append("business_date >= ?")
+            params.append(start_day)
+        if end_day is not None:
+            clauses.append("business_date <= ?")
+            params.append(end_day)
+        if as_of_day is not None:
+            clauses.append("available_at <= ?")
+            params.append(as_of_day)
+
+        rows = conn.execute(
+            f"SELECT {_FIN_PIT_SELECT_COLS} FROM financial_records_pit "
+            f"WHERE {' AND '.join(clauses)} "
+            f"ORDER BY symbol ASC, business_date DESC, report_type ASC, available_at DESC, source DESC",
+            params,
+        ).fetchall()
+        for r in rows:
+            tup = tuple(r)
+            dedup_key = (str(tup[0]), str(tup[1]), str(tup[4]))
+            if dedup_key not in raw_by_key:
+                raw_by_key[dedup_key] = tup
+
+    grouped: dict[str, list[tuple[Any, ...]]] = {}
+    for tup in raw_by_key.values():
+        grouped.setdefault(str(tup[0]), []).append(tup)
+
+    out: dict[str, list[dict[str, Any]]] = {}
+    for sym in sorted(grouped):
+        items = grouped[sym]
+        items.sort(key=lambda t: (str(t[1]), str(t[4])), reverse=False)
+        # business_date DESC, report_type ASC
+        items.sort(key=lambda t: str(t[4]))
+        items.sort(key=lambda t: str(t[1]), reverse=True)
+        out[sym] = [
+            _format_financial_pit_row(t, "sqlite_fallback") for t in items[:limit_per_symbol]
+        ]
+    return out
+
+
+def query_financials_pit_accelerated(
+    db_path: Path | None,
+    conn: sqlite3.Connection,
+    *,
+    symbols: Sequence[str],
+    report_types: Sequence[str] | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    as_of_date: str | None = None,
+    limit_per_symbol: int = 40,
+    use_duckdb: bool = True,
+) -> tuple[dict[str, list[dict[str, Any]]], str]:
+    """Query F9 PIT financial history via DuckDB Parquet/SQLite with automatic SQLite fallback."""
+    clean_syms = list(dict.fromkeys(str(s).strip().upper() for s in symbols if str(s).strip()))
+    if not clean_syms:
+        return {}, "empty"
+
+    clean_rtypes = list(
+        dict.fromkeys(str(t).strip().lower() for t in (report_types or ()) if str(t).strip())
+    )
+    start_day = str(start_date).strip()[:10] if start_date else None
+    end_day = str(end_date).strip()[:10] if end_date else None
+    as_of_day = str(as_of_date).strip()[:10] if as_of_date else None
+    eff_limit = max(1, min(int(limit_per_symbol), 500))
+
+    duckdb_mod = _import_duckdb() if use_duckdb else None
+    if duckdb_mod is not None and db_path is not None:
+        fin_pq = fresh_parquet_source(db_path, "financial_records_pit", layer="bronze")
+        con_duck = None
+        attached = False
+        try:
+            con_duck = duckdb_mod.connect(":memory:")
+            con_duck.execute("SET autoinstall_known_extensions=false;")
+            source_expr: str | None = None
+            engine_name = ""
+            if fin_pq is not None:
+                source_expr = _parquet_source_sql(fin_pq[0], is_hive=fin_pq[1])
+                engine_name = "duckdb_parquet"
+            elif _attach_sqlite_ro_if_installed(con_duck, db_path, alias="src_sq"):
+                attached = True
+                source_expr = "src_sq.financial_records_pit"
+                engine_name = "duckdb_sqlite"
+
+            if source_expr is not None:
+                ph = ",".join("?" for _ in clean_syms)
+                clauses = [f"symbol IN ({ph})"]
+                sql_params: list[Any] = list(clean_syms)
+                if clean_rtypes:
+                    r_ph = ",".join("?" for _ in clean_rtypes)
+                    clauses.append(f"report_type IN ({r_ph})")
+                    sql_params.extend(clean_rtypes)
+                if start_day is not None:
+                    clauses.append("business_date >= ?")
+                    sql_params.append(start_day)
+                if end_day is not None:
+                    clauses.append("business_date <= ?")
+                    sql_params.append(end_day)
+                if as_of_day is not None:
+                    clauses.append("available_at <= ?")
+                    sql_params.append(as_of_day)
+
+                sql = _FIN_PIT_DEDUP_SQL.format(
+                    source_expr=source_expr,
+                    where_sql=" AND ".join(clauses),
+                )
+                rows = con_duck.execute(sql, [*sql_params, eff_limit]).fetchall()
+                out: dict[str, list[dict[str, Any]]] = {}
+                for row in rows:
+                    rec = _format_financial_pit_row(row, engine_name)
+                    out.setdefault(rec["symbol"], []).append(rec)
+                return out, engine_name
+        except Exception as exc:  # noqa: BLE001
+            log.debug("duckdb_financials_pit_fallback_sqlite", error=str(exc))
+        finally:
+            if con_duck is not None:
+                if attached:
+                    _detach_safely(con_duck, "src_sq")
+                try:
+                    con_duck.close()
+                except Exception as close_exc:  # noqa: BLE001
+                    log.debug("duckdb_financials_pit_close_ignored", error=str(close_exc))
+
+    result = _query_financials_pit_sqlite(
+        conn,
+        clean_syms=clean_syms,
+        clean_rtypes=clean_rtypes,
+        start_day=start_day,
+        end_day=end_day,
+        as_of_day=as_of_day,
+        limit_per_symbol=eff_limit,
+    )
+    return result, "sqlite_fallback"
+
+
+_PIT_SCREEN_SQL = """
+WITH latest_bars AS (
+    SELECT
+        symbol,
+        trade_date,
+        CAST(close AS DOUBLE) AS close,
+        CAST(pe_ttm AS DOUBLE) AS pe_ttm,
+        CAST(pb_mrq AS DOUBLE) AS pb_mrq,
+        CAST(ps_ttm AS DOUBLE) AS ps_ttm,
+        CAST(pct_chg AS DOUBLE) AS pct_chg,
+        CAST(turnover_rate_pct AS DOUBLE) AS turnover_rate_pct,
+        ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY trade_date DESC) AS rn
+    FROM {bars_expr}
+    WHERE {bars_where}
+),
+latest_fin AS (
+    SELECT
+        symbol,
+        business_date,
+        available_at,
+        CAST(roe_avg AS DOUBLE) AS roe_avg,
+        CAST(net_profit AS DOUBLE) AS net_profit,
+        CAST(np_margin AS DOUBLE) AS np_margin,
+        CAST(gp_margin AS DOUBLE) AS gp_margin,
+        CAST(eps_ttm AS DOUBLE) AS eps_ttm,
+        CAST(yoy_ni AS DOUBLE) AS yoy_ni,
+        CAST(yoy_equity AS DOUBLE) AS yoy_equity,
+        ROW_NUMBER() OVER (
+            PARTITION BY symbol
+            ORDER BY business_date DESC, available_at DESC, source DESC
+        ) AS rn
+    FROM {fin_expr}
+    WHERE {fin_where}
+)
+SELECT
+    b.symbol,
+    b.trade_date,
+    b.close,
+    b.pe_ttm,
+    b.pb_mrq,
+    b.ps_ttm,
+    b.pct_chg,
+    b.turnover_rate_pct,
+    f.business_date,
+    f.available_at,
+    f.roe_avg,
+    f.net_profit,
+    f.np_margin,
+    f.gp_margin,
+    f.eps_ttm,
+    f.yoy_ni,
+    f.yoy_equity
+FROM latest_bars b
+LEFT JOIN latest_fin f ON f.symbol = b.symbol AND f.rn = 1
+WHERE b.rn = 1
+  {screen_where}
+ORDER BY
+    CASE WHEN f.roe_avg IS NULL THEN 1 ELSE 0 END ASC,
+    f.roe_avg DESC,
+    CASE WHEN b.pe_ttm IS NULL THEN 1 ELSE 0 END ASC,
+    b.pe_ttm ASC,
+    b.symbol ASC
+LIMIT ?
+"""
+
+
+def _format_screen_row(row: Sequence[Any], engine: str) -> dict[str, Any]:
+    return {
+        "symbol": str(row[0]),
+        "trade_date": str(row[1]) if row[1] is not None else None,
+        "close": _round_opt(row[2], 6),
+        "pe_ttm": _round_opt(row[3], 4),
+        "pb_mrq": _round_opt(row[4], 4),
+        "ps_ttm": _round_opt(row[5], 4),
+        "pct_chg": _round_opt(row[6], 4),
+        "turnover_rate_pct": _round_opt(row[7], 4),
+        "fin_business_date": str(row[8]) if row[8] is not None else None,
+        "fin_available_at": str(row[9]) if row[9] is not None else None,
+        "roe_avg": _round_opt(row[10], 6),
+        "net_profit": _round_opt(row[11], 4),
+        "np_margin": _round_opt(row[12], 6),
+        "gp_margin": _round_opt(row[13], 6),
+        "eps_ttm": _round_opt(row[14], 6),
+        "yoy_ni": _round_opt(row[15], 6),
+        "yoy_equity": _round_opt(row[16], 6),
+        "engine": engine,
+    }
+
+
+def _screen_pit_symbols_sqlite(
+    conn: sqlite3.Connection,
+    *,
+    clean_syms: Sequence[str],
+    clean_types: Sequence[str],
+    as_of_day: str | None,
+    min_roe_avg: float | None,
+    min_pe_ttm: float | None,
+    max_pe_ttm: float | None,
+    max_pb_mrq: float | None,
+    min_yoy_ni: float | None,
+    report_type: str,
+    eff_limit: int,
+) -> list[dict[str, Any]]:
+    bar_clauses = ["1=1"]
+    bar_params: list[Any] = []
+    if clean_syms:
+        ph = ",".join("?" for _ in clean_syms)
+        bar_clauses.append(f"symbol IN ({ph})")
+        bar_params.extend(clean_syms)
+    if clean_types:
+        ph = ",".join("?" for _ in clean_types)
+        bar_clauses.append(f"asset_type IN ({ph})")
+        bar_params.extend(clean_types)
+    if as_of_day is not None:
+        bar_clauses.append("trade_date <= ?")
+        bar_clauses.append("available_at <= ?")
+        bar_params.extend([as_of_day, as_of_day])
+
+    bar_rows = conn.execute(
+        f"""
+        SELECT symbol, trade_date, close, pe_ttm, pb_mrq, ps_ttm, pct_chg, turnover_rate_pct
+        FROM bars_daily_raw
+        WHERE {' AND '.join(bar_clauses)}
+        ORDER BY symbol ASC, trade_date DESC
+        """,
+        bar_params,
+    ).fetchall()
+
+    latest_bars: dict[str, tuple[Any, ...]] = {}
+    for r in bar_rows:
+        sym = str(r["symbol"])
+        if sym not in latest_bars:
+            latest_bars[sym] = tuple(r)
+    if not latest_bars:
+        return []
+
+    matched_syms = sorted(latest_bars.keys())
+    latest_fin: dict[str, tuple[Any, ...]] = {}
+    for idx in range(0, len(matched_syms), _BATCH_SQL_CHUNK_SIZE):
+        chunk = matched_syms[idx : idx + _BATCH_SQL_CHUNK_SIZE]
+        ph = ",".join("?" for _ in chunk)
+        fin_clauses = [f"symbol IN ({ph})", "report_type = ?"]
+        fin_params: list[Any] = [*chunk, report_type]
+        if as_of_day is not None:
+            fin_clauses.append("available_at <= ?")
+            fin_params.append(as_of_day)
+        fin_rows = conn.execute(
+            f"""
+            SELECT symbol, business_date, available_at, roe_avg, net_profit,
+                   np_margin, gp_margin, eps_ttm, yoy_ni, yoy_equity
+            FROM financial_records_pit
+            WHERE {' AND '.join(fin_clauses)}
+            ORDER BY symbol ASC, business_date DESC, available_at DESC, source DESC
+            """,
+            fin_params,
+        ).fetchall()
+        for fr in fin_rows:
+            sym = str(fr["symbol"])
+            if sym not in latest_fin:
+                latest_fin[sym] = tuple(fr)
+
+    candidates: list[tuple[Any, ...]] = []
+    for sym in matched_syms:
+        b = latest_bars[sym]
+        f = latest_fin.get(sym)
+        pe_val = _round_opt(b[3], 8)
+        pb_val = _round_opt(b[4], 8)
+        roe_val = _round_opt(f[3], 8) if f is not None else None
+        yoy_val = _round_opt(f[8], 8) if f is not None else None
+
+        if min_roe_avg is not None and (roe_val is None or roe_val < min_roe_avg):
+            continue
+        if min_pe_ttm is not None and (pe_val is None or pe_val < min_pe_ttm):
+            continue
+        if max_pe_ttm is not None and (pe_val is None or pe_val > max_pe_ttm):
+            continue
+        if max_pb_mrq is not None and (pb_val is None or pb_val > max_pb_mrq):
+            continue
+        if min_yoy_ni is not None and (yoy_val is None or yoy_val < min_yoy_ni):
+            continue
+
+        fin_tail = f[1:] if f is not None else (None,) * 9
+        candidates.append((*b, *fin_tail))
+
+    candidates.sort(
+        key=lambda row: (
+            1 if row[10] is None else 0,
+            -(float(row[10]) if row[10] is not None else 0.0),
+            1 if row[3] is None else 0,
+            float(row[3]) if row[3] is not None else 0.0,
+            str(row[0]),
+        )
+    )
+    return [_format_screen_row(r, "sqlite_fallback") for r in candidates[:eff_limit]]
+
+
+def screen_pit_symbols_accelerated(
+    db_path: Path | None,
+    conn: sqlite3.Connection,
+    *,
+    symbols: Sequence[str] | None = None,
+    asset_types: Sequence[str] | None = ("stock",),
+    as_of_date: str | None = None,
+    min_roe_avg: float | None = None,
+    min_pe_ttm: float | None = None,
+    max_pe_ttm: float | None = None,
+    max_pb_mrq: float | None = None,
+    min_yoy_ni: float | None = None,
+    report_type: str = "profit",
+    limit: int = 100,
+    use_duckdb: bool = True,
+) -> tuple[list[dict[str, Any]], str]:
+    """Multi-symbol PIT valuation + financial screening via DuckDB with SQLite fallback."""
+    clean_syms = list(
+        dict.fromkeys(str(s).strip().upper() for s in (symbols or ()) if str(s).strip())
+    )
+    clean_types = list(
+        dict.fromkeys(str(t).strip().lower() for t in (asset_types or ()) if str(t).strip())
+    )
+    as_of_day = str(as_of_date).strip()[:10] if as_of_date else None
+    clean_rtype = str(report_type or "profit").strip().lower() or "profit"
+    eff_limit = max(1, min(int(limit), 1000))
+
+    duckdb_mod = _import_duckdb() if use_duckdb else None
+    if duckdb_mod is not None and db_path is not None:
+        bars_pq = fresh_parquet_source(db_path, "bars_daily_raw", layer="bronze")
+        fin_pq = fresh_parquet_source(db_path, "financial_records_pit", layer="bronze")
+        con_duck = None
+        attached = False
+        try:
+            con_duck = duckdb_mod.connect(":memory:")
+            con_duck.execute("SET autoinstall_known_extensions=false;")
+            bars_expr: str | None = None
+            fin_expr: str | None = None
+            engine_name = ""
+            if bars_pq is not None and fin_pq is not None:
+                bars_expr = _parquet_source_sql(bars_pq[0], is_hive=bars_pq[1])
+                fin_expr = _parquet_source_sql(fin_pq[0], is_hive=fin_pq[1])
+                engine_name = "duckdb_parquet"
+            elif _attach_sqlite_ro_if_installed(con_duck, db_path, alias="src_sq"):
+                attached = True
+                bars_expr = "src_sq.bars_daily_raw"
+                fin_expr = "src_sq.financial_records_pit"
+                engine_name = "duckdb_sqlite"
+
+            if bars_expr is not None and fin_expr is not None:
+                bar_clauses = ["1=1"]
+                bar_params: list[Any] = []
+                if clean_syms:
+                    ph = ",".join("?" for _ in clean_syms)
+                    bar_clauses.append(f"symbol IN ({ph})")
+                    bar_params.extend(clean_syms)
+                if clean_types:
+                    ph = ",".join("?" for _ in clean_types)
+                    bar_clauses.append(f"asset_type IN ({ph})")
+                    bar_params.extend(clean_types)
+                if as_of_day is not None:
+                    bar_clauses.append("trade_date <= ?")
+                    bar_clauses.append("available_at <= ?")
+                    bar_params.extend([as_of_day, as_of_day])
+
+                fin_clauses = ["report_type = ?"]
+                fin_params: list[Any] = [clean_rtype]
+                if clean_syms:
+                    ph = ",".join("?" for _ in clean_syms)
+                    fin_clauses.append(f"symbol IN ({ph})")
+                    fin_params.extend(clean_syms)
+                if as_of_day is not None:
+                    fin_clauses.append("available_at <= ?")
+                    fin_params.append(as_of_day)
+
+                screen_clauses: list[str] = []
+                screen_params: list[Any] = []
+                if min_roe_avg is not None:
+                    screen_clauses.append("AND f.roe_avg IS NOT NULL AND f.roe_avg >= ?")
+                    screen_params.append(float(min_roe_avg))
+                if min_pe_ttm is not None:
+                    screen_clauses.append("AND b.pe_ttm IS NOT NULL AND b.pe_ttm >= ?")
+                    screen_params.append(float(min_pe_ttm))
+                if max_pe_ttm is not None:
+                    screen_clauses.append("AND b.pe_ttm IS NOT NULL AND b.pe_ttm <= ?")
+                    screen_params.append(float(max_pe_ttm))
+                if max_pb_mrq is not None:
+                    screen_clauses.append("AND b.pb_mrq IS NOT NULL AND b.pb_mrq <= ?")
+                    screen_params.append(float(max_pb_mrq))
+                if min_yoy_ni is not None:
+                    screen_clauses.append("AND f.yoy_ni IS NOT NULL AND f.yoy_ni >= ?")
+                    screen_params.append(float(min_yoy_ni))
+
+                sql = _PIT_SCREEN_SQL.format(
+                    bars_expr=bars_expr,
+                    bars_where=" AND ".join(bar_clauses),
+                    fin_expr=fin_expr,
+                    fin_where=" AND ".join(fin_clauses),
+                    screen_where="\n  ".join(screen_clauses),
+                )
+                rows = con_duck.execute(
+                    sql,
+                    [*bar_params, *fin_params, *screen_params, eff_limit],
+                ).fetchall()
+                return [_format_screen_row(r, engine_name) for r in rows], engine_name
+        except Exception as exc:  # noqa: BLE001
+            log.debug("duckdb_pit_screen_fallback_sqlite", error=str(exc))
+        finally:
+            if con_duck is not None:
+                if attached:
+                    _detach_safely(con_duck, "src_sq")
+                try:
+                    con_duck.close()
+                except Exception as close_exc:  # noqa: BLE001
+                    log.debug("duckdb_pit_screen_close_ignored", error=str(close_exc))
+
+    rows_sq = _screen_pit_symbols_sqlite(
+        conn,
+        clean_syms=clean_syms,
+        clean_types=clean_types,
+        as_of_day=as_of_day,
+        min_roe_avg=min_roe_avg,
+        min_pe_ttm=min_pe_ttm,
+        max_pe_ttm=max_pe_ttm,
+        max_pb_mrq=max_pb_mrq,
+        min_yoy_ni=min_yoy_ni,
+        report_type=clean_rtype,
+        eff_limit=eff_limit,
+    )
+    return rows_sq, "sqlite_fallback"

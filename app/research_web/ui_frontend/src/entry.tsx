@@ -2,6 +2,7 @@ import { applyStartupDefaultHome } from './device-prefs';
 import type { ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import './styles/shell.css';
+import './styles/wave5-collab-ux.css';
 import './styles/workspace-polish.css';
 import './styles/pit-cockpit.css';
 import './styles/strategy-workspace.css';
@@ -469,6 +470,86 @@ export {
 export type {
   ButtonVariant, ControlSize, SurfaceElevation, Tone,
 } from './components';
+export {
+  CommandPaletteModal,
+  filterCommandPaletteItems,
+  groupCommandPaletteItems,
+  isCommandPaletteShortcut,
+  searchShellAssetsForPalette,
+  type CommandPaletteCategory,
+  type CommandPaletteItem,
+  type CommandPaletteModalProps,
+} from './components/CommandPaletteModal';
+export {
+  DEFAULT_ONBOARDING_STARTERS,
+  DEFAULT_ONBOARDING_STORAGE_KEY,
+  OnboardingGuideCard,
+  readOnboardingDismissed,
+  resetOnboardingDismissed,
+  type LocalLakeReadiness,
+  type OnboardingGuideCardProps,
+  type OnboardingStarterAction,
+} from './components/OnboardingGuideCard';
+export {
+  DEFAULT_UNDO_TOAST_DURATION_MS,
+  UNDO_TOAST_EVENT,
+  UndoToastHost,
+  clearUndoToasts,
+  dismissUndoToast,
+  installGlobalUndoToastBridge,
+  showUndoToast,
+  subscribeUndoToastBus,
+  type GlobalUndoToastApi,
+  type UndoToastInput,
+  type UndoToastItem,
+  type UndoToastHostProps,
+} from './components/UndoToastHost';
+export {
+  COLLAB_DRAWER_EVENT,
+  CollaborationCenterDrawer,
+  McpConfigCopyCard,
+  OffboardUserModal,
+  OfflineReadOnlyBanner,
+  RoleBadge,
+  SoftDeleteRecycleBin,
+  VersionConflictBanner,
+  assertZeroRawSecretsInConfig,
+  buildReadonlyMcpConfig,
+  normalizeWorkspaceRole,
+  type CanonicalWorkspaceRole,
+  type CollaborationCenterDrawerProps,
+  type CollaborationDrawerTab,
+  type McpClientTarget,
+  type McpConfigCopyCardProps,
+  type McpConfigOptions,
+  type OffboardAccountOption,
+  type OffboardUserModalProps,
+  type OffboardUserPayload,
+  type OfflineReadOnlyBannerProps,
+  type RoleBadgeProps,
+  type SoftDeleteRecycleBinProps,
+  type SoftDeletedItem,
+  type VersionConflictBannerProps,
+} from './components/CollaborationPanels';
+export {
+  WorkspaceErrorBoundary,
+  recordWorkspaceRequestId,
+  resolveWorkspaceRequestId,
+  sanitizeWorkspaceErrorMessage,
+  type WorkspaceErrorBoundaryProps,
+} from './components/WorkspaceErrorBoundary';
+export {
+  createRoutePrefetcher,
+  normalizePrefetchHref,
+  shouldSkipPrefetch,
+  type IdleCallbackDeadlineLike,
+  type IdleSchedulerLike,
+  type NavigatorPrefetchLike,
+  type PrefetchableRouteEntry,
+  type RoutePrefetchStats,
+  type RoutePrefetcher,
+  type RoutePrefetcherOptions,
+} from './utils/routePrefetch';
 
 export const SHELL_VERSION = '0.1.0';
 export const SHELL_HEALTH_MARKER = 'rwb-shell-ready';

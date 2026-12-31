@@ -974,6 +974,7 @@ function installR1DomHarness() {
     HTMLSelectElement: globalThis.HTMLSelectElement,
     Event: globalThis.Event,
     CustomEvent: globalThis.CustomEvent,
+    DOMParser: globalThis.DOMParser,
     ResizeObserver: globalThis.ResizeObserver,
     echarts: globalThis.echarts,
     requestAnimationFrame: globalThis.requestAnimationFrame,
@@ -1161,6 +1162,18 @@ function installR1DomHarness() {
       return this.tagName === 'SELECT' ? this.querySelectorAll('option') : undefined;
     }
     get innerHTML() {
+      if (this.childNodes.length > 0) {
+        const serialize = (n) => {
+          if (n.nodeType === 3) return n.nodeValue ?? '';
+          if (n.nodeType === 1) {
+            const tag = n.tagName.toLowerCase();
+            const attrs = [...n.attributes.entries()].map(([k, v]) => ` ${k}="${v}"`).join('');
+            return `<${tag}${attrs}>${n.childNodes.map(serialize).join('')}</${tag}>`;
+          }
+          return '';
+        };
+        return this.childNodes.map(serialize).join('');
+      }
       return this._innerHTML;
     }
     set innerHTML(v) {
@@ -1285,6 +1298,24 @@ function installR1DomHarness() {
   globalThis.HTMLSelectElement = FakeSubElement;
   globalThis.Event = FakeEvent;
   globalThis.CustomEvent = FakeEvent;
+  globalThis.DOMParser = class FakeDOMParser {
+    parseFromString(markup) {
+      const body = doc.createElement('body');
+      const raw = String(markup ?? '').trim();
+      const m = /^<([a-zA-Z0-9-]+)([^>]*)>([\s\S]*)<\/\1>$/.exec(raw);
+      if (m) {
+        const el = doc.createElement(m[1]);
+        for (const am of m[2].matchAll(/([a-zA-Z0-9_-]+)=["']([^"']*)["']/g)) {
+          el.setAttribute(am[1], am[2]);
+        }
+        el.textContent = m[3];
+        body.appendChild(el);
+      } else if (raw) {
+        body.appendChild(doc.createTextNode(raw));
+      }
+      return { body };
+    }
+  };
   globalThis.document = doc;
   globalThis.window = globalThis;
   const winListeners = new Map();

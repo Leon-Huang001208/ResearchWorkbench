@@ -440,3 +440,149 @@ def test_split_cockpit_and_service_modules_route_to_scoped(
     assert expected_test in decision.targeted_tests
     assert len(decision.targeted_tests) <= ci_scope.MAX_SCOPED_MODULES
     assert decision.run_js is True
+
+
+def test_wave5_split_packages_and_scripts_route_accurately(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Wave 5 high-risk seed_parts split stays full-force alongside capabilities/seeds.py
+    seed_part = ci_scope.classify_scope(
+        ["app/research_web/capabilities/seed_parts/__init__.py"], "pull_request"
+    )
+    assert seed_part.mode == "full"
+    assert seed_part.lanes == ci_scope.FULL_LANES
+
+    # Wave 5 scoped split packages & new scripts (virtual_paths covers sibling tracks too)
+    virtual_cases: list[tuple[str, str]] = [
+        (
+            "app/research_web/report_workflows/route_parts/__init__.py",
+            "tests/research_web/test_report_workflows.py",
+        ),
+        (
+            "app/research_web/report_workflows/office_parts/__init__.py",
+            "tests/research_web/test_report_phase2_office_addin.py",
+        ),
+        (
+            "app/research_web/local_integrations/verifier_parts/__init__.py",
+            "tests/research_web/test_integration_coordinator.py",
+        ),
+        (
+            "app/research_web/calendar_parts/__init__.py",
+            "tests/research_web/test_market_financial_calendar.py",
+        ),
+        (
+            "app/research_web/pit_cockpit_parts/__init__.py",
+            "tests/research_web/test_v3_pit_cockpit_ui.py",
+        ),
+        (
+            "research_engine/ingest/lake_store_parts/__init__.py",
+            "tests/research_web/test_v2_lake_dq_and_readthrough.py",
+        ),
+        (
+            "app/research_web/local_store/storage_parts/__init__.py",
+            "tests/research_web/test_local_store_integration.py",
+        ),
+        (
+            "app/research_web/fingpt_harness/event_parts/__init__.py",
+            "tests/research_web/test_fingpt_harness_m1.py",
+        ),
+        (
+            "scripts/sync_all_contracts.py",
+            "tests/research_web/test_documentation_center.py",
+        ),
+        (
+            "scripts/lake_hot_backup.py",
+            "tests/research_web/test_v2_lake_dq_and_readthrough.py",
+        ),
+    ]
+    virtual_set = {path for path, _ in virtual_cases}
+    orig_is_file = Path.is_file
+
+    def _fake_is_file(self: Path) -> bool:
+        if self.as_posix().lstrip("./") in virtual_set:
+            return True
+        return orig_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", _fake_is_file)
+    for src_path, expected_test in virtual_cases:
+        decision = ci_scope.classify_scope([src_path], "pull_request")
+        assert decision.mode == "scoped", src_path
+        assert expected_test in decision.targeted_tests, (src_path, expected_test)
+        assert len(decision.targeted_tests) <= ci_scope.MAX_SCOPED_MODULES, src_path
+
+    sync_decision = ci_scope.classify_scope(["scripts/sync_all_contracts.py"], "pull_request")
+    assert "tests/unit/test_ci_scope.py" in sync_decision.unit_tests
+
+
+def test_sync_all_contracts_cli_check_and_sync_behaviors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+    import json
+
+    from scripts import sync_all_contracts
+
+    for rel in (
+        "scripts/documentation_center.py",
+        "scripts/build_research_web_api_atlas.mjs",
+        "scripts/generate_py_file_index.py",
+        "scripts/check_layer_boundaries.py",
+    ):
+        target = tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("# stub\n", encoding="utf-8")
+
+    recorded: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
+        recorded.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+    monkeypatch.setattr(sync_all_contracts.subprocess, "run", fake_run)
+
+    # --check runs only the 4 read-only verify steps
+    buf = io.StringIO()
+    monkeypatch.setattr(sync_all_contracts.sys, "stdout", buf)
+    rc = sync_all_contracts.main(["--check", "--project", str(tmp_path), "--json"])
+    assert rc == 0
+    payload = json.loads(buf.getvalue())
+    assert payload["ok"] is True
+    assert payload["mode"] == "check"
+    assert [s["phase"] for s in payload["steps"]] == ["verify", "verify", "verify", "verify"]
+    assert len(recorded) == 4
+
+    # --sync runs 3 sync steps + 4 verify steps
+    recorded.clear()
+    buf_sync = io.StringIO()
+    monkeypatch.setattr(sync_all_contracts.sys, "stdout", buf_sync)
+    rc_sync = sync_all_contracts.main(["--sync", "--project", str(tmp_path), "--json"])
+    assert rc_sync == 0
+    sync_payload = json.loads(buf_sync.getvalue())
+    assert sync_payload["ok"] is True
+    assert sync_payload["mode"] == "sync"
+    assert [s["phase"] for s in sync_payload["steps"]] == [
+        "sync",
+        "sync",
+        "sync",
+        "verify",
+        "verify",
+        "verify",
+        "verify",
+    ]
+    assert len(recorded) == 7
+
+    # Any drift / non-zero exit causes non-zero exit code
+    def fake_drift(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
+        if any("generate_py_file_index.py" in part for part in cmd):
+            return SimpleNamespace(returncode=1, stdout="", stderr="Python file index is stale")
+        return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+    monkeypatch.setattr(sync_all_contracts.subprocess, "run", fake_drift)
+    buf_fail = io.StringIO()
+    monkeypatch.setattr(sync_all_contracts.sys, "stdout", buf_fail)
+    rc_fail = sync_all_contracts.main(["--check", "--project", str(tmp_path), "--json"])
+    assert rc_fail == 1
+    fail_payload = json.loads(buf_fail.getvalue())
+    assert fail_payload["ok"] is False
+    failed_names = [s["name"] for s in fail_payload["steps"] if not s["ok"]]
+    assert failed_names == ["py_file_index"]

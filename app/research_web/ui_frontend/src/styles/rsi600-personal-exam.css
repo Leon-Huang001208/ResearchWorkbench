@@ -1,0 +1,471 @@
+/* Pillar 8 — Personal Investment Handbook, Revocable Memory Vault,
+ * Independent AI Blind Exam Center & Workflow Template Studio (V3 Ultra-Minimalist)
+ *
+ * Strictly conforms to UI_STANDARDS.md & V3 zero-debt guardrails:
+ * - Zero bare hex / rgb / rgba color literals
+ * - Zero bare px > 3px (only 0, 1px, 2px, 3px structural hairlines)
+ * - Zero pills / capsules (no 999px, no --radius-pill)
+ * - Zero decorative dots, zero boxy card frames, zero vertical KPI dividers
+ * - --accent reserved strictly for persistent active tab underline & focus ring
+ * - Dual reduced-motion support
+ */
+
+.rsi-pe-hub {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-6);
+  padding-block: var(--space-2) var(--space-6);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+/* ── Quiet Editorial Header ─────────────────────────────────────────────────── */
+
+.rsi-pe-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+}
+
+.rsi-pe-title-group {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.rsi-pe-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.rsi-pe-subtitle {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+.rsi-pe-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+/* ── 4-KPI Borderless Strip (zero vertical dividers, tabular-nums) ─────────── */
+
+.rsi-pe-kpi-grid {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+  gap: var(--space-5) var(--space-6);
+  padding-block: var(--space-3);
+  border-block: 1px solid var(--line);
+}
+
+.rsi-pe-kpi {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1);
+  align-content: start;
+}
+
+.rsi-pe-kpi-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.rsi-pe-kpi-value {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-3xl);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.025em;
+  line-height: var(--leading-tight);
+  color: var(--text);
+  min-inline-size: 0;
+}
+
+.rsi-pe-kpi-sub {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+/* ── Pure-Text Underline Tabs (T2, zero pills) ──────────────────────────────── */
+
+.rsi-pe-tabs {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.rsi-pe-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-0-5);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--duration-fast) var(--glass-ease);
+}
+
+.rsi-pe-tab:hover {
+  color: var(--text);
+}
+
+.rsi-pe-tab[aria-selected='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.rsi-pe-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: -1px;
+  block-size: 2px;
+  background: var(--accent);
+}
+
+.rsi-pe-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rsi-pe-tab-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  color: var(--muted);
+}
+
+/* ── Section Layout ─────────────────────────────────────────────────────────── */
+
+.rsi-pe-section {
+  display: grid;
+  gap: var(--space-6);
+  min-inline-size: 0;
+}
+
+.rsi-pe-block {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  padding-block-end: var(--space-5);
+  border-block-end: 1px solid var(--line);
+}
+
+.rsi-pe-block:last-child {
+  border-block-end: 0;
+  padding-block-end: 0;
+}
+
+.rsi-pe-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+}
+
+.rsi-pe-block-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+}
+
+.rsi-pe-block-meta {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+/* ── Flat Well Forms (Scheme A borderless recessed wells) ───────────────────── */
+
+.rsi-pe-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-3);
+  align-items: end;
+  min-inline-size: 0;
+}
+
+.rsi-pe-field {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.rsi-pe-field-wide {
+  grid-column: 1 / -1;
+}
+
+.rsi-pe-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.rsi-pe-input,
+.rsi-pe-select,
+.rsi-pe-textarea {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-inline: var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  transition: background-color var(--duration-fast) var(--glass-ease);
+}
+
+.rsi-pe-input,
+.rsi-pe-select {
+  block-size: var(--space-8);
+}
+
+.rsi-pe-textarea {
+  min-block-size: var(--space-12);
+  padding-block: var(--space-2);
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.rsi-pe-input:focus-visible,
+.rsi-pe-select:focus-visible,
+.rsi-pe-textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rsi-pe-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* ── Flat Hairline Data Tables ──────────────────────────────────────────────── */
+
+.rsi-pe-table-wrap {
+  inline-size: 100%;
+  overflow-x: auto;
+  min-inline-size: 0;
+}
+
+.rsi-pe-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+.rsi-pe-table th,
+.rsi-pe-table td {
+  padding-block: var(--space-2-5);
+  padding-inline: var(--space-2);
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+
+.rsi-pe-table th {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rsi-pe-table tbody tr {
+  transition: background-color var(--duration-fast) var(--glass-ease);
+}
+
+.rsi-pe-table tbody tr:hover {
+  background: var(--hover);
+}
+
+.rsi-pe-num {
+  text-align: end;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-normal);
+  white-space: nowrap;
+}
+
+.rsi-pe-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.rsi-pe-cell-title {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.rsi-pe-cell-sub {
+  margin-block-start: var(--space-0-5);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+.rsi-pe-inline-tags {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* ── Evaluation & Dry-Run Result Views (flat hairline lists) ────────────────── */
+
+.rsi-pe-result-strip {
+  display: grid;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--line);
+}
+
+.rsi-pe-result-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rsi-pe-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rsi-pe-list-item {
+  display: grid;
+  gap: var(--space-0-5);
+  padding-block: var(--space-2);
+  border-block-end: 1px solid var(--line);
+}
+
+.rsi-pe-list-item:last-child {
+  border-block-end: 0;
+}
+
+.rsi-pe-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.rsi-pe-stage-col {
+  display: grid;
+  gap: var(--space-1-5);
+  align-content: start;
+  padding-block: var(--space-2-5);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  min-inline-size: 0;
+}
+
+.rsi-pe-stage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rsi-pe-stage-name {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rsi-pe-empty {
+  padding-block: var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+/* ── Responsive & Touch Accessibility ───────────────────────────────────────── */
+
+@media (max-width: 48rem) {
+  .rsi-pe-kpi-grid {
+    gap: var(--space-3) var(--space-4);
+  }
+}
+
+@media (pointer: coarse) {
+  .rsi-pe-tab,
+  .rsi-pe-input,
+  .rsi-pe-select {
+    min-block-size: var(--space-10);
+  }
+}
+
+/* ── Dual Reduced-Motion Compliance ─────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .rsi-pe-tab,
+  .rsi-pe-input,
+  .rsi-pe-select,
+  .rsi-pe-textarea,
+  .rsi-pe-table tbody tr {
+    transition: none;
+  }
+}
+
+:root[data-motion='reduced'] .rsi-pe-tab,
+:root[data-motion='reduced'] .rsi-pe-input,
+:root[data-motion='reduced'] .rsi-pe-select,
+:root[data-motion='reduced'] .rsi-pe-textarea,
+:root[data-motion='reduced'] .rsi-pe-table tbody tr {
+  transition: none;
+}

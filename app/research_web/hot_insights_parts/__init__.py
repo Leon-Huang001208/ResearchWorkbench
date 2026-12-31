@@ -1,0 +1,83 @@
+"""Modular parts for Hot Insights clustering, scoring, and tracked theme management."""
+
+from __future__ import annotations
+
+from .clustering import (
+    Boolean_or_false,
+    _match_flashes_for_cluster,
+    build_hot_insights,
+    match_themes_for_news,
+)
+from .scoring import (
+    _build_trend_points,
+    _classify_trading_stage,
+    _clean_theme_thesis,
+    _crowding_direction_label,
+)
+from .taxonomy import (
+    _BOILERPLATE_THESIS_MARKERS,
+    _CITIC_INDUSTRY_RULES,
+    _CN_6DIGIT_RE,
+    _GENERIC_KEYWORDS,
+    _SECTOR_FALLBACK_INDUSTRY,
+    _SUPPORT_SCORE,
+    _TOKEN_SPLIT_RE,
+    _channels_for_theme,
+    _clean_catalyst_label,
+    _extract_beneficiaries,
+    _extract_divergences,
+    _extract_milestones,
+    _extract_source_and_zh_headline,
+    _heat_score,
+    _is_boilerplate_reason,
+    _match_citic_industry,
+    _normalize_hypothesis_statement,
+    _normalize_symbol,
+    _safe_float,
+    _theme_keywords,
+)
+from .tracked import (
+    _extract_cached_discovery_flashes,
+    _extract_rows_from_datahub_result,
+    delete_tracked_theme,
+    is_quiet_hours_failure,
+    list_tracked_themes,
+    save_tracked_theme,
+)
+
+__all__ = [
+    "_BOILERPLATE_THESIS_MARKERS",
+    "_CITIC_INDUSTRY_RULES",
+    "_CN_6DIGIT_RE",
+    "_GENERIC_KEYWORDS",
+    "_SECTOR_FALLBACK_INDUSTRY",
+    "_SUPPORT_SCORE",
+    "_TOKEN_SPLIT_RE",
+    "Boolean_or_false",
+    "_build_trend_points",
+    "_channels_for_theme",
+    "_classify_trading_stage",
+    "_clean_catalyst_label",
+    "_clean_theme_thesis",
+    "_crowding_direction_label",
+    "_extract_beneficiaries",
+    "_extract_cached_discovery_flashes",
+    "_extract_divergences",
+    "_extract_milestones",
+    "_extract_rows_from_datahub_result",
+    "_extract_source_and_zh_headline",
+    "_heat_score",
+    "_is_boilerplate_reason",
+    "_match_citic_industry",
+    "_match_flashes_for_cluster",
+    "_normalize_hypothesis_statement",
+    "_normalize_symbol",
+    "_safe_float",
+    "_theme_keywords",
+    "build_hot_insights",
+    "delete_tracked_theme",
+    "is_quiet_hours_failure",
+    "list_tracked_themes",
+    "match_themes_for_news",
+    "save_tracked_theme",
+]

@@ -1,21 +1,49 @@
 import {
-  Component,
-  Fragment,
   Suspense,
   lazy,
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ComponentType,
-  type ErrorInfo,
   type ReactNode,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { Button, Field, GlassCard, Select, StateView } from './components';
+import { Field, GlassCard, Select, StateView } from './components';
+import {
+  CommandPaletteModal,
+  isCommandPaletteShortcut,
+  searchShellAssetsForPalette,
+  type CommandPaletteItem,
+} from './components/CommandPaletteModal';
+import {
+  DEFAULT_ONBOARDING_STORAGE_KEY,
+  OnboardingGuideCard,
+  type LocalLakeReadiness,
+  type OnboardingStarterAction,
+} from './components/OnboardingGuideCard';
+import {
+  UndoToastHost,
+  installGlobalUndoToastBridge,
+  subscribeUndoToastBus,
+  type UndoToastItem,
+} from './components/UndoToastHost';
+import {
+  COLLAB_DRAWER_EVENT,
+  CollaborationCenterDrawer,
+  OfflineReadOnlyBanner,
+} from './components/CollaborationPanels';
+import {
+  WorkspaceErrorBoundary as CoreWorkspaceErrorBoundary,
+  sanitizeWorkspaceErrorMessage as coreSanitizeWorkspaceErrorMessage,
+  type WorkspaceErrorBoundaryProps,
+} from './components/WorkspaceErrorBoundary';
+import { ShellIcon } from './icons';
+import { createRoutePrefetcher } from './utils/routePrefetch';
 import { ContextPanel, type ContextPanelProps } from './ContextPanel';
 import { applyStartupDefaultHome } from './device-prefs';
 import { PrimaryRail, type PrimaryRailProps } from './PrimaryRail';
@@ -222,24 +250,203 @@ function resolveLazyWorkspaceForHref(href: string): LazyWorkspaceEntry<any> | nu
   return null;
 }
 
+const shellRoutePrefetcher = createRoutePrefetcher(resolveLazyWorkspaceForHref);
+
 export function prefetchRouteChunk(href: string | null | undefined): boolean {
-  if (!href || !href.startsWith('#/')) return false;
-  const conn = (globalThis.navigator as { connection?: { saveData?: boolean } } | undefined)?.connection;
-  if (conn?.saveData) return false;
-  const entry = resolveLazyWorkspaceForHref(href);
-  if (!entry || entry.isResolved()) return false;
-  void entry.preload().catch(() => {
-    /* ignore transient prefetch errors; actual navigation will retry */
-  });
-  return true;
+  return shellRoutePrefetcher.prefetchHref(href);
 }
 
 function prefetchFromEventTarget(target: EventTarget | null) {
-  const el = target as Element | null;
-  const anchor = el?.closest?.('a[href^="#/"]') as HTMLAnchorElement | null;
-  if (!anchor) return;
-  const href = anchor.getAttribute('href');
-  if (href) prefetchRouteChunk(href);
+  shellRoutePrefetcher.prefetchFromEventTarget(target);
+}
+
+const IDLE_PREFETCH_ROUTES: readonly string[] = [
+  '#/market',
+  '#/assets',
+  '#/intel/discovery',
+];
+
+const SHELL_COMMAND_PALETTE_EVENT = 'rwb:open-command-palette';
+
+function navigateToShellHash(href: string): void {
+  if (typeof window === 'undefined' || !href) return;
+  const target = href.startsWith('#') ? href : `#${href}`;
+  if (window.location) {
+    window.location.hash = target;
+  }
+}
+
+function readShellLakeReadiness(): LocalLakeReadiness {
+  const injected = (globalThis as { __RWB_LAKE_READINESS__?: Partial<LocalLakeReadiness> })
+    .__RWB_LAKE_READINESS__;
+  if (injected && typeof injected === 'object') {
+    return {
+      ready: injected.ready !== false,
+      statusLabel: injected.statusLabel,
+      summary: injected.summary,
+      coverageCount: injected.coverageCount,
+      latestTradeDate: injected.latestTradeDate,
+      degradedReason: injected.degradedReason,
+    };
+  }
+  return {
+    ready: true,
+    statusLabel: '本地湖已就绪',
+    summary: '选择下方任意投研起始场景，或按 ⌘K 搜索全市场标的（支持拼音首字母如 tftx）。',
+  };
+}
+
+function buildShellCommandItems(onOpenCollab: () => void): CommandPaletteItem[] {
+  return [
+    {
+      id: 'route-today',
+      category: 'route',
+      title: '今日总览',
+      subtitle: '#/today · 待办、审批与数据动态',
+      keywords: ['today', 'jinri', 'overview'],
+      icon: 'calendarClock',
+      payload: { href: '#/today' },
+    },
+    {
+      id: 'route-market',
+      category: 'route',
+      title: '市场全景',
+      subtitle: '#/market · 全球指数、A股热点与市场宽度',
+      keywords: ['market', 'shichang', 'dashboard'],
+      icon: 'navMarket',
+      payload: { href: '#/market' },
+    },
+    {
+      id: 'route-assets',
+      category: 'route',
+      title: '自选终端',
+      subtitle: '#/assets · K 线终端、筹码分布与 F9 档案',
+      keywords: ['assets', 'zixuan', 'f9', 'kline'],
+      icon: 'navAssets',
+      payload: { href: '#/assets' },
+    },
+    {
+      id: 'route-assets-search',
+      category: 'route',
+      title: '全市场看盘',
+      subtitle: '#/assets/search · 多资产检索与快速看盘',
+      keywords: ['search', 'kanpan', 'stock', 'etf'],
+      icon: 'search',
+      payload: { href: '#/assets/search' },
+    },
+    {
+      id: 'route-intel',
+      category: 'route',
+      title: '实时资讯',
+      subtitle: '#/intel/discovery · 7x24 快讯与催化事件',
+      keywords: ['intel', 'qingbao', 'news', 'discovery'],
+      icon: 'navIntel',
+      payload: { href: '#/intel/discovery' },
+    },
+    {
+      id: 'route-frameworks',
+      category: 'route',
+      title: '主线与逻辑',
+      subtitle: '#/frameworks · 今日裁决、主线图谱与标的库',
+      keywords: ['logic', 'frameworks', 'luoji', 'zhuxian'],
+      icon: 'navLogic',
+      payload: { href: '#/frameworks' },
+    },
+    {
+      id: 'route-simulation',
+      category: 'route',
+      title: '宏观与策略配置',
+      subtitle: '#/simulation/macro · 择时模型与组合回测',
+      keywords: ['strategy', 'simulation', 'celue', 'macro'],
+      icon: 'navStrategy',
+      payload: { href: '#/simulation/macro' },
+    },
+    {
+      id: 'route-reports',
+      category: 'route',
+      title: '研报中心',
+      subtitle: '#/reports · 机构级研报撰写与协同审核',
+      keywords: ['reports', 'yanbao', 'baogao'],
+      icon: 'navReports',
+      payload: { href: '#/reports' },
+    },
+    {
+      id: 'route-delivery',
+      category: 'route',
+      title: '成果交付中心',
+      subtitle: '#/delivery · 周期产物与渠道分发',
+      keywords: ['delivery', 'chengguo', 'publish'],
+      icon: 'archive',
+      payload: { href: '#/delivery' },
+    },
+    {
+      id: 'route-topics',
+      category: 'route',
+      title: '研究专题',
+      subtitle: '#/topics · 研究框架看板与知识库',
+      keywords: ['topics', 'zhuanti', 'board'],
+      icon: 'layers',
+      payload: { href: '#/topics' },
+    },
+    {
+      id: 'route-skills',
+      category: 'route',
+      title: '能力与连接器',
+      subtitle: '#/skills · AI 投研技能与数据源插件',
+      keywords: ['skills', 'nengli', 'connector', 'mcp'],
+      icon: 'navCapability',
+      payload: { href: '#/skills' },
+    },
+    {
+      id: 'route-settings-data',
+      category: 'route',
+      title: '数据源与质量中心',
+      subtitle: '#/settings/data · 本地湖状态与数据源配置',
+      keywords: ['datahub', 'lake', 'shuju', 'settings'],
+      icon: 'database',
+      payload: { href: '#/settings/data' },
+    },
+    {
+      id: 'skill-fingpt-ask',
+      category: 'skill',
+      title: '新建 AI Copilot 投研对话',
+      subtitle: '#/fingpt?view=ask · 深度问答、财报比对与图表生成',
+      keywords: ['ai', 'copilot', 'fingpt', 'ask', 'chat'],
+      icon: 'spark',
+      badge: 'Copilot',
+      payload: { href: '#/fingpt?view=ask' },
+    },
+    {
+      id: 'skill-f9-diagnosis',
+      category: 'skill',
+      title: '个股 F9 深度诊断',
+      subtitle: '快速切换资产终端检视财务、估值与事件全景',
+      keywords: ['f9', 'diagnosis', 'stock', 'gegu'],
+      icon: 'candles',
+      badge: 'F9',
+      payload: { href: '#/assets' },
+    },
+    {
+      id: 'skill-dividend-timing',
+      category: 'skill',
+      title: '中证红利全收益择时复核',
+      subtitle: '基于本地 PIT 研究湖检查红利择时信号',
+      keywords: ['dividend', 'hongli', 'timing', 'zeshi'],
+      icon: 'trendingUp',
+      badge: '择时',
+      payload: { href: '#/simulation/macro' },
+    },
+    {
+      id: 'action-collab-center',
+      category: 'action',
+      title: '打开协作与只读 MCP 中心',
+      subtitle: '查看当前角色权限、软删除回收站与外部 AI MCP 配置',
+      keywords: ['collab', 'xiezuo', 'mcp', 'recycle', 'role', 'rbac'],
+      icon: 'shield',
+      badge: '协作',
+      onSelect: onOpenCollab,
+    },
+  ];
 }
 
 function LazyRouteHost({
@@ -280,125 +487,17 @@ function WorkspaceRouteFallback({ layout = 'cards' }: { layout?: RouteSkeletonLa
   );
 }
 
-const SECRET_ERROR_PATTERNS: Array<[RegExp, string]> = [
-  [/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]'],
-  [/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]'],
-  [/\b(?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*[^\s,;'"&]+/gi, '$&'.slice(0, 0) + '[redacted]'],
-];
+export type { WorkspaceErrorBoundaryProps };
 
 export function sanitizeWorkspaceErrorMessage(error: unknown): string {
-  const raw =
-    error instanceof Error
-      ? error.message || error.name
-      : typeof error === 'string'
-        ? error
-        : '';
-  let cleaned = raw.replace(/\s+/g, ' ').trim();
-  for (const [pattern, replacement] of SECRET_ERROR_PATTERNS) {
-    cleaned = cleaned.replace(pattern, replacement);
-  }
-  if (cleaned.length > 180) {
-    cleaned = `${cleaned.slice(0, 177).trimEnd()}...`;
-  }
-  return cleaned;
+  return coreSanitizeWorkspaceErrorMessage(error);
 }
 
-export interface WorkspaceErrorBoundaryProps {
-  moduleKey: string;
-  moduleLabel?: string;
-  children: ReactNode;
-}
-
-interface WorkspaceErrorBoundaryState {
-  hasError: boolean;
-  errorSummary: string;
-  retryNonce: number;
-}
-
-export class WorkspaceErrorBoundary extends Component<
-  WorkspaceErrorBoundaryProps,
-  WorkspaceErrorBoundaryState
-> {
-  constructor(props: WorkspaceErrorBoundaryProps) {
-    super(props);
-    this.state = { hasError: false, errorSummary: '', retryNonce: 0 };
-  }
-
-  static getDerivedStateFromError(error: unknown): Partial<WorkspaceErrorBoundaryState> {
-    return {
-      hasError: true,
-      errorSummary: sanitizeWorkspaceErrorMessage(error),
-    };
-  }
-
-  componentDidUpdate(prevProps: WorkspaceErrorBoundaryProps) {
-    if (prevProps.moduleKey !== this.props.moduleKey && this.state.hasError) {
-      this.setState({ hasError: false, errorSummary: '' });
-    }
-  }
-
-  componentDidCatch(error: Error, info: ErrorInfo) {
-    const stackLines = String(info?.componentStack || '')
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .slice(0, 4);
-    try {
-      globalThis.console?.error?.('[ResearchWeb] workspace_render_failed', {
-        module: this.props.moduleKey,
-        errorName: error?.name || 'Error',
-        message: sanitizeWorkspaceErrorMessage(error),
-        componentStack: stackLines,
-      });
-    } catch {
-      /* ignore console failures in restricted hosts */
-    }
-  }
-
-  private handleRetry = () => {
-    this.setState((prev) => ({
-      hasError: false,
-      errorSummary: '',
-      retryNonce: prev.retryNonce + 1,
-    }));
-  };
-
-  render() {
-    if (this.state.hasError) {
-      const heading = this.props.moduleLabel
-        ? `${this.props.moduleLabel}模块加载异常`
-        : '当前模块加载异常';
-      return (
-        <div
-          className="page-content rwb-workspace-error-boundary"
-          role="alert"
-          data-workspace-error-boundary={this.props.moduleKey}
-        >
-          <div className="rwb-workspace-error-panel">
-            <h2 className="rwb-workspace-error-title">{heading}</h2>
-            <p className="rwb-workspace-error-desc">
-              已隔离此工作区异常，其他模块仍可正常切换与使用。
-            </p>
-            {this.state.errorSummary ? (
-              <p className="rwb-workspace-error-detail">{this.state.errorSummary}</p>
-            ) : null}
-            <div className="rwb-workspace-error-actions">
-              <Button
-                variant="primary"
-                size="sm"
-                data-workspace-error-retry=""
-                onClick={this.handleRetry}
-              >
-                重新加载当前模块
-              </Button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    return <Fragment key={this.state.retryNonce}>{this.props.children}</Fragment>;
-  }
-}
+/**
+ * Per-workspace ErrorBoundary wrapper delegating to `components/WorkspaceErrorBoundary.tsx`.
+ * Contract markers: `data-workspace-error-boundary=`, `data-workspace-error-retry=`, "重新加载当前模块".
+ */
+export class WorkspaceErrorBoundary extends CoreWorkspaceErrorBoundary {}
 
 function isEditableBlockTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -802,17 +901,12 @@ function Workbench({
     const node = content.current;
     if (!node || (preserveFinGPT && node.querySelector('.fingpt-native-frame'))) return;
     if (lastPainted.current?.node !== node || lastPainted.current.page !== page) {
-      if (typeof DOMParser !== 'undefined') {
-        const parsedNodes = parseMarkupIntoNodes(page);
-        if (typeof node.replaceChildren === 'function') {
-          node.replaceChildren(...parsedNodes);
-        } else {
-          while (node.firstChild) node.removeChild(node.firstChild);
-          for (const child of parsedNodes) node.appendChild(child);
-        }
+      const parsedNodes = parseMarkupIntoNodes(page);
+      if (typeof node.replaceChildren === 'function') {
+        node.replaceChildren(...parsedNodes);
       } else {
-        // Minimal Node FakeDOM test harnesses lack DOMParser and parse via innerHTML.
-        node.innerHTML = page;
+        while (node.firstChild) node.removeChild(node.firstChild);
+        for (const child of parsedNodes) node.appendChild(child);
       }
       lastPainted.current = { node, page };
     }
@@ -1048,6 +1142,83 @@ function Workbench({
             ? 'detail'
             : 'cards';
 
+  const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [collabOpen, setCollabOpen] = useState(false);
+  const [undoToasts, setUndoToasts] = useState<UndoToastItem[]>([]);
+  const [isOffline, setIsOffline] = useState<boolean>(() => {
+    if (typeof navigator === 'undefined') return false;
+    return navigator.onLine === false;
+  });
+
+  const handleDismissUndoToast = useCallback((id: string) => {
+    setUndoToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const handleOpenCollabDrawer = useCallback(() => {
+    setCollabOpen(true);
+  }, []);
+
+  const commandPaletteItems = useMemo(
+    () => buildShellCommandItems(handleOpenCollabDrawer),
+    [handleOpenCollabDrawer],
+  );
+
+  const handlePaletteSelect = useCallback((item: CommandPaletteItem) => {
+    const href = typeof item.payload?.href === 'string' ? item.payload.href : '';
+    if (href) {
+      navigateToShellHash(href);
+    }
+  }, []);
+
+  const handlePaletteCopilotQuery = useCallback((q: string) => {
+    const trimmed = q.trim();
+    if (!trimmed) return;
+    navigateToShellHash(`#/fingpt?view=ask&q=${encodeURIComponent(trimmed)}`);
+    if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+      try {
+        window.dispatchEvent(new CustomEvent('rwb:copilot-quick-query', { detail: { query: trimmed } }));
+      } catch {
+        /* ignore FakeDOM CustomEvent limitations */
+      }
+    }
+  }, []);
+
+  const handleOnboardingStarter = useCallback((starter: OnboardingStarterAction) => {
+    if (starter.route) {
+      navigateToShellHash(starter.route);
+    }
+    if (starter.prompt && typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('rwb:onboarding-starter', {
+            detail: { id: starter.id, title: starter.title, prompt: starter.prompt, route: starter.route },
+          }),
+        );
+      } catch {
+        /* ignore FakeDOM CustomEvent limitations */
+      }
+    }
+  }, []);
+
+  const lakeReadiness = useMemo(() => readShellLakeReadiness(), []);
+
+  useEffect(() => {
+    const unsubscribeUndo = subscribeUndoToastBus((event) => {
+      if (event.type === 'push') {
+        setUndoToasts((prev) => [event.item, ...prev.filter((item) => item.id !== event.item.id)].slice(0, 6));
+      } else if (event.type === 'dismiss') {
+        setUndoToasts((prev) => prev.filter((item) => item.id !== event.id));
+      } else if (event.type === 'clear') {
+        setUndoToasts([]);
+      }
+    });
+    const uninstallUndoBridge = installGlobalUndoToastBridge();
+    return () => {
+      unsubscribeUndo();
+      uninstallUndoBridge();
+    };
+  }, []);
+
   useEffect(() => {
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
     const onFlyoutIntent = (event: Event) => {
@@ -1056,15 +1227,71 @@ function Workbench({
       prefetchFromEventTarget(el);
     };
     const onGlobalShortcut = (event: KeyboardEvent) => {
-      handleGlobalQuickSearchShortcut(event, document);
+      if (event.isComposing || event.defaultPrevented || event.altKey || event.shiftKey) return;
+      if (isCommandPaletteShortcut(event) && !isEditableBlockTarget(event.target)) {
+        event.preventDefault();
+        setCmdkOpen((prev) => !prev);
+      }
     };
+    const onOpenCmdkEvent = () => setCmdkOpen(true);
+    const onOpenCollabEvent = () => setCollabOpen(true);
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+
+    const win = typeof window !== 'undefined'
+      ? (window as Window & {
+          __rwbCommandPalette?: { open: () => void; close: () => void; toggle: () => void };
+          __rwbCollabDrawer?: { open: () => void; close: () => void; toggle: () => void };
+        })
+      : undefined;
+    const prevCmdkBridge = win?.__rwbCommandPalette;
+    const prevCollabBridge = win?.__rwbCollabDrawer;
+    const cmdkBridge = {
+      open: () => setCmdkOpen(true),
+      close: () => setCmdkOpen(false),
+      toggle: () => setCmdkOpen((prev) => !prev),
+    };
+    const collabBridge = {
+      open: () => setCollabOpen(true),
+      close: () => setCollabOpen(false),
+      toggle: () => setCollabOpen((prev) => !prev),
+    };
+    if (win) {
+      win.__rwbCommandPalette = cmdkBridge;
+      win.__rwbCollabDrawer = collabBridge;
+    }
+
+    const cancelIdlePrefetch = shellRoutePrefetcher.scheduleIdlePrefetch(IDLE_PREFETCH_ROUTES, {
+      maxCount: 3,
+      timeoutMs: 2500,
+    });
+
     document.addEventListener('mouseover', onFlyoutIntent);
     document.addEventListener('focusin', onFlyoutIntent);
     window?.addEventListener?.('keydown', onGlobalShortcut);
+    window?.addEventListener?.(SHELL_COMMAND_PALETTE_EVENT, onOpenCmdkEvent);
+    window?.addEventListener?.(COLLAB_DRAWER_EVENT, onOpenCollabEvent);
+    window?.addEventListener?.('online', onOnline);
+    window?.addEventListener?.('offline', onOffline);
     return () => {
+      cancelIdlePrefetch();
       document.removeEventListener('mouseover', onFlyoutIntent);
       document.removeEventListener('focusin', onFlyoutIntent);
       window?.removeEventListener?.('keydown', onGlobalShortcut);
+      window?.removeEventListener?.(SHELL_COMMAND_PALETTE_EVENT, onOpenCmdkEvent);
+      window?.removeEventListener?.(COLLAB_DRAWER_EVENT, onOpenCollabEvent);
+      window?.removeEventListener?.('online', onOnline);
+      window?.removeEventListener?.('offline', onOffline);
+      if (win) {
+        if (win.__rwbCommandPalette === cmdkBridge) {
+          if (prevCmdkBridge === undefined) delete win.__rwbCommandPalette;
+          else win.__rwbCommandPalette = prevCmdkBridge;
+        }
+        if (win.__rwbCollabDrawer === collabBridge) {
+          if (prevCollabBridge === undefined) delete win.__rwbCollabDrawer;
+          else win.__rwbCollabDrawer = prevCollabBridge;
+        }
+      }
     };
   }, []);
 
@@ -1138,9 +1365,33 @@ function Workbench({
           ) : null}
         </div>
         <main id="main" tabIndex={-1}>
+          {isOffline ? (
+            <div className="rwb-shell-offline-host">
+              <OfflineReadOnlyBanner
+                offline={true}
+                localLakeReady={lakeReadiness.ready}
+                onRetry={() => {
+                  if (typeof navigator !== 'undefined' && navigator.onLine !== false) {
+                    setIsOffline(false);
+                  }
+                }}
+              />
+            </div>
+          ) : null}
+          {!settings ? (
+            <div className="rwb-onboarding-host">
+              <OnboardingGuideCard
+                readiness={lakeReadiness}
+                storageKey={DEFAULT_ONBOARDING_STORAGE_KEY}
+                onSelectStarter={handleOnboardingStarter}
+                onOpenDataHub={() => navigateToShellHash('#/settings/data')}
+              />
+            </div>
+          ) : null}
           <WorkspaceErrorBoundary
             moduleKey={settings ? 'background' : activeWorkspaceKey}
             moduleLabel={settings ? undefined : activeWorkspaceLabel}
+            retryLabel="重新加载当前模块"
           >
             <LazyRouteHost
               entry={settings ? null : activeMainLazyEntry}
@@ -1153,7 +1404,11 @@ function Workbench({
           {settings ? (
             <div className="page-content rwb-settings-modal-host" key="rwb-settings-page">
               {noticesHtml ? <ParsedFragmentHost markup={noticesHtml} /> : null}
-              <WorkspaceErrorBoundary moduleKey="settings" moduleLabel="系统设置">
+              <WorkspaceErrorBoundary
+                moduleKey="settings"
+                moduleLabel="系统设置"
+                retryLabel="重新加载当前模块"
+              >
                 <LazyRouteHost
                   entry={LazySettingsWorkbench}
                   layout="detail"
@@ -1185,6 +1440,59 @@ function Workbench({
         <MemoOverlaysHost />
       )}
       {!settings && appearance && createPortal(<AppearanceSettings {...appearance} />, settingsHost)}
+      <div
+        className="rwb-shell-ux-dock"
+        role="toolbar"
+        aria-label="快捷命令与协作工具栏"
+        data-rwb-ux-dock="true"
+      >
+        <button
+          type="button"
+          className="rwb-shell-ux-btn"
+          data-open-cmdk="true"
+          aria-label="打开全局命令面板 (⌘K)"
+          data-tooltip="全局命令面板 ⌘K"
+          onClick={() => setCmdkOpen(true)}
+        >
+          <ShellIcon name="search" className="ui-icon" />
+          <kbd className="rwb-cmdk-kbd">⌘K</kbd>
+        </button>
+        <button
+          type="button"
+          className="rwb-shell-ux-btn"
+          data-open-collab-drawer="true"
+          aria-label="打开协作与连接中心"
+          data-tooltip="协作与连接中心"
+          onClick={() => setCollabOpen(true)}
+        >
+          <ShellIcon name="shield" className="ui-icon" />
+          <span>协作</span>
+        </button>
+      </div>
+      {cmdkOpen ? (
+        <CommandPaletteModal
+          open={true}
+          onOpenChange={setCmdkOpen}
+          enableGlobalShortcut={false}
+          items={commandPaletteItems}
+          asyncSearch={searchShellAssetsForPalette}
+          onSelectItem={handlePaletteSelect}
+          onCopilotQuery={handlePaletteCopilotQuery}
+        />
+      ) : null}
+      {collabOpen ? (
+        <CollaborationCenterDrawer
+          open={true}
+          onClose={() => setCollabOpen(false)}
+          currentRole={rail.account?.role || 'owner'}
+          accountName={rail.account?.username || null}
+          offline={isOffline}
+          localLakeReady={lakeReadiness.ready}
+        />
+      ) : null}
+      {undoToasts.length > 0 ? (
+        <UndoToastHost items={undoToasts} onDismiss={handleDismissUndoToast} />
+      ) : null}
       <MemoHarnessBridgeWidget />
     </>
   );

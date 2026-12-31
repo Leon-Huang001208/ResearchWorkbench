@@ -839,3 +839,59 @@ def test_source_dedup_log_pruning_and_institutional_cover_question_formatting(
         assert "**" not in p1_text
         assert "`" not in p1_text
         assert "贵州茅台（600519.SH）" in p1_text
+
+
+def test_csv_export_sanitizes_spreadsheet_formula_injection(tmp_path: Path) -> None:
+    """FinGPT CSV serializer neutralizes =, +, -, @, tab, and leading-space formula cells."""
+    import csv
+
+    raw_csv = exporters_mod._serialize_rows_to_csv(
+        ["ticker", "=EvilHeader", "note"],
+        [
+            ["300750.SZ", "=CMD|' /C calc'!A0", "+1+1"],
+            ["002594.SZ", "-2+3", "@SUM(A1:A2)"],
+            ["600519.SH", '\t=HYPERLINK("http://evil")', " =1+1"],
+            ["000001.SZ", "正常文本", None],
+        ],
+    )
+    decoded = raw_csv.decode("utf-8-sig")
+    parsed = list(csv.reader(io.StringIO(decoded)))
+    assert parsed[0] == ["ticker", "'=EvilHeader", "note"]
+    assert parsed[1] == ["300750.SZ", "'=CMD|' /C calc'!A0", "'+1+1"]
+    assert parsed[2] == ["002594.SZ", "'-2+3", "'@SUM(A1:A2)"]
+    assert parsed[3] == ["600519.SH", '\'\t=HYPERLINK("http://evil")', "' =1+1"]
+    assert parsed[4] == ["000001.SZ", "正常文本", ""]
+
+    # End-to-end ZIP export carries sanitized inline DataHub CSV
+    _app, client, orch, sid = _seed_rich_session(tmp_path)
+    session_root = orch.store.directory(sid)
+    ledger = orch.ledgers.load(sid, session_root)
+    for src in ledger["sources"]:
+        if src.get("source_kind") == "datahub":
+            src["preview_rows"] = [
+                {
+                    "symbol": '=HYPERLINK("http://evil")',
+                    "gross_margin": 27.8,
+                    "net_profit_bn": "+148.6",
+                }
+            ]
+    orch.ledgers.save(sid, session_root, ledger)
+
+    resp = client.post(
+        f"/api/research/fingpt-harness/sessions/{sid}/export",
+        json={
+            "format": "zip",
+            "scope": "report",
+            "include_charts": False,
+            "include_datahub_csv": True,
+            "zip_formats": ["md"],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        dh_csv_name = next(
+            n for n in zf.namelist() if n.startswith("data/S1_") and n.endswith(".csv")
+        )
+        rows = list(csv.reader(io.StringIO(zf.read(dh_csv_name).decode("utf-8-sig"))))
+        assert rows[1][0] == '\'=HYPERLINK("http://evil")'
+        assert rows[1][2] == "'+148.6"

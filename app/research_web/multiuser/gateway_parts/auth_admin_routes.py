@@ -5,18 +5,34 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import json
 import math
+import os
 import secrets
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
+from pydantic import Field
 
 from ..accounts import SESSION_TTL_SECONDS, AccountError
+from ..collaboration_policy import utc_now_iso
 from ..quota import quota_summary, resolve_user_quota_bytes
 from ..runtime import RuntimeErrorSafe
 from ..security import ROBOTS_TXT_BODY, _valid_ip_text
+from ..share_links import ShareLinkStore
+from ..sso_oauth import (
+    SsoBindingStore,
+    SsoOAuthError,
+    SsoProviderRegistry,
+    SsoStateStore,
+    build_authorize_url,
+    complete_sso_callback,
+    issue_account_session,
+    resolve_sso_credentials,
+)
+from ..webhook_notify import validate_webhook_url
 from .context import GatewayContext, gateway_facade
 from .schemas import (
     AdminAlertConfigBody,
@@ -27,11 +43,117 @@ from .schemas import (
     Login,
     NewPassword,
     NewUser,
+    StrictBody,
     UnbanIpBody,
     UnlockAccountBody,
     UpdateUserGovernance,
     UserStatus,
 )
+
+
+class SsoCallbackBody(StrictBody):
+    code: str = Field(min_length=1, max_length=2048)
+    state: str = Field(min_length=16, max_length=512)
+    redirect_uri: str | None = Field(default=None, max_length=1024)
+
+
+class OffboardUserBody(StrictBody):
+    successor_user_id: str | None = Field(default=None, min_length=1, max_length=128)
+    reason: str = Field(default="", max_length=256)
+    transfer_private_metadata: bool = True
+
+
+def _get_sso_registry(app: FastAPI) -> SsoProviderRegistry:
+    existing = getattr(app.state, "sso_registry", None)
+    if isinstance(existing, SsoProviderRegistry):
+        return existing
+    registry = SsoProviderRegistry()
+    app.state.sso_registry = registry
+    return registry
+
+
+def _get_sso_state_store(app: FastAPI) -> SsoStateStore:
+    existing = getattr(app.state, "sso_state_store", None)
+    if isinstance(existing, SsoStateStore):
+        return existing
+    store = SsoStateStore()
+    app.state.sso_state_store = store
+    return store
+
+
+def _get_sso_binding_store(app: FastAPI, ctx: GatewayContext) -> SsoBindingStore:
+    existing = getattr(app.state, "sso_bindings", None)
+    if isinstance(existing, SsoBindingStore):
+        return existing
+    store = SsoBindingStore(ctx.accounts.root / "shared" / "sso")
+    app.state.sso_bindings = store
+    return store
+
+
+def _get_share_link_store_for_offboard(app: FastAPI, ctx: GatewayContext) -> ShareLinkStore:
+    existing = getattr(app.state, "share_links", None)
+    if isinstance(existing, ShareLinkStore):
+        return existing
+    store = ShareLinkStore(ctx.accounts.root / "shared" / "share-links")
+    app.state.share_links = store
+    return store
+
+
+def _record_ownership_transfer_manifest(
+    ctx: GatewayContext,
+    *,
+    actor_id: str,
+    from_user_id: str,
+    from_username: str,
+    to_user_id: str,
+    to_username: str,
+    reason: str,
+) -> dict[str, Any]:
+    """Persist an append-only ownership transfer receipt for offboarded private resources."""
+    reports = ctx.reports_store.list_reports(is_admin=True)
+    transferred_report_ids = [
+        str(item["id"])
+        for item in reports
+        if item.get("author_id") == from_user_id or item.get("author_username") == from_username
+    ]
+    watchlists = ctx.watchlists_store.list_watchlists(is_admin=True)
+    transferred_watchlist_ids = [
+        str(item["id"])
+        for item in watchlists
+        if item.get("created_by") in {from_user_id, from_username}
+    ]
+    transfer_record = {
+        "transfer_id": f"xfr_{secrets.token_hex(10)}",
+        "transferred_at": utc_now_iso(),
+        "actor_id": actor_id,
+        "from_user_id": from_user_id,
+        "from_username": from_username,
+        "to_user_id": to_user_id,
+        "to_username": to_username,
+        "reason": reason,
+        "private_workspace_owner_transfer": {
+            "workspace_id": f"personal:{from_user_id}",
+            "previous_owner_id": from_user_id,
+            "successor_owner_id": to_user_id,
+        },
+        "transferred_report_ids": transferred_report_ids,
+        "transferred_watchlist_ids": transferred_watchlist_ids,
+    }
+    ledger_dir = ctx.accounts.root / "shared"
+    ledger_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    ledger_path = ledger_dir / "ownership_transfers.jsonl"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    fd = os.open(str(ledger_path), flags, 0o600)
+    try:
+        os.write(
+            fd,
+            (json.dumps(transfer_record, ensure_ascii=False, sort_keys=True) + "\n").encode(
+                "utf-8"
+            ),
+        )
+    finally:
+        os.close(fd)
+    return transfer_record
 
 
 def register_entry_routes(app: FastAPI, ctx: GatewayContext) -> None:
@@ -192,6 +314,200 @@ def register_auth_admin_routes(app: FastAPI, ctx: GatewayContext) -> None:
             samesite="lax",
         )
         return response
+
+    @app.get("/api/server/sso/providers")
+    async def sso_list_providers():
+        registry = _get_sso_registry(app)
+        keyring_backend = getattr(app.state, "sso_keyring", None)
+        environ_override = getattr(app.state, "sso_environ", None)
+        items = registry.list_providers(
+            keyring_backend=keyring_backend,
+            environ=environ_override,
+        )
+        return {
+            "enabled": any(bool(item.get("configured")) for item in items),
+            "providers": items,
+        }
+
+    @app.get("/api/server/sso/{provider_id}/authorize")
+    async def sso_authorize(
+        provider_id: str,
+        request: Request,
+        redirect_uri: str | None = None,
+        return_to: str = "/",
+        redirect: bool = False,
+    ):
+        registry = _get_sso_registry(app)
+        state_store = _get_sso_state_store(app)
+        keyring_backend = getattr(app.state, "sso_keyring", None)
+        environ_override = getattr(app.state, "sso_environ", None)
+        spec = registry.get_provider(provider_id)
+        cid, csec = resolve_sso_credentials(
+            spec, keyring_backend=keyring_backend, environ=environ_override
+        )
+        if not cid or not csec or not spec.authorize_url.strip():
+            raise SsoOAuthError(
+                f"SSO 提供方 {spec.provider_id} 尚未启用或未配置完整凭据",
+                "sso_not_configured",
+                503,
+            )
+        prefix = gw._forwarded_prefix(request)
+        default_callback = f"{ctx.origin}{prefix}/api/server/sso/{spec.provider_id}/callback"
+        resolved_redirect = (redirect_uri or default_callback).strip()
+        auth_req = build_authorize_url(
+            spec,
+            redirect_uri=resolved_redirect,
+            client_id=cid,
+            state_store=state_store,
+            registry=registry,
+            keyring_backend=keyring_backend,
+            environ=environ_override,
+            return_to=return_to,
+        )
+        if redirect:
+            return RedirectResponse(
+                auth_req.authorize_url,
+                status_code=302,
+                headers={"Cache-Control": "no-store"},
+            )
+        return JSONResponse(
+            {
+                "ok": True,
+                "provider_id": auth_req.provider_id,
+                "authorize_url": auth_req.authorize_url,
+                "state": auth_req.state,
+                "code_challenge": auth_req.code_challenge,
+                "code_challenge_method": auth_req.code_challenge_method,
+                "redirect_uri": auth_req.redirect_uri,
+                "return_to": auth_req.return_to,
+                "expires_at": auth_req.expires_at,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def _handle_sso_callback(
+        provider_id: str,
+        request: Request,
+        *,
+        code: str,
+        state: str,
+        redirect_uri: str | None = None,
+        idp_error: str | None = None,
+    ) -> JSONResponse:
+        if idp_error:
+            raise SsoOAuthError("企业身份提供方拒绝了本次授权", "sso_idp_error", 400)
+        registry = _get_sso_registry(app)
+        state_store = _get_sso_state_store(app)
+        binding_store = _get_sso_binding_store(app, ctx)
+        keyring_backend = getattr(app.state, "sso_keyring", None)
+        environ_override = getattr(app.state, "sso_environ", None)
+        identity_resolver = getattr(app.state, "sso_identity_resolver", None)
+        allowed_domains = getattr(app.state, "sso_allowed_domains", None)
+        auto_provision = bool(
+            getattr(
+                app.state,
+                "sso_auto_provision",
+                os.environ.get("RWB_SSO_AUTO_PROVISION", "").strip().lower()
+                in {"1", "true", "yes"},
+            )
+        )
+        outcome = await asyncio.to_thread(
+            complete_sso_callback,
+            provider_id=provider_id,
+            code=code,
+            state=state,
+            state_store=state_store,
+            registry=registry,
+            keyring_backend=keyring_backend,
+            environ=environ_override,
+            expected_redirect_uri=redirect_uri,
+            account_store=ctx.accounts,
+            binding_store=binding_store,
+            allowed_domains=allowed_domains,
+            auto_provision=auto_provision,
+            identity_resolver=identity_resolver,
+        )
+        mapping = outcome.mapping
+        if mapping.status not in {"linked", "provisioned"} or not mapping.account_id:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "authenticated": False,
+                    "provider_id": outcome.provider_id,
+                    "status": mapping.status,
+                    "suggested_username": mapping.username,
+                    "email": mapping.email,
+                },
+                status_code=202,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        token, account = await asyncio.to_thread(
+            issue_account_session,
+            ctx.accounts,
+            mapping.account_id,
+            user_agent=request.headers.get("user-agent"),
+            device_label=f"SSO · {outcome.provider_id}",
+        )
+        previous = request.cookies.get(gw.COOKIE)
+        if previous and previous != token:
+            await asyncio.to_thread(ctx.accounts.logout, previous)
+        prefix = gw._forwarded_prefix(request)
+        cookie_path = f"{prefix}/" if prefix else "/"
+        response = JSONResponse(
+            {
+                "ok": True,
+                "authenticated": True,
+                "provider_id": outcome.provider_id,
+                "status": mapping.status,
+                "matched_by": mapping.matched_by,
+                "return_to": outcome.return_to,
+                "user": account.public(),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+        response.set_cookie(
+            gw.COOKIE,
+            token,
+            max_age=SESSION_TTL_SECONDS,
+            httponly=True,
+            secure=ctx.secure,
+            samesite="strict",
+            path=cookie_path,
+        )
+        return response
+
+    @app.get("/api/server/sso/{provider_id}/callback")
+    async def sso_callback_get(
+        provider_id: str,
+        request: Request,
+        code: str = "",
+        state: str = "",
+        redirect_uri: str | None = None,
+        error: str | None = None,
+    ):
+        return await _handle_sso_callback(
+            provider_id,
+            request,
+            code=code,
+            state=state,
+            redirect_uri=redirect_uri,
+            idp_error=error,
+        )
+
+    @app.post("/api/server/sso/{provider_id}/callback")
+    async def sso_callback_post(
+        provider_id: str,
+        body: SsoCallbackBody,
+        request: Request,
+    ):
+        return await _handle_sso_callback(
+            provider_id,
+            request,
+            code=body.code,
+            state=body.state,
+            redirect_uri=body.redirect_uri,
+        )
 
     @app.get("/api/server/me")
     async def me(request: Request):
@@ -809,6 +1125,82 @@ def register_auth_admin_routes(app: FastAPI, ctx: GatewayContext) -> None:
             **q_summary,
         }
 
+    @app.post("/api/server/users/{user_id}/offboard")
+    async def offboard_user_route(user_id: str, body: OffboardUserBody, request: Request):
+        actor = ctx.admin(request)
+        primary_user_id = ctx.resolve_primary_user_id()
+        target = await asyncio.to_thread(ctx.accounts.get_user, user_id)
+        successor_username: str | None = None
+        if body.successor_user_id is not None:
+            successor_account = await asyncio.to_thread(
+                ctx.accounts.get_user, body.successor_user_id
+            )
+            successor_username = successor_account.username
+
+        def _handover_private_metadata(from_uid: str, to_uid: str) -> dict[str, Any]:
+            if not body.transfer_private_metadata:
+                return {"skipped": True}
+            return _record_ownership_transfer_manifest(
+                ctx,
+                actor_id=actor.id,
+                from_user_id=from_uid,
+                from_username=target.username,
+                to_user_id=to_uid,
+                to_username=successor_username or to_uid,
+                reason=body.reason,
+            )
+
+        result = await asyncio.to_thread(
+            ctx.accounts.offboard_user,
+            actor.id,
+            user_id,
+            successor_user_id=body.successor_user_id,
+            reason=body.reason,
+            primary_user_id=primary_user_id,
+            resource_handover=(
+                _handover_private_metadata if body.successor_user_id is not None else None
+            ),
+        )
+        await ctx.pool.stop(user_id)
+        await ctx.data_bridge.disconnect(user_id)
+        ctx.quota_tracker.invalidate(user_id)
+        if ctx.facade is not None:
+            await asyncio.to_thread(ctx.facade.harness.tokens.revoke_all_tokens, user_id)
+        share_store = _get_share_link_store_for_offboard(app, ctx)
+        share_revocation = await asyncio.to_thread(
+            share_store.revoke_links_for_creators,
+            [target.id, target.username],
+            revoked_by=actor.id,
+            reason=body.reason or "account_offboarded",
+        )
+        sso_bindings = _get_sso_binding_store(app, ctx)
+        revoked_sso_bindings = await asyncio.to_thread(
+            sso_bindings.delete_bindings_for_account, target.id
+        )
+        gw.log.info(
+            "multiuser_user_offboarded_via_gateway",
+            target_user_id=user_id,
+            actor_id=actor.id,
+            revoked_share_links=share_revocation["revoked_count"],
+            revoked_sso_bindings=revoked_sso_bindings,
+        )
+        return {
+            "ok": True,
+            **result,
+            "revoked_share_links": share_revocation,
+            "revoked_sso_bindings": revoked_sso_bindings,
+        }
+
+    @app.get("/api/server/users/{user_id}/audit-log")
+    async def user_audit_log(user_id: str, request: Request, limit: int = 100):
+        ctx.admin(request)
+        items = await asyncio.to_thread(
+            ctx.accounts.list_audit_events,
+            target_user_id=user_id,
+            limit=max(1, min(int(limit), 500)),
+        )
+        return {"user_id": user_id, "items": items}
+
     @app.delete("/api/server/users/{user_id}")
     async def delete_user(user_id: str, request: Request):
         actor = ctx.admin(request)
@@ -893,6 +1285,8 @@ def register_auth_admin_routes(app: FastAPI, ctx: GatewayContext) -> None:
     @app.put("/api/server/security/alerts")
     async def security_alerts_put(body: AdminAlertConfigBody, request: Request):
         ctx.admin(request)
+        if not body.clear_webhook and body.webhook_url is not None and body.webhook_url.strip():
+            validate_webhook_url(body.webhook_url, resolve_dns=False)
         try:
             updated = await asyncio.to_thread(
                 ctx.alert_notifier.update_config,

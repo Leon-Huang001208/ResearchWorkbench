@@ -3632,3 +3632,248 @@ def test_strategy_experiments_router_delegates_to_strategy_experiment_access(
         headers={"X-RWB-Tenant-Gateway-Key": key_value},
     )
     assert ok_resp.status_code == 200, ok_resp.text
+
+
+# ---------------------------------------------------------------------------
+# Wave 5 Track H: AI FinOps (SemanticResponseCache + ModelTierRouter)
+# and Decision Journal 1W / 1M / 3M PIT Outcome Attribution BI
+# ---------------------------------------------------------------------------
+
+
+def test_ai_finops_semantic_cache_ttl_lru_and_thread_safety():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.research_web.ai_finops import SemanticResponseCache
+
+    now = [1000.0]
+    cache = SemanticResponseCache(max_entries=2, default_ttl_seconds=60.0, clock=lambda: now[0])
+
+    # Initial miss
+    assert cache.get("fingpt_qa", "600519.SH", "分析茅台最新季报", {"as_of": "2026-12-01"}) is None
+    assert cache.cache_misses == 1
+    assert cache.cache_hits == 0
+
+    # Put + normalized hit (case/whitespace/dict-key-order insensitive)
+    cache.put(
+        "FinGPT_QA",
+        "600519.sh",
+        "分析茅台   最新季报\n",
+        {"answer": "毛利率保持高位"},
+        {"b": 2, "a": 1},
+        estimated_cost_usd=0.0125,
+        model="deepseek-reasoner",
+    )
+    res = cache.lookup("fingpt_qa", "600519.SH", "分析茅台 最新季报", {"a": 1, "b": 2})
+    assert res.hit is True
+    assert res.value == {"answer": "毛利率保持高位"}
+    assert res.estimated_usd_saved == 0.0125
+    assert cache.cache_hits == 1
+    assert cache.estimated_usd_saved == 0.0125
+
+    # LRU eviction: add entry 2, touch entry 1, add entry 3 -> entry 2 evicted
+    cache.put("fingpt_qa", "000858.SZ", "五粮液点评", {"answer": "ok"}, estimated_cost_usd=0.005)
+    assert cache.get("fingpt_qa", "600519.SH", "分析茅台 最新季报", {"a": 1, "b": 2}) is not None
+    cache.put("fingpt_qa", "300750.SZ", "宁德时代点评", {"answer": "ok3"}, estimated_cost_usd=0.006)
+    assert cache.get("fingpt_qa", "000858.SZ", "五粮液点评") is None
+    assert cache.get("fingpt_qa", "600519.SH", "分析茅台 最新季报", {"a": 1, "b": 2}) is not None
+    assert cache.stats()["evictions"] == 1
+
+    # TTL expiration
+    now[0] += 61.0
+    assert cache.get("fingpt_qa", "600519.SH", "分析茅台 最新季报", {"a": 1, "b": 2}) is None
+    assert cache.stats()["expired_evictions"] >= 1
+
+    # Concurrent thread safety
+    shared_cache = SemanticResponseCache(max_entries=32, default_ttl_seconds=120.0)
+    shared_cache.put(
+        "summary_short", "H00922.CSI", "红利低波综述", "stable", estimated_cost_usd=0.002
+    )
+
+    def _worker(i: int) -> bool:
+        if i % 2 == 0:
+            return shared_cache.get("summary_short", "H00922.CSI", "红利低波综述") == "stable"
+        shared_cache.put("summary_short", f"SYM{i:02d}", f"prompt {i}", i, estimated_cost_usd=0.001)
+        return True
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        outcomes = list(pool.map(_worker, range(24)))
+    assert all(outcomes)
+    assert shared_cache.cache_hits == 12
+    assert shared_cache.estimated_usd_saved == round(12 * 0.002, 8)
+
+
+def test_ai_finops_model_tier_router_and_cost_ledger_integration():
+    from app.research_web.ai_finops import ModelTierRouter
+    from app.research_web.runtime_telemetry import LlmCostLedger
+
+    router = ModelTierRouter()
+    assert router.classify_task_tier("classification", context_chars=400) == "fast"
+    assert router.classify_task_tier("fingpt_qa", context_chars=6000, tool_depth=2) == "standard"
+    assert router.classify_task_tier("investment_memo", context_chars=2000) == "flagship"
+    assert router.classify_task_tier("fingpt_qa", context_chars=1000, tool_depth=4) == "flagship"
+    assert router.classify_task_tier("extraction", context_tokens=40_000) == "flagship"
+    assert router.classify_task_tier("comparison", multi_doc_count=6) == "flagship"
+
+    fast_decision = router.route(
+        "nl_parse",
+        context_tokens=1000,
+        expected_completion_tokens=400,
+    )
+    assert fast_decision.selected_tier == "fast"
+    assert fast_decision.estimated_savings_usd > 0.0
+    assert fast_decision.savings_ratio > 0.8
+
+    # Budget-aware downgrade with LlmCostLedger
+    ledger = LlmCostLedger()
+    ledger.set_workspace_budget("ws-finops", 0.005)
+    downgraded = router.route(
+        "investment_memo",
+        context_tokens=2000,
+        expected_completion_tokens=1000,
+        workspace_id="ws-finops",
+        ledger=ledger,
+    )
+    assert downgraded.classified_tier == "flagship"
+    assert downgraded.selected_tier in {"standard", "fast"}
+    assert downgraded.budget_downgraded is True
+    assert downgraded.budget_allowed is True
+
+    # Cache hit does not charge ledger; cache miss charges ledger accurately
+    hit_rec = router.record_routed_usage(
+        ledger,
+        "ws-finops",
+        downgraded,
+        prompt_tokens=2000,
+        completion_tokens=1000,
+        cache_hit=True,
+    )
+    assert hit_rec["charged_usd"] == 0.0
+    assert hit_rec["ledger_recorded"] is False
+    assert ledger.workspace_rollup("ws-finops")["calls"] == 0
+
+    miss_rec = router.record_routed_usage(
+        ledger,
+        "ws-finops",
+        downgraded,
+        prompt_tokens=2000,
+        completion_tokens=1000,
+        cache_hit=False,
+    )
+    assert miss_rec["ledger_recorded"] is True
+    assert miss_rec["charged_usd"] > 0.0
+    assert ledger.workspace_rollup("ws-finops")["calls"] == 1
+
+    # Exhausted budget flags budget_allowed=False
+    ledger.set_workspace_budget("ws-empty", 0.00001)
+    blocked = router.route(
+        "classification",
+        context_tokens=1000,
+        expected_completion_tokens=500,
+        workspace_id="ws-empty",
+        ledger=ledger,
+    )
+    assert blocked.budget_allowed is False
+
+
+def test_decision_attribution_pit_1w_1m_3m_and_no_future_peek():
+    from app.research_web.decision_attribution import evaluate_decision_outcomes
+
+    # Build 80 deterministic trading days (weekdays only) starting 2026-01-05
+    trading_days: list[str] = []
+    cur = date(2026, 1, 5)
+    while len(trading_days) < 80:
+        if cur.weekday() < 5:
+            trading_days.append(cur.isoformat())
+        cur += timedelta(days=1)
+
+    # Stock A trends upward linearly (+1% per trading day), Stock B drops (-0.5% per day)
+    # Benchmark grows +0.2% per trading day
+    stock_a = [(d, round(100.0 * (1.0 + 0.01 * i), 6)) for i, d in enumerate(trading_days)]
+    stock_b = [(d, round(100.0 * (1.0 - 0.005 * i), 6)) for i, d in enumerate(trading_days)]
+    bench = [(d, round(1000.0 * (1.0 + 0.002 * i), 6)) for i, d in enumerate(trading_days)]
+
+    decisions = [
+        {
+            "entry_id": "d-win-long",
+            "symbol": "600519.SH",
+            "action": "buy",
+            "trade_date": trading_days[0],
+            "weight": 0.6,
+            "framework_id": "fw_momentum",
+        },
+        {
+            "entry_id": "d-win-short",
+            "symbol": "000001.SZ",
+            "action": "sell",
+            "trade_date": trading_days[0],
+            "weight": 0.4,
+            "framework_id": "fw_veto",
+        },
+        {
+            "entry_id": "d-loss-long",
+            "symbol": "000001.SZ",
+            "action": "buy",
+            "trade_date": trading_days[5],
+            "weight": 0.5,
+            "framework_id": "fw_momentum",
+        },
+        {
+            # Late decision: only 10 bars ahead -> 1W evaluated, 1M and 3M must remain pending!
+            "entry_id": "d-partial-pit",
+            "symbol": "600519.SH",
+            "action": "buy",
+            "trade_date": trading_days[69],
+            "weight": 0.5,
+            "framework_id": "fw_momentum",
+        },
+    ]
+
+    report = evaluate_decision_outcomes(
+        decisions,
+        {"600519.SH": stock_a, "000001.SZ": stock_b},
+        benchmark_series=bench,
+    )
+    assert report["total_decisions"] == 4
+    by_id = {d["entry_id"]: d for d in report["decisions"]}
+
+    # Verify exact 1W (+5), 1M (+21), 3M (+63) math for d-win-long
+    win_long = by_id["d-win-long"]
+    assert win_long["horizons"]["1W"]["status"] == "evaluated"
+    assert win_long["horizons"]["1W"]["raw_return"] == round((105.0 / 100.0) - 1.0, 6)
+    assert win_long["horizons"]["1W"]["benchmark_return"] == round((1010.0 / 1000.0) - 1.0, 6)
+    assert win_long["horizons"]["1W"]["excess_return"] == round(0.05 - 0.01, 6)
+    assert win_long["horizons"]["1M"]["raw_return"] == round((121.0 / 100.0) - 1.0, 6)
+    assert win_long["horizons"]["3M"]["raw_return"] == round((163.0 / 100.0) - 1.0, 6)
+
+    # Short decision profits when stock_b drops
+    win_short = by_id["d-win-short"]
+    assert win_short["horizons"]["1W"]["raw_return"] < 0.0
+    assert win_short["horizons"]["1W"]["directional_return"] > 0.0
+
+    # Partial PIT decision must NOT peek past available bars
+    partial = by_id["d-partial-pit"]
+    assert partial["horizons"]["1W"]["status"] == "evaluated"
+    assert partial["horizons"]["1M"]["status"] == "pending"
+    assert partial["horizons"]["1M"]["directional_return"] is None
+    assert partial["horizons"]["3M"]["status"] == "pending"
+    assert partial["horizons"]["3M"]["available_bars_ahead"] == 10
+
+    # Aggregate hit rate, payoff ratio, and equity attribution
+    s_1w = report["summary_by_horizon"]["1W"]
+    assert s_1w["evaluated_count"] == 4
+    assert s_1w["hit_rate"] == 0.75
+    assert s_1w["payoff_ratio"] is not None and s_1w["payoff_ratio"] > 0.0
+    assert "fw_momentum" in report["equity_attribution"]["by_framework"]
+    assert "600519.SH" in report["equity_attribution"]["by_symbol"]
+
+    # Strict PIT as_of_date cutoff: capping at trading_days[10] blocks 1M/3M for day-0 entries
+    pit_capped = evaluate_decision_outcomes(
+        decisions,
+        {"600519.SH": stock_a, "000001.SZ": stock_b},
+        benchmark_series=bench,
+        as_of_date=trading_days[10],
+    )
+    capped_by_id = {d["entry_id"]: d for d in pit_capped["decisions"]}
+    assert capped_by_id["d-win-long"]["horizons"]["1W"]["status"] == "evaluated"
+    assert capped_by_id["d-win-long"]["horizons"]["1M"]["status"] == "pending"
+    assert capped_by_id["d-partial-pit"]["horizons"]["1W"]["status"] == "pending_entry"

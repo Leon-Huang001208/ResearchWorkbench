@@ -26,7 +26,7 @@ import {
 import { AuditLogModule } from './modules/AuditLogModule';
 import { CatalogModule } from './modules/CatalogModule';
 import { OverviewModule } from './modules/OverviewModule';
-import { QualityModule } from './modules/QualityModule';
+import { QualityModule, ReliabilityFinOpsStrip } from './modules/QualityModule';
 import { RoutingPolicyModule } from './modules/RoutingPolicyModule';
 import { SourcesModule } from './modules/SourcesModule';
 import { SyncJobsModule } from './modules/SyncJobsModule';
@@ -38,6 +38,7 @@ import type {
   CorrectionRegistryEvent,
   DataHubCenterInitialData,
   DataHubModuleId,
+  DataHubReliabilityData,
   LocalStoreGapItem,
   LocalStoreStatusData,
   ReportWorkflowSummaryItem,
@@ -176,6 +177,9 @@ function DataHubCenterWorkspaceImpl({
     () => initialData?.workflows ?? null,
   );
   const [corrections] = useState<CorrectionRegistryEvent[]>(() => initialData?.corrections ?? []);
+  const [reliability, setReliability] = useState<DataHubReliabilityData | null>(
+    () => initialData?.reliability ?? null,
+  );
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -235,7 +239,7 @@ function DataHubCenterWorkspaceImpl({
       setLoadError('');
 
       try {
-        const [catData, toolsData, whData, lsData, wfData, rsiData] = await Promise.all([
+        const [catData, toolsData, whData, lsData, wfData, rsiData, relData] = await Promise.all([
           safeFetchJson<CatalogResponseData>(fetchFn, withBase('/api/research/data/catalog'), controller.signal),
           safeFetchJson<ToolsDirectoryResponseData>(fetchFn, withBase('/api/research/data/tools'), controller.signal),
           safeFetchJson<WarehouseStatusData>(fetchFn, withBase('/api/research/data/warehouse'), controller.signal),
@@ -254,6 +258,11 @@ function DataHubCenterWorkspaceImpl({
             withBase('/api/research/datahub/rsi/status'),
             controller.signal,
           ),
+          safeFetchJson<DataHubReliabilityData>(
+            fetchFn,
+            withBase('/api/research/data/reliability'),
+            controller.signal,
+          ),
         ]);
         if (controller.signal.aborted) return;
 
@@ -261,6 +270,9 @@ function DataHubCenterWorkspaceImpl({
         if (toolsData && Array.isArray(toolsData.domains)) setToolsDir(toolsData);
         if (whData && ('configured' in whData || 'enabled' in whData)) setWarehouse(whData);
         if (rsiData && typeof rsiData.total_events === 'number') setRsiStatus(rsiData);
+        if (relData && ('hit_rate' in relData || 'circuit_breakers' in relData)) {
+          setReliability(relData);
+        }
         if (lsData && ('workdisk' in lsData || 'datasets' in lsData || 'initialized' in lsData)) {
           setLocalStore(lsData);
           const openGaps = lsData.open_gaps_count ?? 0;
@@ -584,6 +596,10 @@ function DataHubCenterWorkspaceImpl({
         onJumpModule={setActiveModule}
       />
 
+      {activeModule !== 'quality' ? (
+        <ReliabilityFinOpsStrip reliability={reliability} compact />
+      ) : null}
+
       {rsiOpen ? (
         <div data-datahub-rsi-host="">
           <RsiEvolutionPanel
@@ -645,7 +661,11 @@ function DataHubCenterWorkspaceImpl({
           ) : null}
 
           {activeModule === 'quality' ? (
-            <QualityModule issues={qualityIssues} corrections={corrections} />
+            <QualityModule
+              issues={qualityIssues}
+              corrections={corrections}
+              reliability={reliability}
+            />
           ) : null}
 
           {activeModule === 'routing' ? (

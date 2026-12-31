@@ -64,7 +64,7 @@ from ._deploy_env import (
     _store_shell_node_modules_cache,
     _temp_environ,
 )
-from ._deploy_ops import recover, rollback
+from ._deploy_ops import _verify_deployed_live_smoke, recover, rollback
 from ._deploy_process import (
     _acquire_cutover_idle,
     _check_gateway_children,
@@ -197,6 +197,7 @@ __all__ = [
     "_validate_home_tree",
     "_validate_openbb_python",
     "_verify_ci_for_revision",
+    "_verify_deployed_live_smoke",
     "_wait_ports_closed",
     "default_research_home",
     "deploy",
@@ -876,6 +877,10 @@ def deploy(
                     target_sha,
                     no_launchd=no_launchd,
                 )
+                live_smoke = _verify_deployed_live_smoke(
+                    f"http://127.0.0.1:{w_port}",
+                    target_sha,
+                )
             except Exception as exc:
                 log.exception("resident_cutover_failed_rolling_back")
                 if old_slot is not None and old_revision is not None and old_slot.is_dir():
@@ -968,6 +973,7 @@ def deploy(
                 "shell_node_modules_reused": shell_node_modules_reused,
                 "install_mode": install_mode,
                 "pruned": pruned,
+                "live_smoke": live_smoke,
             },
             0,
         )

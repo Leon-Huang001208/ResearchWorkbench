@@ -83,6 +83,7 @@ def _mock_staging_toolchain(
         "shell_builds": [],
         "started": [],
         "stopped": [],
+        "smoked": [],
     }
 
     class FakeInstaller:
@@ -185,6 +186,19 @@ def _mock_staging_toolchain(
         "_start_gateway",
         lambda home, cur, node_bin, g_port, origin, sha, *, no_launchd: events["started"].append(
             f"gw:{sha}"
+        ),
+    )
+    monkeypatch.setattr(
+        deploy,
+        "_verify_deployed_live_smoke",
+        lambda base_url, expected_revision, **_kwargs: (
+            events["smoked"].append(f"smoke:{expected_revision}")
+            or {
+                "ok": True,
+                "base_url": base_url,
+                "revision": expected_revision,
+                "request_id": "mock-req-0001",
+            }
         ),
     )
     return events
@@ -2282,3 +2296,177 @@ def test_clone_source_slot_timeout_config_loose_object_warning_and_timeout_error
     ):
         deploy._clone_source_slot(repo, slot)
     assert any("resident_clone_timeout" in r.message for r in caplog.records)
+
+
+def _start_fake_smoke_server(state: dict[str, object]):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class _SmokeHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+        def do_GET(self) -> None:
+            if self.path == "/api/research/resident":
+                status = int(state.get("resident_status", 200))
+                body = json.dumps(
+                    state.get(
+                        "resident_body",
+                        {"revision": state.get("revision", ""), "active": False},
+                    )
+                ).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                req_id = state.get("request_id")
+                if req_id is not None:
+                    self.send_header("X-Request-Id", str(req_id))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/static/shell-dist/build.json":
+                status = int(state.get("build_status", 200))
+                raw = state.get("build_raw", '{"schema":1,"files":["shell.js"]}')
+                body = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/static/shell-dist/shell.js":
+                status = int(state.get("shell_status", 200))
+                raw = state.get("shell_raw", "console.log('rwb-shell');\n")
+                body = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
+                self.send_response(status)
+                self.send_header("Content-Type", "application/javascript")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _SmokeHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def test_verify_deployed_live_smoke_checks_resident_manifest_and_shell_bundle() -> None:
+    expected_rev = "a" * 40
+    state: dict[str, object] = {
+        "revision": expected_rev,
+        "request_id": "req-smoke-001",
+    }
+    server, thread = _start_fake_smoke_server(state)
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        # 1. All 3 probes healthy -> passes with structured receipt
+        receipt = deploy._verify_deployed_live_smoke(base_url, expected_rev)
+        assert receipt["ok"] is True
+        assert receipt["revision"] == expected_rev
+        assert receipt["request_id"] == "req-smoke-001"
+        assert receipt["checks"]["shell_js"]["bytes"] > 0
+
+        # 2. Missing X-Request-Id header -> fails closed
+        state["request_id"] = None
+        with pytest.raises(UpdateBlocked, match="resident_live_smoke_failed"):
+            deploy._verify_deployed_live_smoke(base_url, expected_rev)
+        state["request_id"] = "req-smoke-002"
+
+        # 3. Revision mismatch -> fails closed
+        state["resident_body"] = {"revision": "b" * 40}
+        with pytest.raises(UpdateBlocked, match="resident_live_smoke_failed"):
+            deploy._verify_deployed_live_smoke(base_url, expected_rev)
+        state.pop("resident_body", None)
+
+        # 4. Invalid JSON on /static/shell-dist/build.json -> fails closed
+        state["build_raw"] = "{not-json"
+        with pytest.raises(UpdateBlocked, match="resident_live_smoke_failed"):
+            deploy._verify_deployed_live_smoke(base_url, expected_rev)
+        state["build_raw"] = '{"schema":1}'
+
+        # 5. Empty /static/shell-dist/shell.js -> fails closed
+        state["shell_raw"] = "   "
+        with pytest.raises(UpdateBlocked, match="resident_live_smoke_failed"):
+            deploy._verify_deployed_live_smoke(base_url, expected_rev)
+        state["shell_raw"] = "export const ok = true;\n"
+
+        # 6. Non-200 /static/shell-dist/shell.js -> fails closed
+        state["shell_status"] = 500
+        with pytest.raises(UpdateBlocked, match="resident_live_smoke_failed"):
+            deploy._verify_deployed_live_smoke(base_url, expected_rev)
+
+        # 7. Invalid base URL -> deterministic error code
+        with pytest.raises(UpdateBlocked, match="resident_live_smoke_invalid_url"):
+            deploy._verify_deployed_live_smoke("ftp://127.0.0.1:8088", expected_rev)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_deploy_triggers_auto_rollback_when_live_smoke_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, sha_a, sha_b, _ = _init_source_repo(tmp_path)
+    real_verify_live_smoke = deploy._verify_deployed_live_smoke
+    _mock_staging_toolchain(monkeypatch, tmp_path)
+    monkeypatch.setattr(deploy, "_verify_deployed_live_smoke", real_verify_live_smoke)
+
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+
+    state: dict[str, object] = {
+        "revision": sha_a,
+        "request_id": "req-live-a",
+        "build_raw": '{"schema":1,"files":["shell.js"]}',
+        "shell_raw": "window.__rwb = true;\n",
+    }
+    server, thread = _start_fake_smoke_server(state)
+    live_port = server.server_port
+    try:
+        # 1. Deploy A with healthy live smoke server -> succeeds
+        res_a, rc_a = deploy.deploy(
+            home,
+            source=repo,
+            ref=sha_a,
+            web_port=live_port,
+            runtime_port=43081,
+            gateway_port=48089,
+            no_launchd=True,
+            allow_unpushed=True,
+        )
+        assert rc_a == 0
+        assert res_a["status"] == "deployed"
+        assert res_a["live_smoke"]["ok"] is True
+        assert res_a["live_smoke"]["request_id"] == "req-live-a"
+        assert (home / "current").resolve().name.startswith(sha_a[:8])
+
+        # 2. Deploy B while shell.js returns empty body -> live smoke fails & triggers auto-rollback to A
+        state["revision"] = sha_b
+        state["request_id"] = "req-live-b"
+        state["shell_raw"] = ""
+        with pytest.raises(UpdateBlocked, match="resident_live_smoke_failed"):
+            deploy.deploy(
+                home,
+                source=repo,
+                ref=sha_b,
+                web_port=live_port,
+                runtime_port=43081,
+                gateway_port=48089,
+                no_launchd=True,
+                allow_unpushed=True,
+            )
+
+        assert (home / "current").resolve().name.startswith(sha_a[:8])
+        assert not (home / "resident/deploy-journal.json").exists()
+        manifest = json.loads((home / "install/manifest.json").read_text(encoding="utf-8"))
+        assert manifest["code_commit"] == sha_a
+        st = json.loads((home / "resident/state.json").read_text(encoding="utf-8"))
+        assert st["status"] == "rolled_back"
+        assert st["deployed"] == sha_a
+        assert st["failed_candidate"] == sha_b
+        assert st["reason"] == "resident_live_smoke_failed"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

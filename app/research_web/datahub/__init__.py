@@ -34,7 +34,14 @@ from .providers_external import (
 )
 from .providers_kapsarc import KAPSARC_NUMERIC_CONTRACT
 from .providers_wgc import WGC_DATASETS, WGC_NUMERIC_CONTRACT
-from .reliability import TOTAL_DEADLINE, CircuitBreaker, execute, failure_code
+from .reliability import (
+    TOTAL_DEADLINE,
+    CircuitBreaker,
+    DataHubHitRateTracker,
+    ProviderCircuitBreaker,
+    execute,
+    failure_code,
+)
 from .security import load_control
 from .snapshots import SYSTEM_SCOPES, Snapshots
 from .storage_activity import StorageOperationCancelled, StorageRunner
@@ -194,6 +201,14 @@ class DataHub(
         self.deadline_calls: set[tuple[str, str]] = set()
         self.authorization_checks: dict[str, dict] = {}
         self.runtime_health = CircuitBreaker(clock=monotonic_clock)
+        self.provider_breaker = ProviderCircuitBreaker(
+            failure_threshold=5,
+            window_seconds=60.0,
+            cooldown_seconds=180.0,
+            half_open_max_probes=1,
+            clock=monotonic_clock,
+        )
+        self.hit_rate_tracker = DataHubHitRateTracker()
         self._execution_lock = RLock()
         self._execution_health: dict[tuple[str, str, str, str | None], dict] = {}
         # Sync catalog readers run in worker threads alongside the event loop.
@@ -235,6 +250,13 @@ class DataHub(
     def asset_registry_summary() -> dict[str, Any]:
         """Return the Single Source of Truth asset family & benchmark registry summary."""
         return _asset_registry.registry_summary()
+
+    def reliability_snapshot(self) -> dict[str, Any]:
+        """Read-only FinOps local-lake hit rate and provider circuit-breaker snapshot."""
+        return {
+            "hit_rate": self.hit_rate_tracker.snapshot(),
+            "circuit_breakers": self.provider_breaker.snapshot(),
+        }
 
     def admission_catalog(self):
         """Current authority facts without the execution projection being authorized."""
@@ -558,6 +580,7 @@ class DataHub(
                 not excluded
                 and initial.provider_id not in planning_rejections
                 and self.runtime_health.available(health_key(initial))
+                and self.provider_breaker.allow_request(initial.provider_id, query.capability)
             ):
                 return initial
             try:
@@ -570,7 +593,11 @@ class DataHub(
                         defer_workload_limit=planning,
                         system_scope=system_scope,
                     )
-                    if self.runtime_health.available(health_key(resolved)):
+                    if self.runtime_health.available(
+                        health_key(resolved)
+                    ) and self.provider_breaker.allow_request(
+                        resolved.provider_id, query.capability
+                    ):
                         return planning_audit(resolved)
                     skipped = skipped | {resolved.provider_id}
                 return None
@@ -621,14 +648,27 @@ class DataHub(
             if key[2] != configuration:
                 raise StoreError("取数期间来源授权已变化", "data_source_authorization_changed", 409)
             self._check_execution_budget(deadline)
-            epoch = self.runtime_health.begin(key)
+            breaker_probe = self.provider_breaker.acquire(resolution.provider_id, query.capability)
+            try:
+                epoch = self.runtime_health.begin(key)
+            except Exception:
+                if breaker_probe:
+                    self.provider_breaker.record_failure(
+                        resolution.provider_id,
+                        query.capability,
+                        code="runtime_health_busy",
+                    )
+                raise
             accepted = False
             code = None
+            breaker_failed = False
             try:
                 result = await self._fetch_with_execution_health(
                     sid, request, configuration, business_query=business_query, deadline=deadline
                 )
                 code = failure_code(result)
+                if code is not None or result.status == "failed":
+                    breaker_failed = True
                 if business_query is None:
                     self._authorize_query(sid, request, system_scope=system_scope)
                 else:
@@ -667,16 +707,33 @@ class DataHub(
                 return result
             except providers.ProviderError as exc:
                 code = str(exc)
+                breaker_failed = True
                 raise
             except TimeoutError:
                 code = "provider_timeout"
+                breaker_failed = True
                 raise
             except asyncio.CancelledError:
                 if time.monotonic() >= deadline:
                     code = "deadline"
+                    breaker_failed = True
                 raise
             finally:
                 self.runtime_health.record(key, accepted=accepted, code=code, epoch=epoch)
+                if accepted:
+                    self.provider_breaker.record_success(resolution.provider_id, query.capability)
+                elif breaker_failed:
+                    self.provider_breaker.record_failure(
+                        resolution.provider_id,
+                        query.capability,
+                        code=code or "provider_failed",
+                    )
+                elif breaker_probe:
+                    self.provider_breaker.record_failure(
+                        resolution.provider_id,
+                        query.capability,
+                        code=code or "probe_not_accepted",
+                    )
 
         async def fetch(resolution):
             self.execution_sources.setdefault((sid, call_id), set()).add(resolution.provider_id)
@@ -1427,8 +1484,11 @@ class DataHub(
             )
             if warehouse_result is not None:
                 result = warehouse_result
+                self.hit_rate_tracker.record_local_hit(query.capability, "warehouse")
             elif local_store_result is not None:
                 result = local_store_result
+                if result.rows:
+                    self.hit_rate_tracker.record_local_hit(query.capability, "local_lake")
             else:
                 try:
                     result, resolution = await self._execute_business(
@@ -1437,15 +1497,30 @@ class DataHub(
                 except (StoreError, providers.ProviderError) as exc:
                     fb = _resolve_local_gap_fallback(str(exc))
                     if fb is None:
+                        self.hit_rate_tracker.record_upstream_call(query.capability, source_label)
                         raise
                     result, resolution = fb
                     local_store_result = result
+                    if result.rows:
+                        self.hit_rate_tracker.record_local_hit(query.capability, "local_lake")
                 else:
                     if not result.rows or result.status in {"empty", "failed"}:
                         fb = _resolve_local_gap_fallback(f"upstream_{result.status}")
                         if fb is not None:
                             result, resolution = fb
                             local_store_result = result
+                            if result.rows:
+                                self.hit_rate_tracker.record_local_hit(
+                                    query.capability, "local_lake"
+                                )
+                        else:
+                            self.hit_rate_tracker.record_upstream_call(
+                                query.capability, resolution.provider_id
+                            )
+                    else:
+                        self.hit_rate_tracker.record_upstream_call(
+                            query.capability, resolution.provider_id
+                        )
                 provider_query = resolution.query
                 source_label = resolution.provider_id
                 authorization_fingerprint = self.source_configuration_digest(source_label)
