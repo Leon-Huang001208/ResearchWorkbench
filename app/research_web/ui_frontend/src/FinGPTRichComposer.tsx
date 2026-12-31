@@ -10,7 +10,7 @@ import React, {
 } from 'react';
 import { Button } from './components';
 import type { InlineTokenPayload } from './fingpt-m2-types';
-import { useLocalDraft } from './hooks/useLocalDraft';
+import { useLocalDraft, type LocalDraftStorage } from './hooks/useLocalDraft';
 import {
   ASOF_INVALID_ERROR,
   detectActiveTriggerInText,
@@ -101,6 +101,33 @@ const DRAFT_BAR_STYLE: React.CSSProperties = {
   color: 'var(--muted)',
 };
 
+const EMPTY_DRAFT_SEGMENTS: ComposerSegment[] = [];
+
+function resolveComposerDraftStorage(): LocalDraftStorage | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const candidate = (window as { localStorage?: LocalDraftStorage }).localStorage;
+    if (
+      candidate &&
+      typeof candidate.getItem === 'function' &&
+      typeof candidate.setItem === 'function' &&
+      typeof candidate.removeItem === 'function'
+    ) {
+      return candidate;
+    }
+  } catch {
+    // Private mode or blocked storage access
+  }
+  return null;
+}
+
+function hasBrowserDomLifecycle(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof (window as unknown as { MutationObserver?: unknown }).MutationObserver === 'function'
+  );
+}
+
 export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRichComposerProps>(
   function FinGPTRichComposer(
     {
@@ -135,19 +162,38 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       if (typeof draftKey === 'string') return draftKey.trim();
       return `rwb:fingpt-composer-draft:${sessionId || 'default'}`;
     }, [draftKey, sessionId]);
-    const draftEnabled = Boolean(resolvedDraftKey);
+    const draftStorage = useMemo(() => resolveComposerDraftStorage(), []);
+    const useDebouncedDraft = useMemo(() => hasBrowserDomLifecycle(), []);
+    const draftEnabled = Boolean(resolvedDraftKey && draftStorage);
 
     const [restoredDraftVisible, setRestoredDraftVisible] = useState(false);
 
-    const { restoreDraft, clearDraft } = useLocalDraft<ComposerSegment[]>(
+    const { restoreDraft, clearDraft, saveDraftNow } = useLocalDraft<ComposerSegment[]>(
       resolvedDraftKey,
-      segments,
+      useDebouncedDraft ? segments : EMPTY_DRAFT_SEGMENTS,
       {
         debounceMs: 400,
         enabled: draftEnabled,
+        storage: draftStorage,
         isEmpty: isDraftSegmentsEmpty,
       },
     );
+
+    const syncDraftMountedRef = useRef(false);
+    const syncDraftPrevKeyRef = useRef(resolvedDraftKey);
+    useEffect(() => {
+      if (useDebouncedDraft || !draftEnabled) return;
+      if (syncDraftPrevKeyRef.current !== resolvedDraftKey) {
+        syncDraftPrevKeyRef.current = resolvedDraftKey;
+        syncDraftMountedRef.current = false;
+        return;
+      }
+      if (!syncDraftMountedRef.current) {
+        syncDraftMountedRef.current = true;
+        return;
+      }
+      saveDraftNow(segments);
+    }, [useDebouncedDraft, draftEnabled, resolvedDraftKey, segments, saveDraftNow]);
 
     const prevDraftKeyRef = useRef(resolvedDraftKey);
     const wasNonEmptyRef = useRef(!isDraftSegmentsEmpty(segments));
