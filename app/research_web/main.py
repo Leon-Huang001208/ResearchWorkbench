@@ -17,7 +17,7 @@ from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 from fastapi import FastAPI, Header, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from core.observability import get_logger, setup_logging
@@ -824,9 +824,24 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             return JSONResponse({"error": {"code": "office_addin_unavailable"}}, status_code=404)
         return FileResponse(target)
 
+    _index_html_cache: dict[str, Any] = {"sig": None, "body": None}
+
     @app.get("/")
-    async def index() -> FileResponse:
-        return FileResponse(UI / "index.html")
+    async def index() -> Response:
+        target = UI / "index.html"
+        try:
+            stat_res = target.stat()
+            sig = (stat_res.st_mtime_ns, stat_res.st_size)
+            if stat_res.st_size <= 256 * 1024:
+                if _index_html_cache["sig"] != sig:
+                    _index_html_cache["body"] = target.read_bytes()
+                    _index_html_cache["sig"] = sig
+                body = _index_html_cache["body"]
+                if isinstance(body, bytes):
+                    return Response(content=body, media_type="text/html; charset=utf-8")
+        except OSError:
+            pass
+        return FileResponse(target)
 
     return app
 
