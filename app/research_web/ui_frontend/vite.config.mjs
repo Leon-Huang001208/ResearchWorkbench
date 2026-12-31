@@ -117,6 +117,7 @@ function classifyShellChunk(id) {
   if (
     norm.includes('/src/ReportsWorkspace') ||
     norm.includes('/src/ReportTemplateLibrary') ||
+    norm.includes('/src/reports/library_parts/') ||
     norm.includes('/src/reports/')
   ) {
     return 'ws-reports';
@@ -128,6 +129,7 @@ function classifyShellChunk(id) {
     norm.includes('/src/rsi-model') ||
     norm.includes('/src/ResearchDrafts') ||
     norm.includes('/src/rsi/LocalReportPickerModal') ||
+    norm.includes('/src/rsi/RsiAdminGrantDrawer') ||
     norm.includes('/src/RsiFields') ||
     norm.includes('/src/RsiResults')
   ) {
@@ -135,7 +137,9 @@ function classifyShellChunk(id) {
   }
   if (
     norm.includes('/src/rsi/RsiReproductionCompare') ||
+    norm.includes('/src/rsi/repro_parts/') ||
     norm.includes('/src/rsi/RsiBacktestPanel') ||
+    norm.includes('/src/rsi/backtest_parts/') ||
     norm.includes('/src/rsi/RsiEvidenceWorkbench') ||
     norm.includes('/src/rsi/RsiCoverageMatrix')
   ) {
@@ -174,6 +178,7 @@ function classifyShellChunk(id) {
     norm.includes('/src/FinGPTRichComposer') ||
     norm.includes('/src/fingpt/composer/') ||
     norm.includes('/src/FinGPTPlanOutlineCard') ||
+    norm.includes('/src/fingpt_plan_parts/') ||
     norm.includes('/src/fingpt/FinGPTDateRangeCalendar') ||
     norm.includes('/src/fingpt/FinGPTCompareBar') ||
     norm.includes('/src/fingpt/FinGPTCompareCard') ||
@@ -195,7 +200,7 @@ function classifyShellChunk(id) {
     return 'ws-fingpt';
   }
 
-  // Intel (one-way: ws-intel -> ws-intel-{legacy,research} -> ws-shared; includes /src/intel/calendar/).
+  // Intel (one-way: ws-intel -> ws-intel-{legacy,research,news} -> ws-shared; includes /src/intel/calendar/).
   if (
     norm.includes('/src/IntelLegacyViews') ||
     norm.includes('/src/intel/legacy/')
@@ -209,23 +214,36 @@ function classifyShellChunk(id) {
     return 'ws-intel-research';
   }
   if (
+    norm.includes('/src/AlphaDeskNewsCenter') ||
+    norm.includes('/src/news_parts/')
+  ) {
+    return 'ws-intel-news';
+  }
+  if (
     norm.includes('/src/Intel') ||
     norm.includes('/src/EventLabSection') ||
     norm.includes('/src/event-lab/') ||
-    norm.includes('/src/AlphaDeskNewsCenter') ||
     norm.includes('/src/intel/calendar/') ||
     norm.includes('/src/intel/')
   ) {
     return 'ws-intel';
   }
 
-  // Assets (keep /src/assets/f9/ alongside AssetF9View).
+  // Assets (one-way: ws-assets -> ws-assets-{f9,chart} -> ws-ui-core; keeps ws-assets < 160K).
   if (
     norm.includes('/src/AssetF9View') ||
     norm.includes('/src/asset-f9-') ||
     norm.includes('/src/assets/f9/')
   ) {
     return 'ws-assets-f9';
+  }
+  if (
+    norm.includes('/src/AssetChartTerminal') ||
+    norm.includes('/src/AssetChartModals') ||
+    norm.includes('/src/AssetChipPanel') ||
+    norm.includes('/src/asset_chart_parts/')
+  ) {
+    return 'ws-assets-chart';
   }
   if (
     norm.includes('/src/Asset') ||
@@ -278,6 +296,12 @@ function classifyShellChunk(id) {
     return 'ws-simulation';
   }
   if (
+    norm.includes('/src/StrategyEtfSimWorkspace') ||
+    norm.includes('/src/strategy_etf_parts/')
+  ) {
+    return 'ws-strategy-etf';
+  }
+  if (
     norm.includes('/src/Strategy') ||
     norm.includes('/src/strategy/journal/') ||
     norm.includes('/src/strategy/')
@@ -290,6 +314,15 @@ function classifyShellChunk(id) {
     norm.includes('/src/logic/')
   ) {
     return 'ws-logic';
+  }
+  // Market (one-way: ws-market -> ws-market-parts -> ws-ui-core).
+  if (
+    norm.includes('/src/market-metrics') ||
+    norm.includes('/src/market-handoffs') ||
+    norm.includes('/src/market_dashboard_parts/') ||
+    norm.includes('/src/market_sectors_parts/')
+  ) {
+    return 'ws-market-parts';
   }
   if (norm.includes('/src/Market') || norm.includes('/src/market/')) {
     return 'ws-market';
