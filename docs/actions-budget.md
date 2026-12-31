@@ -1,6 +1,6 @@
 # GitHub Actions 免费额度治理
 
-> **2026-12-31 RSI Wave 1–8 分片**：登记 11 项 `test_rsi_*.py`（含 Wave 8 `admin_selfserve`/`m3_performance`/`tech_indicator_template`，367→378）及 `research_rsi/`、`rsi_monthly_ingest.py` 精确范围，不改拓扑。
+> **2026-12-31 RSI Wave 1–9 分片**：登记 13 项 `test_rsi_*.py`（含 W8/W9 `m5_multi_etf`/`tech_indicators_ingest`，367→380）及精确范围，不改拓扑。
 
 > **2026-12-27 DataHub 契约与 RSI 分片登记**：登记 `test_datahub_contract_policy_matrix.py`、`test_datahub_rsi.py`、`test_datahub_rsi_routes.py`（364→367），不改工作流拓扑或时限。
 

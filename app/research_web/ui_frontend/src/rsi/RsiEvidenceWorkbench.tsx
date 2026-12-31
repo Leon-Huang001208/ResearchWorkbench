@@ -130,6 +130,36 @@ const PDF_ZOOM_MIN = 80;
 const PDF_ZOOM_MAX = 200;
 const PDF_ZOOM_STEP = 20;
 const INSTANT_CONFIRM_REASON = '已对照原页核验确认';
+const BATCH_CONFIRM_REASON = '已对照原页批量核验确认';
+const SHORTCUT_IGNORED_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+
+export interface EvidenceFilterOptions {
+  tab?: EvidenceChecklistTab | EvidenceFilterStatus;
+  keyword?: string;
+  onlyCurrentPage?: boolean;
+  currentPage?: number | null;
+}
+
+export type EvidenceShortcutAction =
+  | 'next_item'
+  | 'prev_item'
+  | 'confirm_active'
+  | 'prev_page'
+  | 'next_page'
+  | 'clear_focus';
+
+export interface EvidenceShortcutOptions {
+  targetTagName?: string | null;
+  tagName?: string | null;
+  target?: { tagName?: string | null; isContentEditable?: boolean } | null;
+  isContentEditable?: boolean;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+  isComposing?: boolean;
+  disabled?: boolean;
+}
 
 export function cleanReportDisplayTitle(rawTitle?: string | null): string {
   const trimmed = String(rawTitle || '').trim();
@@ -264,25 +294,86 @@ export function buildPdfPageSrc(href: string, page: number): string {
 
 export function filterEvidenceItems(
   items: readonly RsiEvidenceItem[],
-  status: EvidenceFilterStatus,
+  filter: EvidenceFilterStatus | EvidenceFilterOptions = 'all',
 ): RsiEvidenceItem[] {
-  if (status === 'all') return [...items];
-  return items.filter((item) => normalizeVerificationStatus(item.verification?.decision) === status);
+  if (typeof filter === 'string') {
+    if (filter === 'all') return [...items];
+    return items.filter((item) => normalizeVerificationStatus(item.verification?.decision) === filter);
+  }
+
+  const tab = filter?.tab ?? 'all';
+  const onlyCurrentPage = Boolean(filter?.onlyCurrentPage);
+  const currentPage =
+    typeof filter?.currentPage === 'number' && Number.isInteger(filter.currentPage) && filter.currentPage >= 1
+      ? filter.currentPage
+      : null;
+  const rawKeyword = (filter?.keyword || '').trim();
+  const needle = rawKeyword.toLowerCase();
+  const pageMatch = rawKeyword ? /^(?:第\s*(\d+)\s*页?|p\.?\s*(\d+)|(\d+)\s*页?)$/i.exec(rawKeyword) : null;
+  const targetPage = pageMatch ? Number(pageMatch[1] || pageMatch[2] || pageMatch[3]) : null;
+
+  return items.filter((item) => {
+    const status = normalizeVerificationStatus(item.verification?.decision);
+    if (tab === 'key') {
+      if (!item.key) return false;
+    } else if (tab === 'flagged') {
+      if (status !== 'uncertain' && status !== 'rejected') return false;
+    } else if (tab !== 'all') {
+      if (status !== tab) return false;
+    }
+
+    if (onlyCurrentPage && currentPage !== null && item.page !== currentPage) {
+      return false;
+    }
+
+    if (!needle) return true;
+
+    if (targetPage !== null && Number.isInteger(targetPage) && targetPage >= 1 && item.page === targetPage) {
+      return true;
+    }
+
+    const kindMeta = evidenceKindMeta(item.kind);
+    const haystack = [
+      item.locator,
+      item.rule,
+      item.quote,
+      item.kind,
+      kindMeta.label,
+      kindMeta.displayLabel,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+
+    return haystack.includes(needle);
+  });
 }
 
 export function filterEvidenceByTab(
   items: readonly RsiEvidenceItem[],
   tab: EvidenceChecklistTab,
 ): RsiEvidenceItem[] {
-  if (tab === 'all') return [...items];
-  if (tab === 'key') return items.filter((item) => item.key);
-  if (tab === 'flagged') {
-    return items.filter((item) => {
-      const s = normalizeVerificationStatus(item.verification?.decision);
-      return s === 'uncertain' || s === 'rejected';
-    });
-  }
-  return filterEvidenceItems(items, tab);
+  return filterEvidenceItems(items, { tab });
+}
+
+export function resolveEvidenceShortcutAction(
+  key: string,
+  opts: EvidenceShortcutOptions = {},
+): EvidenceShortcutAction | null {
+  if (!key || opts.disabled || opts.isComposing) return null;
+  if (opts.metaKey || opts.ctrlKey || opts.altKey) return null;
+  if (opts.isContentEditable || opts.target?.isContentEditable) return null;
+
+  const rawTag = opts.targetTagName ?? opts.tagName ?? opts.target?.tagName ?? '';
+  if (SHORTCUT_IGNORED_TAGS.has(String(rawTag).trim().toUpperCase())) return null;
+
+  if (key === 'ArrowDown' || key === 'j' || key === 'J') return 'next_item';
+  if (key === 'ArrowUp' || key === 'k' || key === 'K') return 'prev_item';
+  if (key === 'c' || key === 'C') return 'confirm_active';
+  if (key === '[') return 'prev_page';
+  if (key === ']') return 'next_page';
+  if (key === 'Escape') return 'clear_focus';
+  return null;
 }
 
 export function splitQuoteHighlight(
@@ -351,8 +442,12 @@ export function RsiEvidenceWorkbench({
     keyItemCount > 0 ? 'key' : 'all',
   );
   const userPickedTab = useRef(false);
+  const [keyword, setKeyword] = useState<string>('');
+  const [onlyCurrentPage, setOnlyCurrentPage] = useState<boolean>(false);
   const [expandedQuotes, setExpandedQuotes] = useState<Record<string, boolean>>({});
   const [confirmingItemId, setConfirmingItemId] = useState<string>('');
+  const [batchConfirmState, setBatchConfirmState] = useState<{ done: number; total: number } | null>(null);
+  const [batchNotice, setBatchNotice] = useState<{ tone: Tone; message: string } | null>(null);
   const [verifyTarget, setVerifyTarget] = useState<{
     itemId: string;
     decision: 'confirmed' | 'rejected' | 'uncertain';
@@ -361,8 +456,17 @@ export function RsiEvidenceWorkbench({
   const [verifyPending, setVerifyPending] = useState(false);
   const [verifyError, setVerifyError] = useState('');
   const activeFetch = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  const itemNodeMap = useRef<Map<string, HTMLElement>>(new Map());
+  const shortcutHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
 
-  useEffect(() => () => activeFetch.current?.abort(), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      activeFetch.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     setImageFailed(false);
@@ -390,6 +494,7 @@ export function RsiEvidenceWorkbench({
     activeFetch.current?.abort();
     const controller = (activeFetch.current = new AbortController());
     setCurrentPage(targetPage);
+    if (targetPage !== currentPage) setBatchNotice(null);
     setImageFailed(false);
     setPageLoading(true);
     setPageError(null);
@@ -456,8 +561,36 @@ export function RsiEvidenceWorkbench({
   }, [sortedItems, keyItemCount]);
 
   const filteredItems = useMemo(
-    () => filterEvidenceByTab(sortedItems, activeTab),
-    [sortedItems, activeTab],
+    () =>
+      filterEvidenceItems(sortedItems, {
+        tab: activeTab,
+        keyword,
+        onlyCurrentPage,
+        currentPage,
+      }),
+    [sortedItems, activeTab, keyword, onlyCurrentPage, currentPage],
+  );
+
+  const currentPageItemCount = useMemo(
+    () =>
+      filterEvidenceItems(sortedItems, {
+        tab: activeTab,
+        keyword,
+        onlyCurrentPage: true,
+        currentPage,
+      }).length,
+    [sortedItems, activeTab, keyword, currentPage],
+  );
+
+  const currentPagePendingItems = useMemo(
+    () =>
+      sortedItems.filter(
+        (item) =>
+          item.page === currentPage &&
+          normalizeVerificationStatus(item.verification?.decision) === 'pending' &&
+          item.offset !== -1,
+      ),
+    [sortedItems, currentPage],
   );
 
   const coverageModel = useMemo(() => computeRatioDisplay(coverage, '非空白字符'), [coverage]);
@@ -543,6 +676,16 @@ export function RsiEvidenceWorkbench({
     setExpandedQuotes((prev) => ({ ...prev, [itemId]: !prev[itemId] }));
   }
 
+  function focusEvidenceItem(item: RsiEvidenceItem) {
+    setActiveItemId(item.id);
+    setActiveLocator(item.locator);
+    setActiveQuote(item.quote);
+    if (item.page !== currentPage || !pageData) {
+      void fetchPage(item.page, item);
+    }
+    itemNodeMap.current.get(item.id)?.scrollIntoView?.({ block: 'nearest' });
+  }
+
   async function handleInstantConfirm(itemId: string) {
     if (!onQuickVerify || verifyPending) return;
     setVerifyPending(true);
@@ -553,12 +696,178 @@ export function RsiEvidenceWorkbench({
       await onQuickVerify(itemId, 'confirmed', INSTANT_CONFIRM_REASON);
     } catch (err) {
       const message = (err as { message?: string } | undefined)?.message;
-      setVerifyError(message || '确认核验失败，请重试。');
+      if (mountedRef.current) setVerifyError(message || '确认核验失败，请重试。');
     } finally {
-      setVerifyPending(false);
-      setConfirmingItemId('');
+      if (mountedRef.current) {
+        setVerifyPending(false);
+        setConfirmingItemId('');
+      }
     }
   }
+
+  async function handleBatchConfirmCurrentPage() {
+    if (
+      !onQuickVerify ||
+      !canVerify ||
+      verifyPending ||
+      batchConfirmState ||
+      currentPagePendingItems.length === 0
+    ) {
+      return;
+    }
+
+    const targets = [...currentPagePendingItems];
+    let confirmedCount = 0;
+    let stoppedByDenied = false;
+    const failures: Array<{ id: string; locator: string; message: string }> = [];
+
+    setVerifyPending(true);
+    setVerifyError('');
+    setBatchNotice(null);
+    setVerifyTarget(null);
+    setBatchConfirmState({ done: 0, total: targets.length });
+
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        if (!mountedRef.current || !current()) break;
+        const item = targets[i];
+        setConfirmingItemId(item.id);
+        setBatchConfirmState({ done: i + 1, total: targets.length });
+        try {
+          await onQuickVerify(item.id, 'confirmed', BATCH_CONFIRM_REASON);
+          confirmedCount += 1;
+        } catch (err) {
+          const { status, message } = (err ?? {}) as { status?: number; message?: string };
+          if (status === 401 || status === 403) {
+            stoppedByDenied = true;
+            onDenied?.();
+            failures.push({
+              id: item.id,
+              locator: item.locator || item.id,
+              message: message || '无权执行核验确认',
+            });
+            break;
+          }
+          failures.push({
+            id: item.id,
+            locator: item.locator || item.id,
+            message: message || '核验请求失败',
+          });
+        }
+      }
+    } finally {
+      if (mountedRef.current) {
+        setVerifyPending(false);
+        setConfirmingItemId('');
+        setBatchConfirmState(null);
+        if (stoppedByDenied) {
+          setBatchNotice({
+            tone: 'danger',
+            message:
+              confirmedCount > 0
+                ? `已确认 ${confirmedCount} / ${targets.length} 项，因权限受限已中止剩余核验。`
+                : '当前账号无权执行本页批量核验，已停止操作。',
+          });
+        } else if (failures.length > 0) {
+          const detail = failures
+            .slice(0, 2)
+            .map((failure) => `${failure.locator}（${failure.message}）`)
+            .join('；');
+          const more = failures.length > 2 ? ` 等 ${failures.length} 项` : '';
+          setBatchNotice({
+            tone: 'warning',
+            message: `本页批量核验部分失败：成功 ${confirmedCount} / ${targets.length} 项，失败 ${failures.length} 项（${detail}${more}）。未确认条目仍保留待核验状态。`,
+          });
+        }
+      }
+    }
+  }
+
+  shortcutHandlerRef.current = (event: KeyboardEvent) => {
+    if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) return;
+    const target = event.target as HTMLElement | null;
+    const action = resolveEvidenceShortcutAction(event.key, {
+      targetTagName: target?.tagName ?? null,
+      isContentEditable: Boolean(target?.isContentEditable),
+      metaKey: event.metaKey,
+      ctrlKey: event.ctrlKey,
+      altKey: event.altKey,
+      shiftKey: event.shiftKey,
+      isComposing: event.isComposing,
+    });
+    if (!action) return;
+
+    if (action === 'next_item') {
+      if (!filteredItems.length) return;
+      event.preventDefault();
+      const idx = filteredItems.findIndex((item) => item.id === activeItemId);
+      const nextIdx = idx < 0 ? 0 : Math.min(filteredItems.length - 1, idx + 1);
+      focusEvidenceItem(filteredItems[nextIdx]);
+      return;
+    }
+
+    if (action === 'prev_item') {
+      if (!filteredItems.length) return;
+      event.preventDefault();
+      const idx = filteredItems.findIndex((item) => item.id === activeItemId);
+      const prevIdx = idx <= 0 ? 0 : idx - 1;
+      focusEvidenceItem(filteredItems[prevIdx]);
+      return;
+    }
+
+    if (action === 'confirm_active') {
+      if (!canVerify || !onQuickVerify || verifyPending || !activeItemId) return;
+      const focused =
+        filteredItems.find((item) => item.id === activeItemId) ||
+        sortedItems.find((item) => item.id === activeItemId);
+      if (!focused) return;
+      if (
+        normalizeVerificationStatus(focused.verification?.decision) !== 'pending' ||
+        focused.offset === -1
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void handleInstantConfirm(focused.id);
+      return;
+    }
+
+    if (action === 'prev_page') {
+      if (currentPage > 1 && !pageLoading) {
+        event.preventDefault();
+        void fetchPage(currentPage - 1);
+      }
+      return;
+    }
+
+    if (action === 'next_page') {
+      if ((resolvedPageCount === null || currentPage < resolvedPageCount) && !pageLoading) {
+        event.preventDefault();
+        void fetchPage(currentPage + 1);
+      }
+      return;
+    }
+
+    if (action === 'clear_focus') {
+      if (verifyTarget) {
+        event.preventDefault();
+        setVerifyTarget(null);
+        setVerifyError('');
+      } else if (activeItemId) {
+        event.preventDefault();
+        setActiveItemId('');
+        setActiveLocator('');
+        setActiveQuote('');
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const listener = (event: KeyboardEvent) => shortcutHandlerRef.current(event);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
 
   async function submitQuickVerify() {
     if (!verifyTarget || !onQuickVerify || verifyPending) return;
@@ -855,7 +1164,83 @@ export function RsiEvidenceWorkbench({
                 options={tabOptions}
               />
             </div>
+
+            <div className="rsi-triage-bar" data-rsi-triage-bar="">
+              <div className="rsi-triage-search">
+                <input
+                  type="search"
+                  className="rsi-triage-search-input"
+                  value={keyword}
+                  aria-label="检索页码、规则或原文"
+                  placeholder="检索页码、规则或原文…"
+                  data-rsi-evidence-search=""
+                  onChange={(event) => setKeyword(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      if (keyword) {
+                        event.preventDefault();
+                        setKeyword('');
+                      } else {
+                        event.currentTarget.blur();
+                      }
+                    }
+                  }}
+                />
+                {keyword ? (
+                  <button
+                    type="button"
+                    className="rsi-triage-search-clear"
+                    aria-label="清空检索"
+                    data-rsi-evidence-search-clear=""
+                    onClick={() => setKeyword('')}
+                  >
+                    <ShellIcon name="close" className="ui-icon" />
+                  </button>
+                ) : null}
+              </div>
+
+              <button
+                type="button"
+                className="rsi-triage-page-toggle"
+                aria-pressed={onlyCurrentPage}
+                data-active={onlyCurrentPage ? 'true' : undefined}
+                data-rsi-only-current-page=""
+                onClick={() => setOnlyCurrentPage((prev) => !prev)}
+              >
+                仅看本页 (<span className="rsi-m2-num-inline">{currentPageItemCount}</span>)
+              </button>
+
+              {(canVerify && onQuickVerify && currentPagePendingItems.length > 0) || batchConfirmState ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="rsi-triage-batch-btn"
+                  pending={Boolean(batchConfirmState)}
+                  disabled={verifyPending || Boolean(batchConfirmState)}
+                  data-rsi-batch-confirm-page=""
+                  onClick={() => void handleBatchConfirmCurrentPage()}
+                >
+                  {batchConfirmState
+                    ? `核验中 ${batchConfirmState.done}/${batchConfirmState.total}…`
+                    : `批量确认本页待核验 (${currentPagePendingItems.length})`}
+                </Button>
+              ) : null}
+            </div>
+
+            <div className="rsi-shortcut-hint" data-rsi-shortcut-hint="">
+              J/K 切换 · C 确认 · [/] 翻页
+            </div>
           </div>
+
+          {batchNotice ? (
+            <StatusBanner
+              tone={batchNotice.tone}
+              onDismiss={() => setBatchNotice(null)}
+              data-rsi-batch-confirm-notice=""
+            >
+              {batchNotice.message}
+            </StatusBanner>
+          ) : null}
 
           {verifyError && !verifyTarget ? (
             <StatusBanner tone="danger" onDismiss={() => setVerifyError('')}>
@@ -877,13 +1262,17 @@ export function RsiEvidenceWorkbench({
                   onClick={() => {
                     userPickedTab.current = true;
                     setActiveTab('all');
+                    setKeyword('');
+                    setOnlyCurrentPage(false);
                   }}
                 >
-                  查看全部
+                  {keyword || onlyCurrentPage ? '重置筛选' : '查看全部'}
                 </Button>
               }
             >
-              切换上方筛选标签查看其余条目。
+              {keyword || onlyCurrentPage
+                ? '清空关键词、关闭「仅看本页」或切换筛选标签查看其余条目。'
+                : '切换上方筛选标签查看其余条目。'}
             </StateView>
           ) : (
             <div className="rsi-evidence-list rsi-evidence-list-v2" role="list" aria-label="结构化原文证据清单">
@@ -902,6 +1291,10 @@ export function RsiEvidenceWorkbench({
                 return (
                   <article
                     key={item.id}
+                    ref={(node) => {
+                      if (node) itemNodeMap.current.set(item.id, node);
+                      else itemNodeMap.current.delete(item.id);
+                    }}
                     role="listitem"
                     className="rsi-evidence-card rsi-evidence-card-compact"
                     data-rsi-evidence-item={item.id}

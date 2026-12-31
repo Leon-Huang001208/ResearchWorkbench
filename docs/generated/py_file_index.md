@@ -23095,6 +23095,8 @@ Classes:
 - `LocalCatalogImportBody`
 - `EtfBacktestPlanBody`
   - methods: _reject_bool_numeric
+- `EtfBacktestCompareBody`
+  - methods: _reject_bool_numeric
 
 Functions:
 - `_drafts`
@@ -23132,6 +23134,7 @@ Functions:
 - `page_image`
 - `backtest_vehicles`
 - `backtest_plan`
+- `backtest_compare`
 - `detail`
 - `edit`
 
@@ -23547,6 +23550,12 @@ Functions:
 - `_lookup_prev_or_on_index_close`
 - `build_etf_backtest_plan`
   - Build a deterministic, PIT-verified M5 ETF backtest plan + dry-run preview.
+- `_is_finite_number`
+- `_normalize_compare_symbols`
+- `_resolve_draft_owner`
+- `_compute_compare_item_metrics`
+- `compare_etf_vehicles`
+  - Read-only horizontal comparison of 1–5 ETF vehicles on an approved strategy decision.
 
 
 ## `app/research_web/research_rsi/evidence.py`
@@ -24031,6 +24040,31 @@ Functions:
 - `_score_maps_differ`
 - `compare_period`
   - Compare two period records and return `(diff_fields, action_changed)`.
+
+
+## `app/research_web/research_rsi/tech_indicators.py`
+
+Module docstring:
+> Pure-Python strictly causal daily technical indicators for RSI monthly ingest.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `datetime`
+- `math`
+
+Functions:
+- `_normalize_ohlcv_bars`
+- `_normalize_close_bars`
+- `compute_mfi14_by_day`
+  - Compute standard Money Flow Index from daily `(date, high, low, close, volume)`.
+- `compute_rsi14_by_day`
+  - Compute exact Wilder-smoothed RSI from daily `(date, close)` bars.
+- `compute_macd_hist_by_day`
+  - Compute MACD histogram (`dif - dea`) from daily `(date, close)` bars.
+- `compute_ma_spread_by_day`
+  - Compute dual moving-average spread `(SMA(short) / SMA(long)) - 1.0` when `SMA(long) > 0`.
 
 
 ## `app/research_web/research_skills/__init__.py`
@@ -31499,6 +31533,7 @@ Imports:
 - `__future__`
 - `app.research_web.datahub.rsi_monthly_store`
 - `app.research_web.market_store`
+- `app.research_web.research_rsi.tech_indicators`
 - `argparse`
 - `contextlib`
 - `csv`
@@ -31528,6 +31563,8 @@ Functions:
 - `_filter_period`
 - `_compute_mfi14_by_day`
   - Compute standard 14-day Money Flow Index from daily (date, high, low, close, volume).
+- `_extract_daily_tech_indicator_observations`
+  - Compute causal daily technical indicators and sample at each calendar month's last trading day.
 - `_ingest_workdisk_gf_dims`
 - `_period_index`
 - `_resolve_in_month_pit_date`
@@ -31535,7 +31572,9 @@ Functions:
 - `_load_optional_fund_history`
   - Load optional quarterly `backtest_abc/fund_history.csv` sorted by `available` date.
 - `_ingest_workdisk_gf_full`
-  - Read-only extract all 9 real GF 5-dimension + benchmark monthly fields from WorkDisk CSVs.
+  - Read-only extract all 12 real GF 5-dim + tech indicator + benchmark fields from WorkDisk CSVs.
+- `_ingest_workdisk_hsscsoy_full`
+  - Read-only extract all 12 real HSSCSOY monthly + daily technical fields from WorkDisk CSVs.
 - `_grant_binding`
 - `_revoke_binding`
 - `_status`

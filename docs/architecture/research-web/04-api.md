@@ -1420,6 +1420,7 @@ Store 按账号在 `research_drafts` 下保存 `items` 和 `requests`。旧索�
 | `GET /{draft_id}/rsi/pages/{page}/image` | 重新核对账号阅读权限并通过 `pypdfium2` 将已上传 PDF 指定原页渲染为清晰 PNG 图像（`private, max-age=300`；样例与越权页失败关闭）。 |
 | `GET /{draft_id}/rsi/backtest/vehicles` | 只读查询 WorkDisk PIT 湖可交易 ETF 载体与日线/净值覆盖范围（支持 `q`/`limit`），不构造成交或行情。 |
 | `POST /{draft_id}/rsi/backtest/plan` | 基于已批准策略期间（目标仓位经 6 位小数确定性量化以严守账本 8 位小数护栏）与 PIT 湖真实日线/拆分安全分红生成 M5 回测方案与三栏净值预览，可选绑定仅限 M5 的 `pit_lake_replay` 凭据（M6 仍严格要求券商对账单）。 |
+| `POST /{draft_id}/rsi/backtest/compare` | 严格只读（`bind_pit_replay_receipt=False`，不写入账本/草稿/回执），对 1–5 只去重 ETF 载体横向对比累计收益、年化 CAGR（跨度≥30天）、最大回撤、夏普（`rf=0`）、跟踪偏离、税费、分红与受限次数，单标缺失或未上市时返回 `eligible=false` 与错误原因。 |
 | `GET /review-inbox` | 列出当前受派者可见的复核任务。 |
 | `GET /review-inbox/{assignment_id}` | 读取对应的复核材料。项目归属不转移。 |
 | `POST /review-inbox/{assignment_id}` | 受派者提交复核意见。用户决定和模拟批准另行提交。 |
