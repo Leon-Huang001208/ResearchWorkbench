@@ -3,7 +3,7 @@
 import hashlib
 import re
 from pathlib import Path as FsPath
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Path, Query, Request, Response, UploadFile
@@ -16,7 +16,14 @@ from .report_workflow_routes import upload_principal
 from .report_workflows.draft_handoff import resolve_request_principal
 from .report_workflows.models import WorkflowError
 from .research_drafts import DraftCreate, DraftEdit, ResearchDrafts, SourceRef
-from .research_rsi import controls, etf_backtest_builder, grants, local_catalog, service
+from .research_rsi import (
+    controls,
+    etf_backtest_builder,
+    grants,
+    local_catalog,
+    param_sensitivity,
+    service,
+)
 from .research_rsi import sources as material
 from .research_rsi.contracts import Command
 from .store import StoreError
@@ -115,6 +122,18 @@ class EtfBacktestCompareBody(BaseModel):
         if type(value) is bool:
             raise ValueError("数值字段不能为布尔值")
         return value
+
+
+class RsiParamSensitivityBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    windows: list[Any] | None = None
+    thresholds: list[Any] | None = None
+    variant: str = "original"
+    strategy_template: str | None = Field(default=None, min_length=1, max_length=64)
+    base_params: dict[str, Any] | None = None
+    start_month: str | None = Field(default=None, min_length=7, max_length=7)
+    end_month: str | None = Field(default=None, min_length=7, max_length=7)
+    market: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 def _drafts(request: Request, response: Response) -> ResearchDrafts:
@@ -804,6 +823,36 @@ def page_image(
             "Cache-Control": "private, max-age=300",
             "X-Content-Type-Options": "nosniff",
         },
+    )
+
+
+@router.post("/{draft_id}/rsi/reproduction/sensitivity")
+def reproduction_sensitivity(
+    request: Request,
+    response: Response,
+    draft_id: DraftId,
+    body: RsiParamSensitivityBody | None = None,
+):
+    drafts = _drafts(request, response)
+    drafts.get(draft_id)
+    payload = body or RsiParamSensitivityBody()
+    return param_sensitivity.run_parameter_sensitivity(
+        drafts.store,
+        draft_id,
+        owner=drafts.owner,
+        windows=(param_sensitivity.DEFAULT_WINDOWS if payload.windows is None else payload.windows),
+        thresholds=(
+            param_sensitivity.DEFAULT_THRESHOLDS
+            if payload.thresholds is None
+            else payload.thresholds
+        ),
+        variant=payload.variant,
+        strategy_template=payload.strategy_template,
+        base_params=payload.base_params,
+        start_month=payload.start_month,
+        end_month=payload.end_month,
+        market=payload.market,
+        daily_host=getattr(request.app.state.research, "daily_host", None),
     )
 
 
