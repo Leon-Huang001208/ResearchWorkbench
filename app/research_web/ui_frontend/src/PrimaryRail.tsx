@@ -51,8 +51,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     icon: 'chat',
     items: [
       { id: 'ask', label: '新建研究', href: '#/fingpt?view=ask', icon: 'compose' },
-      { id: 'rsi-workbench', label: '策略研究工作台', href: '#/fingpt?view=projects&rsi=evidence', icon: 'chart' },
-      { id: 'projects', label: '研究项目', href: '#/fingpt?view=projects', icon: 'layers' },
+      { id: 'rsi-workbench', label: '策略研究', href: '#/fingpt?view=projects&rsi=evidence', icon: 'chart' },
     ],
   },
   {
@@ -235,7 +234,7 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
     const params = new URLSearchParams(query);
     const view = activeView ?? params.get('view');
     const stage = params.get('rsi') || '';
-    return item.id === (view !== 'projects' ? 'ask' : Object.hasOwn(rsiStages, stage) ? 'rsi-workbench' : 'projects');
+    return item.id === (view === 'projects' && Object.hasOwn(rsiStages, stage) ? 'rsi-workbench' : 'ask');
   }
   if (groupPage === 'skills') {
     const params = new URLSearchParams(h.split('?')[1]);

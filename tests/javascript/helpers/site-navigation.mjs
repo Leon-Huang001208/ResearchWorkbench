@@ -30,8 +30,7 @@ export const fingptWorkbenchHref = '#/fingpt?view=projects&rsi=evidence';
 
 export const fingptDestinations = [
   ['ask', '新建研究', '#/fingpt?view=ask'],
-  ['rsi-workbench', '策略研究工作台', fingptWorkbenchHref],
-  ['projects', '研究项目', '#/fingpt?view=projects'],
+  ['rsi-workbench', '策略研究', fingptWorkbenchHref],
 ];
 
 export const assetsDockMenu = ['#/assets/search', '#/assets'];
@@ -58,14 +57,15 @@ export function* siteCases() {
   const fingpt = fingptDestinations.map(([, , href]) => href);
   const rsi = rsiDestinations.map(([, , href]) => href);
   yield* group(member, fingpt[0], fingpt, [
-    ['#/fingpt?project=default&view=projects', fingpt[2]],
+    ['#/fingpt?view=projects', fingpt[0]],
+    ['#/fingpt?project=default&view=projects', fingpt[0]],
     ...rsi.filter(href => href !== fingptWorkbenchHref).map(href => [href, fingptWorkbenchHref]),
   ]);
   // Carry the selected project across research stages to the unified workbench entry.
   const scopedWorkbench = `${fingptWorkbenchHref}&draft_id=project-1`;
   for (const href of rsi) {
     yield { account: member, hash: `${href}&draft_id=project-1`, parent: fingpt[0],
-      menu: ['#/fingpt?view=ask', scopedWorkbench, '#/fingpt?view=projects'], current: scopedWorkbench };
+      menu: ['#/fingpt?view=ask', scopedWorkbench], current: scopedWorkbench };
   }
   const market = ['#/market', '#/market?view=ranking', '#/market?view=sectors'];
   yield* group(member, market[0], market, [

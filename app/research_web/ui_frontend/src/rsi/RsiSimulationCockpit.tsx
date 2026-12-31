@@ -651,13 +651,14 @@ export function buildClientRebalanceAdvisory(snapshot: Snapshot, nowIso?: string
 
   const latestRes = activeRun.latest.result as unknown as RawSimResult;
   const backendAdv = latestRes.rebalance_advisory;
-  const backendUsable =
+
+  if (
     backendAdv &&
     typeof backendAdv === 'object' &&
     isValidRebalanceAction(backendAdv.action) &&
-    typeof backendAdv.summary_note === 'string';
-
-  if (backendUsable && !stopPaused) {
+    typeof backendAdv.summary_note === 'string' &&
+    !stopPaused
+  ) {
     const sigPeriod = typeof backendAdv.signal_period === 'string' ? backendAdv.signal_period : null;
     const sameDate = !nowIso || backendAdv.as_of === asOf.isoDate;
     const sched = sameDate && typeof backendAdv.next_signal_date === 'string' && typeof backendAdv.days_to_next_signal === 'number'

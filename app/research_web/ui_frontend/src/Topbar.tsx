@@ -363,7 +363,7 @@ const QUICK_COMMANDS: Array<{
   { id: 'assets-search', label: '全市场看盘', group: '资产', href: '#/assets/search', icon: 'search', keywords: '资产 全市场看盘 搜索 检索 个股 指数 ETF 基金 债券 行情' },
   { id: 'assets-stocks', label: '自选终端', group: '资产', href: '#/assets', icon: 'candles', keywords: '资产 自选终端 自选股 预定义板块 批量导入 个股 指数 ETF 基金 债券 K线 趋势线' },
   { id: 'today-overview', label: '今日总览', group: '今日', href: '#/today', icon: 'calendarClock', keywords: '今日 风险 关键变化 等我决定 继续工作 选择研报' },
-  { id: 'fingpt-rsi-workbench', label: '策略研究工作台', group: '研究', href: '#/fingpt?view=projects&rsi=evidence', icon: 'chart', keywords: 'FinGPT 策略研究工作台 RSI 原文证据 数据核验 策略复现 研究验收 账户回测 模拟运行 策略改进 独立复核 全局急停' },
+  { id: 'fingpt-rsi-workbench', label: '策略研究', group: '研究', href: '#/fingpt?view=projects&rsi=evidence', icon: 'chart', keywords: 'FinGPT 策略研究 策略研究工作台 RSI 原文证据 数据核验 策略复现 研究验收 账户回测 模拟运行 策略改进 独立复核 全局急停' },
   { id: 'fingpt-projects', label: '研究项目', group: '研究', href: '#/fingpt?view=projects', icon: 'layers', keywords: 'FinGPT 项目工作区 研究草稿 续接 会话 资料' },
   { id: 'intel-discovery', label: '实时资讯', group: '情报', href: '#/intel/discovery', icon: 'radar', keywords: '情报 实时资讯 实时快讯 财联社 新闻 线索 AI 资讯 AIHOT' },
   { id: 'intel-search', label: '研究洞察', group: '情报', href: '#/intel/search', icon: 'search', keywords: '情报 研究洞察 研报 公告 业绩纪要 知识库' },

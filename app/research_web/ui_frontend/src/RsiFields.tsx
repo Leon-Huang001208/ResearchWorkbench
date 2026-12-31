@@ -60,9 +60,11 @@ function resolveInitialDimensions(params: StrategyParams | undefined): string[] 
 function GfFiveDimParamsFields({
   defaults,
   mode,
+  prefill,
 }: {
   defaults?: StrategyParams;
   mode: 'data_rule' | 'innovation';
+  prefill?: { window: number; threshold: number } | null;
 }) {
   const [selectedDims, setSelectedDims] = useState<string[]>(() => resolveInitialDimensions(defaults));
   const [dimsModified, setDimsModified] = useState(false);
@@ -86,7 +88,7 @@ function GfFiveDimParamsFields({
         max={1}
         step="any"
         placeholder="0.8"
-        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'pct_threshold') : undefined}
+        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'pct_threshold') : prefill?.threshold}
       />}</Field>
       <Field label={`滚动窗口（月）${suffix}`}>{attrs => <input
         {...attrs}
@@ -96,7 +98,7 @@ function GfFiveDimParamsFields({
         min={1}
         step={1}
         placeholder="60"
-        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'window_months') : undefined}
+        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'window_months') : prefill?.window}
       />}</Field>
       <Field label={`MFI 超卖阈值${suffix}`}>{attrs => <input
         {...attrs}
@@ -152,9 +154,11 @@ function resolveInitialTechIndicator(params: StrategyParams | undefined): TechIn
 function TechIndicatorParamsFields({
   defaults,
   mode,
+  prefill,
 }: {
   defaults?: StrategyParams;
   mode: 'data_rule' | 'innovation';
+  prefill?: { window: number; threshold: number } | null;
 }) {
   const [indicator, setIndicator] = useState<TechIndicatorId>(() => resolveInitialTechIndicator(defaults));
   const selectedMeta = TECH_INDICATOR_OPTIONS.find(opt => opt.id === indicator) ?? TECH_INDICATOR_OPTIONS[0];
@@ -211,7 +215,7 @@ function TechIndicatorParamsFields({
         type="number"
         step="any"
         placeholder={String(selectedMeta.defaultUpper)}
-        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'upper_threshold') : undefined}
+        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'upper_threshold') : prefill?.threshold}
       />}</Field>
       {mode === 'data_rule' && <Field label={`看多仓位 bullish_weight${suffix}`}>{attrs => <input
         {...attrs}
@@ -254,10 +258,12 @@ function StrategyTemplateParamsFields({
   template,
   defaults,
   mode,
+  prefill,
 }: {
   template: string;
   defaults?: StrategyParams;
   mode: 'data_rule' | 'innovation';
+  prefill?: { window: number; threshold: number } | null;
 }) {
   if (template === 'pb_lf_60_inclusive_full' && mode === 'data_rule') {
     return <div className="rsi-template-params" data-rsi-template-params="pb_lf_60_inclusive_full">
@@ -282,7 +288,7 @@ function StrategyTemplateParamsFields({
     return <div className="rsi-template-params" data-rsi-template-params="composite_score_timing">
       <span className="rsi-template-params-head">多因子综合择时参数 · 留空使用模板默认（看多 0.5 / 看空 -0.5 / 中性仓位 0.5）</span>
       <div className="rsi-grid">
-        {input('bullish_threshold', `看多阈值${suffix}`, 'number', mode === 'data_rule' ? optionalParamNumber(defaults, 'bullish_threshold') : undefined, true)}
+        {input('bullish_threshold', `看多阈值${suffix}`, 'number', mode === 'data_rule' ? optionalParamNumber(defaults, 'bullish_threshold') : prefill?.threshold, true)}
         {input('bearish_threshold', `看空阈值${suffix}`, 'number', mode === 'data_rule' ? optionalParamNumber(defaults, 'bearish_threshold') : undefined, true)}
         {input('neutral_weight', `中性仓位${suffix}`, 'number', mode === 'data_rule' ? optionalParamNumber(defaults, 'neutral_weight') : undefined, true)}
       </div>
@@ -307,10 +313,10 @@ function StrategyTemplateParamsFields({
     </div>;
   }
   if (template === 'gf_five_dim_dividend') {
-    return <GfFiveDimParamsFields defaults={defaults} mode={mode} />;
+    return <GfFiveDimParamsFields defaults={defaults} mode={mode} prefill={prefill} />;
   }
   if (template === 'technical_indicator_timing') {
-    return <TechIndicatorParamsFields defaults={defaults} mode={mode} />;
+    return <TechIndicatorParamsFields defaults={defaults} mode={mode} prefill={prefill} />;
   }
   return null;
 }
@@ -368,10 +374,11 @@ function HistoryFields({ sample, period }: { sample: boolean; period?: string })
   </>;
 }
 
-export function RsiFields({ action, records, sample, draft, items, runIds, runs }: {
+export function RsiFields({ action, records, sample, draft, items, runIds, runs, sensitivityPrefill }: {
   action: Action; records: Entry[]; sample: boolean; draft?: string; items: Evidence[]; runIds?: string[]; runs: ReturnType<typeof simulationRuns>;
+  sensitivityPrefill?: { window: number; threshold: number } | null;
 }) {
-  const [variant, setVariant] = useState('original');
+  const [variant, setVariant] = useState(sensitivityPrefill ? 'innovation' : 'original');
   const [selection, setSelection] = useState('');
   const [manual, setManual] = useState(false);
   const [manualOp, setManualOp] = useState<'add' | 'edit' | 'delete'>('add');
@@ -549,7 +556,7 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
         <span>{snapshot ? `迁移市场 · ${snapshot.result.target_market}` : '请先在数据核验中检查迁移目标市场。'}</span>
       </>)}
       {variant === 'innovation' && effectiveTemplate === 'pb_lf_60_inclusive_full' && <div className="rsi-grid">
-        {input('threshold', '创新阈值（小数）', 'number', sample ? 0.9 : '', true)}
+        {input('threshold', '创新阈值（小数）', 'number', sensitivityPrefill?.threshold ?? (sample ? 0.9 : ''), true)}
         <Field label="创新减仓幅度（可选，0–1，每次仅改一项）">{attrs => <input
           {...attrs}
           className="rwb-input rsi-m2-num"
@@ -562,10 +569,11 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
         />}</Field>
       </div>}
       {variant === 'innovation' && effectiveTemplate !== 'pb_lf_60_inclusive_full' && <StrategyTemplateParamsFields
-        key={`repro-${effectiveTemplate}`}
+        key={`repro-${effectiveTemplate}-${sensitivityPrefill ? `${sensitivityPrefill.window}-${sensitivityPrefill.threshold}` : 'base'}`}
         template={effectiveTemplate}
         defaults={snapshot?.result.data_rule?.strategy_params}
         mode="innovation"
+        prefill={sensitivityPrefill}
       />}
       {input('absolute', '绝对容差', 'number', 0)}{input('relative', '相对容差', 'number', 0)}{sampleUse()}
     </>;

@@ -8553,6 +8553,13 @@
       "prefix": "/api/research/research-drafts"
     },
     {
+      "method": "POST",
+      "path": "/api/research/research-drafts/{draft_id}/rsi/reproduction/sensitivity",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/{draft_id}/rsi/reproduction/sensitivity",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
       "method": "GET",
       "path": "/api/research/research-drafts/{draft_id}/rsi/backtest/vehicles",
       "source": "app/research_web/research_draft_routes.py",

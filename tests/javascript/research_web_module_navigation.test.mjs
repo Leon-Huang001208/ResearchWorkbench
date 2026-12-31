@@ -198,7 +198,7 @@ test('report menu keeps one default and limits workflow entries to the primary a
 
 test('FinGPT and reports keep their defaults with distinct project and local destinations', () => {
   for (const [destinations, detailId, detail] of [
-    [fingptDestinations, 'projects', '#/fingpt?project=default&view=projects'],
+    [fingptDestinations, 'ask', '#/fingpt?project=default&view=projects'],
     [[
       ['reports', '我的报告', '#/reports'], ['team', '团队报告', '#/reports?view=team'],
       ['local', '本机报告', '#/reports?view=local'], ['templates', '模板与规则', '#/reports?view=templates'],
@@ -222,8 +222,7 @@ test('FinGPT and reports keep their defaults with distinct project and local des
       scopedItems.map(item => [item.id, item.label, item.href]),
       [
         ['ask', '新建研究', '#/fingpt?view=ask'],
-        ['rsi-workbench', '策略研究工作台', `${fingptWorkbenchHref}&draft_id=project-1`],
-        ['projects', '研究项目', '#/fingpt?view=projects'],
+        ['rsi-workbench', '策略研究', `${fingptWorkbenchHref}&draft_id=project-1`],
       ],
       scopedHref,
     );

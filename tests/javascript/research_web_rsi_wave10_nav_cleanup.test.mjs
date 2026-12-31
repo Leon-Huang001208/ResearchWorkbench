@@ -39,7 +39,7 @@ async function loadPrimaryRailActiveResolver() {
   return import(url);
 }
 
-test('Wave 10 Nav Cleanup: PrimaryRail FinGPT flyout has exactly 3 crisp items and zero dumped rsi-* stage items', () => {
+test('Wave 10 Nav Cleanup: PrimaryRail FinGPT flyout has exactly 2 crisp 4-char items and zero dumped rsi-* stage items', () => {
   const src = fs.readFileSync(PRIMARY_RAIL_TSX, 'utf-8');
   const iconsSrc = fs.readFileSync(ICONS_TSX, 'utf-8');
 
@@ -59,8 +59,7 @@ test('Wave 10 Nav Cleanup: PrimaryRail FinGPT flyout has exactly 3 crisp items a
 
   assert.deepEqual(parsedItems, [
     { id: 'ask', label: '新建研究', href: '#/fingpt?view=ask', icon: 'compose' },
-    { id: 'rsi-workbench', label: '策略研究工作台', href: '#/fingpt?view=projects&rsi=evidence', icon: 'chart' },
-    { id: 'projects', label: '研究项目', href: '#/fingpt?view=projects', icon: 'layers' },
+    { id: 'rsi-workbench', label: '策略研究', href: '#/fingpt?view=projects&rsi=evidence', icon: 'chart' },
   ]);
 
   for (const item of parsedItems) {
@@ -68,23 +67,22 @@ test('Wave 10 Nav Cleanup: PrimaryRail FinGPT flyout has exactly 3 crisp items a
   }
 });
 
-test('Wave 10 Nav Cleanup: PrimaryRail isSubItemActive highlights rsi-workbench for all 9 RSI deep links', async () => {
+test('Wave 10 Nav Cleanup: PrimaryRail isSubItemActive highlights rsi-workbench for all 9 RSI deep links and ask for ask/projects', async () => {
   const { rsiStages, isSubItemActive } = await loadPrimaryRailActiveResolver();
   const stageKeys = Object.keys(rsiStages);
   assert.equal(stageKeys.length, 9, 'All 9 RSI stages must remain defined');
 
   const items = [
     { id: 'ask', label: '新建研究', href: '#/fingpt?view=ask' },
-    { id: 'rsi-workbench', label: '策略研究工作台', href: '#/fingpt?view=projects&rsi=evidence' },
-    { id: 'projects', label: '研究项目', href: '#/fingpt?view=projects' },
+    { id: 'rsi-workbench', label: '策略研究', href: '#/fingpt?view=projects&rsi=evidence' },
   ];
 
   const activeIdsFor = (hash, activeView) =>
     items.filter((item) => isSubItemActive(item, hash, 'fingpt', 'fingpt', activeView)).map((item) => item.id);
 
   assert.deepEqual(activeIdsFor('#/fingpt?view=ask', 'ask'), ['ask']);
-  assert.deepEqual(activeIdsFor('#/fingpt?view=projects', 'projects'), ['projects']);
-  assert.deepEqual(activeIdsFor('#/fingpt?project=default&view=projects', 'projects'), ['projects']);
+  assert.deepEqual(activeIdsFor('#/fingpt?view=projects', 'projects'), ['ask']);
+  assert.deepEqual(activeIdsFor('#/fingpt?project=default&view=projects', 'projects'), ['ask']);
 
   for (const stage of stageKeys) {
     assert.deepEqual(
@@ -100,13 +98,13 @@ test('Wave 10 Nav Cleanup: PrimaryRail isSubItemActive highlights rsi-workbench 
   }
 });
 
-test('Wave 10 Nav Cleanup: runtime secondaryEntries & primaryRailModel stay 100% synced with 3-item FinGPT flyout across all 9 RSI stages', () => {
+test('Wave 10 Nav Cleanup: runtime secondaryEntries & primaryRailModel stay 100% synced with 2-item FinGPT flyout across all 9 RSI stages', () => {
   assert.equal(rsiDestinations.length, 9);
 
   for (const [legacyId, , href] of rsiDestinations) {
     const route = parseRoute(href);
     const entries = secondaryEntries(route);
-    assert.equal(entries.length, 3, `${href} must yield exactly 3 FinGPT entries`);
+    assert.equal(entries.length, 2, `${href} must yield exactly 2 FinGPT entries`);
     assert.deepEqual(
       entries.map((item) => [item.id, item.label, item.href]),
       fingptDestinations,
@@ -124,7 +122,7 @@ test('Wave 10 Nav Cleanup: runtime secondaryEntries & primaryRailModel stay 100%
     );
 
     const rail = primaryRailModel({ route });
-    assert.equal(rail.moduleItems.fingpt.length, 3);
+    assert.equal(rail.moduleItems.fingpt.length, 2);
     assert.deepEqual(
       rail.moduleItems.fingpt.filter((item) => item.active).map((item) => item.id),
       ['rsi-workbench'],
@@ -141,28 +139,27 @@ test('Wave 10 Nav Cleanup: runtime secondaryEntries & primaryRailModel stay 100%
       [
         ['ask', '#/fingpt?view=ask', false],
         ['rsi-workbench', `${fingptWorkbenchHref}&draft_id=project-9`, true],
-        ['projects', '#/fingpt?view=projects', false],
       ],
     );
   }
 });
 
-test('Wave 10 Nav Cleanup: Topbar QUICK_COMMANDS includes unified 策略研究工作台 entry', () => {
+test('Wave 10 Nav Cleanup: Topbar QUICK_COMMANDS includes unified 策略研究 entry', () => {
   const topbarSrc = fs.readFileSync(TOPBAR_TSX, 'utf-8');
   assert.match(
     topbarSrc,
-    /\{\s*id:\s*'fingpt-rsi-workbench',\s*label:\s*'策略研究工作台',\s*group:\s*'研究',\s*href:\s*'#\/fingpt\?view=projects&rsi=evidence',\s*icon:\s*'chart'/,
+    /\{\s*id:\s*'fingpt-rsi-workbench',\s*label:\s*'策略研究',\s*group:\s*'研究',\s*href:\s*'#\/fingpt\?view=projects&rsi=evidence',\s*icon:\s*'chart'/,
   );
 });
 
-test('Wave 10 Nav Cleanup: ResearchDrafts (entry="projects") wires 进入策略工作台 & RsiAdminGrantDrawer with strict V3 & hooks hygiene', () => {
+test('Wave 10 Nav Cleanup: ResearchDrafts (entry="projects") wires 进入策略研究 & RsiAdminGrantDrawer with strict V3 & hooks hygiene', () => {
   const src = fs.readFileSync(RESEARCH_DRAFTS_TSX, 'utf-8');
 
   assert.match(src, /import\s+\{\s*RsiAdminGrantDrawer\s*\}\s+from\s+'\.\/rsi\/RsiAdminGrantDrawer';/);
   assert.match(src, /const\s+\[adminDrawerOpen,\s*setAdminDrawerOpen\]\s*=\s*useState\(false\);/);
   assert.match(
     src,
-    /<a\s+href="#\/fingpt\?view=projects&rsi=evidence"\s+data-rsi-open-workbench="">进入策略工作台<\/a>/,
+    /<a\s+href="#\/fingpt\?view=projects&rsi=evidence"\s+data-rsi-open-workbench="">进入策略研究<\/a>/,
   );
   assert.match(
     src,

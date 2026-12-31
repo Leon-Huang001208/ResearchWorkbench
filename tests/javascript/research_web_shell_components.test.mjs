@@ -2208,7 +2208,7 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
   }
   for (const [label, href] of [
     ['市场全景', '#/market'], ['今日总览', '#/today'],
-    ['策略研究工作台', '#/fingpt?view=projects&rsi=evidence'],
+    ['策略研究', '#/fingpt?view=projects&rsi=evidence'],
     ['研究项目', '#/fingpt?view=projects'], ['本机报告', '#/reports?view=local'],
   ]) {
     await t.test(`Command palette finds ${label}`, async () => {
@@ -2240,7 +2240,7 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
     ['#/market?view=ranking', '#/market', '#/market?view=ranking'],
     ['#/fingpt?view=ask', '#/fingpt?view=ask', '#/fingpt?view=ask'],
     ['#/fingpt?view=projects&rsi=coverage', '#/fingpt?view=ask', '#/fingpt?view=projects&rsi=evidence'],
-    ['#/fingpt?project=default&view=projects', '#/fingpt?view=ask', '#/fingpt?view=projects'],
+    ['#/fingpt?project=default&view=projects', '#/fingpt?view=ask', '#/fingpt?view=ask'],
     ['#/reports', '#/reports'],
     ['#/reports?source_id=dividend-sample&view=local&version=A', '#/reports'],
     ['#/reports/local?source_id=dividend-sample&version=A', '#/reports'],

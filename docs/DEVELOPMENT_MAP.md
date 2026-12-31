@@ -1,8 +1,8 @@
 # Research Workbench Development Map
 
-## RSI Wave 1–9（2026-12-31）
+## RSI Wave 1–10（2026-12-31）
 
-- `research_draft_routes.py`（5条 `/rsi-admin/grants*` + `/rsi/backtest/compare`）、`research_rsi/*`（5模板/零前视绩效/多ETF对比/`tech_indicators.py`）、`rsi_monthly_ingest.py`（12字段GF/HSSCSOY入湖）、`ui_frontend/src/rsi/*`（M2分诊与适配条/M5四视图与对比），`test_rsi_*`（380项）；[W8](../.ai/reports/2026-12-31-rsi-wave8-selfserve-perf-tech.md)、[W9](../.ai/reports/2026-12-31-rsi-wave9-m5-tech-m2.md)。
+- `research_draft_routes.py`（`/rsi-admin/grants*`、`/rsi/backtest/compare`、`/rsi/reproduction/sensitivity`）、`research_rsi/*`（5模板/`param_sensitivity.py`/M6调仓偏离/广发125识别与4指标基准）、`ui_frontend/src/{rsi/*,PrimaryRail,ResearchDrafts}`（M3热力矩阵/M6调仓带/Dock精简与占位清理），`test_rsi_*`（383项）；[W9](../.ai/reports/2026-12-31-rsi-wave9-m5-tech-m2.md)、[W10](../.ai/reports/2026-12-31-rsi-wave10-grid-m6-gf125.md)。
 
 ## P1 Public Routes：分析、交付、团队交接、策略权限与仓库血缘接线（2026-12-25）
 

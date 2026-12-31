@@ -1103,7 +1103,7 @@ test('AssetWorkspace isolates <rwb-watchlist-import> per account/draft, supports
       },
     });
     await flush();
-    assert.equal(container.querySelector('[data-rwb-react-asset="true"]').getAttribute('data-asset-section'), 'assets');
+    assert.equal(container.querySelector('[data-rwb-react-asset="true"]').getAttribute('data-asset-subpage'), 'search');
     assert.equal(container.querySelector('[data-workbench-query]'), null);
 
     // Unmigrated routes fall back cleanly via LegacyMarkup
@@ -1351,25 +1351,6 @@ test('MarketWorkspace and AssetWorkspace block unsafe hrefs (//, javascript:, da
     assert.equal(newsLinks[0].getAttribute('href'), 'https://example.com/news/1');
     assert.equal(newsLinks[0].getAttribute('target'), '_blank');
     assert.equal(newsLinks[0].getAttribute('rel'), 'noopener noreferrer');
-
-    wb.paint({
-      ...makeBaseShell('workbench', '#/workbench/indexes'),
-      page: '',
-      assets: {
-        section: 'indexes',
-        accountNamespace: 'acct-1',
-        draftInstanceId: 'acct-1:indexes',
-        symbol: '',
-        assetIdentity: 'indexes:',
-        assetName: '指数',
-        activeTopic: 'overview',
-        title: '指数工作台',
-        topicTabs: [],
-        workbenchHandoffHref: 'javascript:alert(1)',
-      },
-    });
-    await flush();
-    assert.equal(container.querySelector('[data-workbench-handoff="fingpt"]').getAttribute('href'), '#/fingpt');
   } finally {
     env.cleanup();
   }

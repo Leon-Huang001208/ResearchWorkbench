@@ -63,11 +63,9 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     const draft = route.rsiDraft ? `&draft_id=${encodeURIComponent(route.rsiDraft)}` : '';
     rows = [
       ['ask', '新建研究', '#/fingpt?view=ask'],
-      ['rsi-workbench', '策略研究工作台', `#/fingpt?view=projects&rsi=evidence${draft}`],
-      ['projects', '研究项目', '#/fingpt?view=projects'],
+      ['rsi-workbench', '策略研究', `#/fingpt?view=projects&rsi=evidence${draft}`],
     ];
-    selected = route.clawView !== 'projects' ? 'ask'
-      : stages.includes(route.rsiView) ? 'rsi-workbench' : 'projects';
+    selected = route.clawView === 'projects' && stages.includes(route.rsiView) ? 'rsi-workbench' : 'ask';
   } else if (key === 'assets') {
     rows = assetTabs.map(row => [...row]);
     selected = activeAssetTab(route);

@@ -266,7 +266,7 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
       <h2>{entry === 'projects' ? '研究草稿' : source ? '研报详情' : '研究项目 · 可用研报'}</h2>
       <div className="rwb-draft-actions">
         {entry === 'projects' && <>
-          <a href="#/fingpt?view=projects&rsi=evidence" data-rsi-open-workbench="">进入策略工作台</a>
+          <a href="#/fingpt?view=projects&rsi=evidence" data-rsi-open-workbench="">进入策略研究</a>
           <Button
             size="sm"
             variant="ghost"
