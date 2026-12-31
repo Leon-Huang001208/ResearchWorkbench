@@ -1521,3 +1521,5 @@ FinGPT 显式切换时的旧聊天封存资源由既有 Store 清理只读目录
 > **2026-12-31 Swarm Wave 4**：将 `resident/deploy.py` 拆分为 `_deploy_{config,env,ops,process}.py`、加固常驻部署 Git 克隆与 Dockerfile 瘦身，并新增 `runtime_telemetry.py` 请求追踪与 ETag/304 交付；保持单进程 8088 入口、安装脚本与锁文件边界不变。
 
 > **2026-12-31 Swarm Wave 5**：在 `resident/deploy.py` 落地部署后实时冒烟与自动回滚检查（保持 `resident/` 扁平 33 文件/0 子目录），新增 `deploy/docker-compose.prod.yml`、`scripts/platform_handoff_verify.py`（零 pydantic 跨平台交接核验）与 `docs/ghost-env-and-sunset-audit.md`；保持单进程 8088 入口、一键安装脚本与锁文件边界不变。
+
+> **2026-12-31 Swarm Wave 6**：拆分 `docker_runtime_parts/` 与 `hot_manager_parts/`（保持 `resident/` 扁平 33 文件/0 子目录），加固 `Dockerfile`，新增零 pydantic 生产编排 `scripts/deploy_prod.py` 与 `deploy/launchd/com.rwb.lake-hot-backup.plist.example`；保持单进程 8088 入口、一键安装脚本与锁文件边界不变。

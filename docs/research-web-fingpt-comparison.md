@@ -373,3 +373,5 @@ MCP/DataHub 精确 lane 的路径选择器。本次不执行 FinGPT 三组比较
 > **2026-12-31 Swarm Wave 4 CI 范围与脚本索引同步**：扩展 `scripts/ci_scope.py` 覆盖 Wave 4 新增模块（`collaboration_policy.py`、`runtime_telemetry.py`、`automation/service_parts/`、`capabilities/catalog_parts/`、`logic/storage_parts/`、`multi_asset_parts/`）与 `scripts/README.md`，保留 RSI Wave 9 登记项；不改变 GitHub Actions 四路分片拓扑、超时或 FinGPT 对比基线。
 
 > **2026-12-31 Swarm Wave 5 契约一键同步与 CI 范围扩展**：新增 `scripts/sync_all_contracts.py`（统一同步与校检文档中心、API Atlas、Python 文件索引与分层边界）、`scripts/lake_hot_backup.py`、`scripts/platform_handoff_verify.py` 与 `scripts/ui_perf_and_compat_smoke.mjs`，并在 `scripts/ci_scope.py` 与 `scripts/README.md` 登记全部 Wave 5 新增子包、模块与脚本；不改变 GitHub Actions 四路分片拓扑、超时或 FinGPT 对比基线。
+
+> **2026-12-31 Swarm Wave 6 退役守卫、依赖漂移审计与 CI 分片同步**：新增零 pydantic 守卫脚本 `scripts/check_legacy_sunset_guard.py`、`scripts/check_dep_security_and_drift.py` 与 `scripts/deploy_prod.py`，向 `scripts/select_ci_pytest_shard.py`、`scripts/ci_pytest_weights.json` 与 `scripts/ci_scope.py` 登记 6 项 `test_wave6_*.py`（全量模块 `383 → 389`）及全部 Wave 6 新增子包/模块，同步更新 `scripts/README.md`；不改变 GitHub Actions 四路分片拓扑、超时或 FinGPT 对比基线。

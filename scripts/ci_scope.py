@@ -109,6 +109,7 @@ FULL_FORCE_PREFIXES = (
     "app/research_web/datahub/",
     "app/research_web/datahub/wind_client/",
     "app/research_web/datahub/zhiqiu_client/",
+    "app/research_web/main_parts/",
     "app/research_web/multiuser/gateway_parts/",
     "app/research_web/runtime/",
     "app/research_web/service_manager_parts/",
@@ -546,22 +547,58 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
     ),
     "app/research_web/multiuser/share_links.py": (
         "tests/research_web/test_team_watchlists_and_groups.py",
+        "tests/research_web/test_wave6_multiuser_collab_sec.py",
     ),
     "app/research_web/multiuser/sso_oauth.py": (
         "tests/research_web/test_team_watchlists_and_groups.py",
+        "tests/research_web/test_wave6_multiuser_collab_sec.py",
     ),
-    "app/research_web/ai_finops.py": ("tests/research_web/test_strategy_workspace_v2.py",),
+    "app/research_web/multiuser/webhook_notify.py": (
+        "tests/research_web/test_wave6_multiuser_collab_sec.py",
+    ),
+    "app/research_web/ai_finops.py": (
+        "tests/research_web/test_strategy_workspace_v2.py",
+        "tests/research_web/test_wave6_live_platform_routes.py",
+    ),
     "app/research_web/decision_attribution.py": (
         "tests/research_web/test_strategy_workspace_v2.py",
+        "tests/research_web/test_wave6_live_platform_routes.py",
     ),
-    "app/research_web/product_analytics.py": ("tests/research_web/test_automation_drafts.py",),
-    "app/research_web/ai_native_copilot.py": ("tests/research_web/test_automation_drafts.py",),
-    "app/research_web/domain_events.py": ("tests/research_web/test_gateway_security_shield.py",),
+    "app/research_web/product_analytics.py": (
+        "tests/research_web/test_automation_drafts.py",
+        "tests/research_web/test_wave6_live_platform_routes.py",
+    ),
+    "app/research_web/ai_native_copilot.py": (
+        "tests/research_web/test_automation_drafts.py",
+        "tests/research_web/test_wave6_live_platform_routes.py",
+    ),
+    "app/research_web/domain_events.py": (
+        "tests/research_web/test_gateway_security_shield.py",
+        "tests/research_web/test_wave6_live_platform_routes.py",
+    ),
     "app/research_web/task_backpressure.py": (
         "tests/research_web/test_gateway_security_shield.py",
+        "tests/research_web/test_wave6_live_platform_routes.py",
     ),
     "app/research_web/llm_privacy_guard.py": (
         "tests/research_web/test_gateway_security_shield.py",
+        "tests/research_web/test_wave6_live_platform_routes.py",
+    ),
+    "app/research_web/wave6_platform_routes.py": (
+        "tests/research_web/test_wave6_live_platform_routes.py",
+        "tests/research_web/test_api_parameter_docs.py",
+        "tests/research_web/test_documentation_center.py",
+    ),
+    "app/research_web/deprecation_sunset.py": ("tests/research_web/test_wave6_legacy_sunset.py",),
+    "app/research_web/static_delivery.py": (
+        "tests/research_web/test_wave6_datahub_lake_speed.py",
+        "tests/research_web/test_static_delivery.py",
+    ),
+    "scripts/deploy_prod.py": ("tests/research_web/test_wave6_insights_ops.py",),
+    "scripts/check_legacy_sunset_guard.py": ("tests/research_web/test_wave6_legacy_sunset.py",),
+    "scripts/check_dep_security_and_drift.py": ("tests/research_web/test_wave6_legacy_sunset.py",),
+    "deploy/launchd/com.rwb.lake-hot-backup.plist.example": (
+        "tests/research_web/test_wave6_insights_ops.py",
     ),
     "scripts/platform_handoff_verify.py": ("tests/research_web/test_gateway_security_shield.py",),
     "scripts/ui_perf_and_compat_smoke.mjs": ("tests/research_web/test_shell_assets.py",),
@@ -639,6 +676,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_v2_lake_dq_and_readthrough.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
+            "test_wave6_datahub_lake_speed.py",
             "test_windows_fcntl_compat.py",
         ),
     ),
@@ -863,6 +901,22 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "app/research_web/fingpt_harness/mentions_parts/",
+        (
+            "test_fingpt_v3_m2_deep_research_and_mentions.py",
+            "test_wave6_be_splits_fingpt_rep.py",
+        ),
+    ),
+    (
+        "app/research_web/fingpt_harness/mcp_bridge_parts/",
+        (
+            "test_fingpt_v2_m1_mcp_and_skills.py",
+            "test_fingpt_v3_m2_deep_research_and_mentions.py",
+            "test_mcp_harness_pit_tools.py",
+            "test_wave6_be_splits_fingpt_rep.py",
+        ),
+    ),
+    (
         "app/research_web/fingpt_harness/",
         (
             "test_fingpt_100_resilience_and_audit.py",
@@ -885,6 +939,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_fingpt_terminal.py",
             "test_session_search.py",
             "test_v2_lake_dq_and_readthrough.py",
+            "test_wave6_be_splits_fingpt_rep.py",
         ),
     ),
     ("deploy/weknora/", ("test_weknora_",)),
@@ -911,6 +966,20 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "app/research_web/report_workflows/draft_handoff_parts/",
+        (
+            "test_report_",
+            "test_wave6_be_splits_fingpt_rep.py",
+        ),
+    ),
+    (
+        "app/research_web/report_workflows/external_harness_parts/",
+        (
+            "test_report_",
+            "test_wave6_be_splits_fingpt_rep.py",
+        ),
+    ),
+    (
         "app/research_web/report_workflows/",
         (
             "test_report_",
@@ -924,6 +993,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_mcp_facade_datahub.py",
             "test_model_provider_upgrade.py",
             "test_trial_retirement.py",
+            "test_wave6_be_splits_fingpt_rep.py",
             "test_weknora_report_citations.py",
             "test_p1_production_e2e_journeys.py",
         ),
@@ -1088,6 +1158,21 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_runtime_endpoints.py",
             "test_api.py",
             "test_windows_fcntl_compat.py",
+        ),
+    ),
+    (
+        "app/research_web/calendar_insights_parts/",
+        (
+            "test_calendar_insights.py",
+            "test_calendar_insights_phase2.py",
+            "test_wave6_insights_ops.py",
+        ),
+    ),
+    (
+        "app/research_web/hot_insights_parts/",
+        (
+            "test_hot_insights.py",
+            "test_wave6_insights_ops.py",
         ),
     ),
     (

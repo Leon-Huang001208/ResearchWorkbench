@@ -125,7 +125,7 @@ test('Vite chunk config routes Track B & pre-routes Track C split dirs, fixes RS
   if (process.env.RWB_REQUIRE_SHELL_DIST === '1' || fs.existsSync(path.join(SHELL_DIST_DIR, 'chunks'))) {
     const chunksDir = path.join(SHELL_DIST_DIR, 'chunks');
     const chunks = fs.readdirSync(chunksDir);
-    const wsAssets = chunks.find((f) => /^ws-assets-[^-]+\.js$/.test(f));
+    const wsAssets = chunks.find((f) => /^ws-assets-(?!chart-|f9-)[A-Za-z0-9_-]+\.js$/.test(f));
     const wsAssetsChart = chunks.find((f) => /^ws-assets-chart-/.test(f));
     const wsStrategyEtf = chunks.find((f) => /^ws-strategy-etf-/.test(f));
     const wsMarketParts = chunks.find((f) => /^ws-market-parts-/.test(f));
