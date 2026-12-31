@@ -512,10 +512,18 @@ test('Chapter rerun client contract: rerunBranch HTTP/SSE request, headers, erro
 });
 
 test('Chapter rerun UI source contracts hold without shell-dist', () => {
-  const panelSrc = fs.readFileSync(
-    path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTResearchPanel.tsx'),
-    'utf8',
-  );
+  const panelDir = path.join(ROOT, 'app/research_web/ui_frontend/src/fingpt/panel');
+  const panelSubFiles = fs.existsSync(panelDir)
+    ? fs
+        .readdirSync(panelDir)
+        .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))
+        .sort()
+        .map((f) => fs.readFileSync(path.join(panelDir, f), 'utf8'))
+    : [];
+  const panelSrc = [
+    fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTResearchPanel.tsx'), 'utf8'),
+    ...panelSubFiles,
+  ].join('\n');
   const terminalSrc = fs.readFileSync(
     path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTTerminal.tsx'),
     'utf8',

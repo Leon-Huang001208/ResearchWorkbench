@@ -13,6 +13,17 @@ import { topbarModel } from '../../app/research_web/ui/shell-bridge.mjs';
 
 const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
 const read = (relPath) => fs.readFileSync(path.join(rootDir, relPath), 'utf8');
+const readSkillsBundle = () => {
+  const skillsDir = path.join(rootDir, 'app/research_web/ui_frontend/src/skills');
+  const subFiles = fs.existsSync(skillsDir)
+    ? fs
+        .readdirSync(skillsDir)
+        .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))
+        .sort()
+        .map((f) => fs.readFileSync(path.join(skillsDir, f), 'utf8'))
+    : [];
+  return [read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx'), ...subFiles].join('\n');
+};
 const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 const shellDistEntry = path.join(rootDir, 'app/research_web/ui/shell-dist/shell.js');
 
@@ -111,7 +122,7 @@ test('M4 OverlaysHost, SkillsWorkspace Plans/DataCatalog & FinGPTWorkspace summa
     assert.ok(ovSrc.includes(attr), `OverlaysHost.tsx must preserve ${attr}`);
   }
 
-  const skillsSrc = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
+  const skillsSrc = readSkillsBundle();
   assert.ok(skillsSrc.includes('rwb-plans-section'), 'SkillsWorkspace PlansSection must use calm hairline .rwb-plans-section');
   assert.ok(skillsSrc.includes('rwb-plan-row'), 'SkillsWorkspace PlansSection must flatten nested cards into .rwb-plan-row');
   assert.ok(skillsSrc.includes('rwb-truth-strip'), 'SkillsWorkspace DataCatalogSection must preserve .rwb-truth-strip');
