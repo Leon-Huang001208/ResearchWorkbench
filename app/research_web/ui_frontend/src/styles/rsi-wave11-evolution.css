@@ -1,0 +1,429 @@
+/* Wave 11 Track 2 — L2/L3 Research Evolution Center (V3 Ultra-Minimalist Editorial)
+ * Strictly conforms to UI_STANDARDS.md & Wave 11 zero-debt rules:
+ * - Zero bare hex / rgb / rgba color literals
+ * - Zero bare px > 3px (only 0, 1px, 2px, 3px structural hairlines)
+ * - Zero pills / capsules (no 999px, no --radius-pill)
+ * - Zero decorative status dots, zero boxy card frames, zero vertical KPI dividers
+ * - --accent reserved strictly for persistent active tab underline, trend bars & focus ring
+ * - Dual reduced-motion support
+ */
+
+.rsi-evo-panel {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-6);
+  padding-block: var(--space-2) var(--space-5);
+  border: 0;
+  background: transparent;
+}
+
+/* ── Quiet Editorial Header ─────────────────────────────────────────────────── */
+
+.rsi-evo-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+}
+
+.rsi-evo-title-group {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+  min-inline-size: 0;
+}
+
+.rsi-evo-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.rsi-evo-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+/* ── Pure-Text Underline Filter Tabs (T2, zero pills) ───────────────────────── */
+
+.rsi-evo-tabs {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.rsi-evo-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-0-5);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--duration-fast) var(--glass-ease);
+}
+
+.rsi-evo-tab:hover {
+  color: var(--text);
+}
+
+.rsi-evo-tab[aria-selected='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.rsi-evo-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: -1px;
+  block-size: 2px;
+  background: var(--accent);
+}
+
+.rsi-evo-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rsi-evo-tab-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  color: var(--muted);
+}
+
+/* ── L3 4-KPI Horizontal Progress Strip (borderless, zero vertical rules) ───── */
+
+.rsi-evo-kpi-grid {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+  gap: var(--space-5) var(--space-6);
+  padding-block: var(--space-1);
+}
+
+.rsi-evo-kpi {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1);
+  align-content: start;
+}
+
+.rsi-evo-kpi-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.rsi-evo-kpi-value {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-3xl);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.025em;
+  line-height: var(--leading-tight);
+  color: var(--text);
+  min-inline-size: 0;
+}
+
+.rsi-evo-kpi-unit {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.rsi-evo-kpi-sub {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+  min-inline-size: 0;
+}
+
+/* ── Quiet 6-Month Longitudinal Trend Section ───────────────────────────────── */
+
+.rsi-evo-section {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+}
+
+.rsi-evo-subhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+}
+
+.rsi-evo-subhead h3 {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.rsi-evo-meta {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+.rsi-evo-honest-note {
+  margin: 0;
+  padding-block: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+.rsi-evo-trend-bar-track {
+  position: relative;
+  inline-size: 100%;
+  min-inline-size: 5rem;
+  block-size: 3px;
+  border-radius: var(--radius-xs);
+  background: var(--line);
+  overflow: hidden;
+}
+
+.rsi-evo-trend-bar-fill {
+  display: block;
+  block-size: 100%;
+  border-radius: var(--radius-xs);
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform var(--duration-base) var(--glass-ease);
+}
+
+/* ── Inline Manual Register Form (borderless soft-well inputs) ──────────────── */
+
+.rsi-evo-register-form {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-block: 1px solid var(--line);
+}
+
+.rsi-evo-register-grid {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-3);
+}
+
+.rsi-evo-field {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.rsi-evo-field-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.rsi-evo-input {
+  inline-size: 100%;
+  min-block-size: var(--space-8);
+  padding-inline: var(--space-2-5);
+  padding-block: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.rsi-evo-input::placeholder {
+  color: var(--placeholder);
+}
+
+.rsi-evo-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rsi-evo-register-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* ── Borderless Hairline Tables (Trend & L2 Component Catalog) ──────────────── */
+
+.rsi-evo-table-scroll {
+  inline-size: 100%;
+  overflow-x: auto;
+  min-inline-size: 0;
+}
+
+.rsi-evo-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+.rsi-evo-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  padding-block: var(--space-2);
+  padding-inline: var(--space-2);
+  border-block-end: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.rsi-evo-table thead th:first-child,
+.rsi-evo-table tbody td:first-child {
+  padding-inline-start: 0;
+}
+
+.rsi-evo-table thead th:last-child,
+.rsi-evo-table tbody td:last-child {
+  padding-inline-end: 0;
+}
+
+.rsi-evo-table tbody td {
+  padding-block: var(--space-2-5);
+  padding-inline: var(--space-2);
+  border-block-end: 1px solid var(--line);
+  vertical-align: top;
+  min-inline-size: 0;
+}
+
+.rsi-evo-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.rsi-evo-table tbody tr:hover {
+  background: var(--hover);
+}
+
+.rsi-evo-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.rsi-evo-num-inline {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rsi-evo-mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rsi-evo-comp-cell {
+  display: grid;
+  gap: var(--space-0-5);
+  max-inline-size: 24rem;
+  min-inline-size: 0;
+}
+
+.rsi-evo-comp-title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rsi-evo-comp-summary {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rsi-evo-provenance {
+  display: grid;
+  gap: var(--space-0-5);
+  max-inline-size: 14rem;
+  min-inline-size: 0;
+}
+
+.rsi-evo-ellipsis {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rsi-evo-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.rsi-evo-actions-col {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* ── Dual Reduced-Motion Guardrails ─────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .rsi-evo-tab,
+  .rsi-evo-trend-bar-fill {
+    transition: none !important;
+  }
+}
+
+:root[data-motion='reduced'] .rsi-evo-tab,
+:root[data-motion='reduced'] .rsi-evo-trend-bar-fill {
+  transition: none !important;
+}
