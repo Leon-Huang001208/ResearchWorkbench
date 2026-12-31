@@ -4,6 +4,7 @@ import {
   Button,
   Field,
   RefreshButton,
+  Select,
   StateView,
   StatusBanner,
 } from './components';
@@ -32,10 +33,9 @@ import {
 } from './operations/ClawSchedulesPanels';
 import {
   ClawProjectDatasetsSection,
-  ClawProjectDetailHeader,
   ClawProjectFilesSection,
+  ClawProjectHeaderActions,
   ClawProjectSessionsList,
-  ClawProjectToolbar,
 } from './operations/ClawProjectPanels';
 import { useStorageCleanup } from './operations/useStorageCleanup';
 import { StorageCleanupPanel } from './operations/StorageCleanupPanel';
@@ -612,142 +612,153 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
     ? sessions.filter((s) => s.title.toLowerCase().includes(sessQuery))
     : sessions;
 
+  const filesCount = detail?.files.length ?? 0;
+  const datasetsCount = detail?.datasets.length ?? 0;
+
   return (
-    <div className="rwb-ops-stack rwb-sp-ops-editorial" data-claw-projects="">
-      <div className="rwb-sticky-page-head">
-        <header className="page-header rwb-ops-header">
-          <div>
-            <span className="eyebrow">PROJECT WORKSPACE</span>
+    <div className="rwb-ops-stack rwb-sp-ops-editorial rwb-projects-v3" data-claw-projects="">
+      <header className="rwb-projects-v3-head">
+        <div className="rwb-projects-v3-title-group">
+          <div className="rwb-projects-v3-title-row">
             <h1>项目工作区</h1>
-            <p className="muted">按研究项目组织会话、资料与产物。引用文件必须显式选择接收会话。</p>
+            <span className="rwb-projects-v3-sep" aria-hidden="true">/</span>
+            <Select
+              id="claw-project-select"
+              aria-label="切换研究项目"
+              className="rwb-projects-v3-select"
+              data-claw-project-select=""
+              disabled={busy}
+              value={selectedProjectId}
+              onChange={(e) => props.onClawProjectSelect?.(e.currentTarget.value)}
+            >
+              {visibleProjects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.archived ? ' · 已归档' : ''}
+                </option>
+              ))}
+            </Select>
+            {claw.projects.length > 3 ? (
+              <div className="rwb-ops-filter-box rwb-projects-v3-filter">
+                <ShellIcon name="search" />
+                <input
+                  type="search"
+                  data-claw-project-filter=""
+                  aria-label="筛选项目"
+                  placeholder="筛选项目…"
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.currentTarget.value)}
+                />
+                {projectFilter ? (
+                  <button
+                    type="button"
+                    className="rwb-search-clear-btn"
+                    aria-label="清空项目筛选"
+                    onClick={() => setProjectFilter('')}
+                  >
+                    <ShellIcon name="close" />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
-          <RefreshButton
-            size="sm"
-            label="刷新"
-            loading={Boolean(props.loading)}
-            disabled={busy}
-            data-claw-project-refresh=""
-            onClick={() => props.onRefresh?.()}
-          />
-        </header>
-      </div>
+          <p className="rwb-projects-v3-meta">
+            <span>{sessions.length} 会话</span>
+            <span aria-hidden="true">·</span>
+            <span>{filesCount} 资料</span>
+            <span aria-hidden="true">·</span>
+            <span>{datasetsCount} 快照</span>
+          </p>
+        </div>
+
+        <ClawProjectHeaderActions
+          detail={detail}
+          busy={busy}
+          loading={Boolean(props.loading)}
+          newName={newName}
+          renameName={renameName}
+          onNewNameChange={setNewName}
+          onRenameNameChange={setRenameName}
+          onNewSession={props.onClawNewSession}
+          onProjectCreate={props.onClawProjectCreate}
+          onProjectRename={props.onClawProjectRename}
+          onProjectArchive={props.onClawProjectArchive}
+          onRefresh={props.onRefresh}
+        />
+      </header>
 
       {renderNoticeStack(props.notices, props.error, props.message)}
-
-      {claw.mode === 'fingpt' && <ResearchDrafts key={selectedProjectId} entry="projects" />}
-
-      <section className="rwb-sp-ops-section" aria-label="项目切换与新建">
-        <div className="rwb-sp-ops-sec-head">
-          <h2 className="rwb-sp-ops-sec-title">项目切换与新建</h2>
-          {claw.projects.length > 3 ? (
-            <div className="rwb-ops-filter-box">
-              <ShellIcon name="search" />
-              <input
-                type="search"
-                data-claw-project-filter=""
-                aria-label="筛选项目"
-                placeholder="筛选项目名称…"
-                value={projectFilter}
-                onChange={(e) => setProjectFilter(e.currentTarget.value)}
-              />
-              {projectFilter ? (
-                <button
-                  type="button"
-                  className="rwb-search-clear-btn"
-                  aria-label="清空项目筛选"
-                  onClick={() => setProjectFilter('')}
-                >
-                  <ShellIcon name="close" />
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-        <ClawProjectToolbar
-          visibleProjects={visibleProjects}
-          selectedProjectId={selectedProjectId}
-          busy={busy}
-          newName={newName}
-          onNewNameChange={setNewName}
-          onProjectSelect={props.onClawProjectSelect}
-          onProjectCreate={props.onClawProjectCreate}
-        />
-      </section>
 
       {!detail ? (
         <StateView variant="loading" layout="detail" title="正在读取项目…">
           <p>正在获取项目下的会话、资料与产物列表。</p>
         </StateView>
       ) : (
-        <>
-          <ClawProjectDetailHeader
-            detail={detail}
-            busy={busy}
-            renameName={renameName}
-            onRenameNameChange={setRenameName}
-            onNewSession={props.onClawNewSession}
-            onProjectRename={props.onClawProjectRename}
-            onProjectArchive={props.onClawProjectArchive}
-          />
-
-          <section className="rwb-sp-ops-section" aria-label="研究会话">
-            <div className="rwb-sp-ops-sec-head">
-              <h2 className="rwb-sp-ops-sec-title">
-                研究会话
-                {sessions.length ? (
-                  <span className="rwb-sp-ops-sec-sub">
-                    {sessQuery ? `${filteredSessions.length}/${sessions.length}` : `${sessions.length} 项`}
-                  </span>
-                ) : null}
-              </h2>
-              {sessions.length > 3 ? (
-                <div className="rwb-ops-filter-box">
-                  <ShellIcon name="search" />
-                  <input
-                    type="search"
-                    data-claw-session-filter=""
-                    aria-label="筛选研究会话"
-                    placeholder="筛选会话标题…"
-                    value={sessionFilter}
-                    onChange={(e) => setSessionFilter(e.currentTarget.value)}
-                  />
-                  {sessionFilter ? (
-                    <button
-                      type="button"
-                      className="rwb-search-clear-btn"
-                      aria-label="清空会话筛选"
-                      onClick={() => setSessionFilter('')}
-                    >
-                      <ShellIcon name="close" />
-                    </button>
+        <div className="rwb-projects-v3-grid">
+          <div className="rwb-projects-v3-primary">
+            <section className="rwb-sp-ops-section" aria-label="研究会话">
+              <div className="rwb-sp-ops-sec-head">
+                <h2 className="rwb-sp-ops-sec-title">
+                  研究会话
+                  {sessions.length ? (
+                    <span className="rwb-sp-ops-sec-sub">
+                      {sessQuery ? `${filteredSessions.length}/${sessions.length}` : `${sessions.length} 项`}
+                    </span>
                   ) : null}
-                </div>
-              ) : null}
-            </div>
-            <ClawProjectSessionsList
+                </h2>
+                {sessions.length > 3 ? (
+                  <div className="rwb-ops-filter-box">
+                    <ShellIcon name="search" />
+                    <input
+                      type="search"
+                      data-claw-session-filter=""
+                      aria-label="筛选研究会话"
+                      placeholder="筛选会话标题…"
+                      value={sessionFilter}
+                      onChange={(e) => setSessionFilter(e.currentTarget.value)}
+                    />
+                    {sessionFilter ? (
+                      <button
+                        type="button"
+                        className="rwb-search-clear-btn"
+                        aria-label="清空会话筛选"
+                        onClick={() => setSessionFilter('')}
+                      >
+                        <ShellIcon name="close" />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+              <ClawProjectSessionsList
+                sessions={sessions}
+                filteredSessions={filteredSessions}
+                activeProjects={activeProjects}
+                busy={busy}
+                onClearFilter={() => setSessionFilter('')}
+                onMoveSession={props.onClawMoveSession}
+              />
+            </section>
+
+            {claw.mode === 'fingpt' && <ResearchDrafts key={selectedProjectId} entry="projects" />}
+          </div>
+
+          <aside className="rwb-projects-v3-secondary" aria-label="项目资料与快照">
+            <ClawProjectFilesSection
+              detail={detail}
               sessions={sessions}
-              filteredSessions={filteredSessions}
-              activeProjects={activeProjects}
+              targetSession={targetSession}
               busy={busy}
-              onClearFilter={() => setSessionFilter('')}
-              onMoveSession={props.onClawMoveSession}
+              onTargetSessionChange={(val) => {
+                setTargetSession(val);
+                props.onClawReferenceTargetChange?.(val);
+              }}
+              onReferenceFile={props.onClawReferenceFile}
             />
-          </section>
 
-          <ClawProjectFilesSection
-            detail={detail}
-            sessions={sessions}
-            targetSession={targetSession}
-            busy={busy}
-            onTargetSessionChange={(val) => {
-              setTargetSession(val);
-              props.onClawReferenceTargetChange?.(val);
-            }}
-            onReferenceFile={props.onClawReferenceFile}
-          />
-
-          <ClawProjectDatasetsSection datasets={detail.datasets} mode={claw.mode} />
-        </>
+            <ClawProjectDatasetsSection datasets={detail.datasets} mode={claw.mode} />
+          </aside>
+        </div>
       )}
     </div>
   );

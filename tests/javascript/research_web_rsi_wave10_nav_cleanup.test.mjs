@@ -367,3 +367,52 @@ test('Wave 10 Nav Cleanup: Reports Dock is a single clean item while keeping #/r
   );
   assert.equal(secondaryEntries(parseRoute('#/reports?view=local'), { account: member }).length, 3);
 });
+
+test('Wave 10 Projects V3: centered 2-column institutional workspace hides left 16px strip and folds secondary forms into popovers', () => {
+  const opsSrc = fs.readFileSync(
+    path.join(ROOT, 'app/research_web/ui_frontend/src/OperationsWorkspace.tsx'),
+    'utf-8',
+  );
+  const panelsSrc = fs.readFileSync(
+    path.join(ROOT, 'app/research_web/ui_frontend/src/operations/ClawProjectPanels.tsx'),
+    'utf-8',
+  );
+  const draftsSrc = fs.readFileSync(
+    path.join(ROOT, 'app/research_web/ui_frontend/src/ResearchDrafts.tsx'),
+    'utf-8',
+  );
+  const opsCss = fs.readFileSync(
+    path.join(ROOT, 'app/research_web/ui_frontend/src/styles/phase3-ops-overlays.css'),
+    'utf-8',
+  );
+  const rsiCss = fs.readFileSync(
+    path.join(ROOT, 'app/research_web/ui_frontend/src/styles/research-rsi.css'),
+    'utf-8',
+  );
+
+  // Centered 2-column layout in OperationsWorkspace + ClawProjectPanels
+  assert.match(opsSrc, /rwb-projects-v3/);
+  assert.match(opsSrc, /rwb-projects-v3-head/);
+  assert.match(opsSrc, /rwb-projects-v3-grid/);
+  assert.match(opsSrc, /rwb-projects-v3-primary/);
+  assert.match(opsSrc, /rwb-projects-v3-secondary/);
+  assert.match(opsSrc, /ClawProjectHeaderActions/);
+  assert.doesNotMatch(opsSrc, /<GlassCard\b/);
+  assert.doesNotMatch(panelsSrc, /<GlassCard\b/);
+
+  // Secondary forms (create / manage / reference target) tucked inside native <details> popovers
+  assert.match(panelsSrc, /className="rwb-projects-v3-popover"/);
+  assert.match(panelsSrc, /data-claw-project-create/);
+  assert.match(panelsSrc, /data-claw-new-session/);
+  assert.match(panelsSrc, /data-claw-reference-target/);
+  assert.match(draftsSrc, /rwb-drafts-v3-head/);
+  assert.match(draftsSrc, /data-rsi-drafts-more/);
+
+  // CSS rules for 74rem centered 2-col layout + hiding collapsed .secondary-sidebar on [data-claw-projects]
+  assert.match(opsCss, /\.rwb-projects-v3\s*\{[\s\S]*max-inline-size:\s*74rem/);
+  assert.match(opsCss, /\.rwb-projects-v3-grid\s*\{[\s\S]*grid-template-columns:/);
+  assert.match(
+    rsiCss,
+    /:has\(:is\(\.rwb-rsi,\s*\[data-claw-projects\]\)\)\s+\.navigation-column\s+\.secondary-sidebar/,
+  );
+});

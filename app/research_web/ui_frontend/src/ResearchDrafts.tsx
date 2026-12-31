@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Badge, Button, Field, StatusBanner } from './components';
 import { resolveCurrentAccountId } from './device-prefs';
+import { ShellIcon } from './icons';
 import { withReportsBase } from './reports/report-workspace-helpers';
 import { LocalReportImportControl, LocalReportPickerModal } from './rsi/LocalReportPickerModal';
 import { RsiAdminGrantDrawer } from './rsi/RsiAdminGrantDrawer';
@@ -261,26 +262,50 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
       <Button size="sm" disabled={'reason' in item} onClick={() => resume(item.id)}>续接</Button>
     </div>
   ));
-  return <section className="rwb-drafts" data-research-drafts={entry} aria-label="研究草稿">
-    {entry !== 'today' && <div className="rwb-draft-row">
-      <h2>{entry === 'projects' ? '研究草稿' : source ? '研报详情' : '研究项目 · 可用研报'}</h2>
-      <div className="rwb-draft-actions">
-        {entry === 'projects' && <>
-          <a href="#/fingpt?view=projects&rsi=evidence" data-rsi-open-workbench="">进入策略研究</a>
-          <Button
-            size="sm"
-            variant="ghost"
-            data-rsi-projects-admin-grants=""
-            onClick={() => setAdminDrawerOpen(true)}
+  return <section className={entry === 'projects' ? 'rwb-drafts rwb-sp-ops-section rwb-drafts-projects-v3' : 'rwb-drafts'} data-research-drafts={entry} aria-label="研究草稿">
+    {entry === 'projects' && <div className="rwb-sp-ops-sec-head rwb-drafts-v3-head">
+      <h2 className="rwb-sp-ops-sec-title">
+        策略研究草稿
+        {screen.kind === 'projects' && screen.items.length > 0 && (
+          <span className="rwb-sp-ops-sec-sub">{screen.items.length} 项</span>
+        )}
+      </h2>
+      <div className="rwb-drafts-v3-actions">
+        <a href="#/fingpt?view=projects&rsi=evidence" data-rsi-open-workbench="">进入策略研究</a>
+        <details className="rwb-projects-v3-popover" data-rsi-drafts-more="">
+          <summary
+            className="rwb-button rwb-button-ghost rwb-button-sm rwb-projects-v3-icon-trigger"
+            aria-label="策略草稿更多操作"
+            data-tooltip="更多操作"
           >
-            授权与数据绑定
-          </Button>
-        </>}
+            <ShellIcon name="more" className="ui-icon" />
+          </summary>
+          <div className="rwb-projects-v3-popover-panel rwb-drafts-v3-menu">
+            <Button
+              size="sm"
+              variant="ghost"
+              data-rsi-projects-admin-grants=""
+              onClick={() => setAdminDrawerOpen(true)}
+            >
+              授权与数据绑定
+            </Button>
+            {!source && screen.kind !== 'unavailable' && <>
+              <PdfUploadControl current={current} onUploaded={handleUploaded} />
+              <LocalReportImportControl current={current} onImported={handleLocalImported} />
+            </>}
+            {screen.kind === 'projects' && <a href="#/today">从今日页选择研报</a>}
+          </div>
+        </details>
+      </div>
+    </div>}
+    {entry === 'reports' && <div className="rwb-draft-row">
+      <h2>{source ? '研报详情' : '研究项目 · 可用研报'}</h2>
+      <div className="rwb-draft-actions">
         {!source && screen.kind !== 'unavailable' && <>
           <PdfUploadControl current={current} onUploaded={handleUploaded} />
           <LocalReportImportControl current={current} onImported={handleLocalImported} />
         </>}
-        {source ? <a href={directory}>返回目录</a> : screen.kind === 'projects' && <a href="#/today">从今日页选择研报</a>}
+        {source ? <a href={directory}>返回目录</a> : null}
       </div>
     </div>}
     {uploadNotice && <StatusBanner tone="success" onDismiss={() => setUploadNotice('')} data-rsi-upload-notice="">{uploadNotice}</StatusBanner>}
