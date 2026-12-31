@@ -1,0 +1,77 @@
+"""RSI Pillar 5: Knowledge Graph, Tiered Report Intake, Bidirectional Lineage & Obsidian Sync."""
+
+from .graph_engine import (
+    EDGE_DIRECTIONS,
+    EDGE_RELATION_TYPES,
+    ENTITY_TYPES,
+    EVIDENCE_LEVELS,
+    add_entity_alias,
+    create_edge,
+    create_entity,
+    get_graph,
+    merge_entities,
+    resolve_entity_alias,
+    revert_entity_merge,
+    simulate_propagation,
+)
+from .intake_pipeline import (
+    DB_FILENAME,
+    DEDUP_STATUSES,
+    EXPLORATION_BUDGETS,
+    REPORT_CATEGORIES,
+    REPORT_TIERS,
+    get_report,
+    ingest_report,
+    list_reports,
+    promote_report_tier,
+)
+from .lineage import (
+    LINEAGE_RELATION_TYPES,
+    create_lineage_link,
+    get_lineage,
+    get_method,
+    list_methods,
+    record_revision_or_invalidation,
+    register_method,
+)
+from .obsidian_sync import (
+    export_obsidian_vault_bundle,
+    import_obsidian_annotation,
+    list_obsidian_annotations,
+)
+from .routes import router
+
+__all__ = [
+    "DB_FILENAME",
+    "DEDUP_STATUSES",
+    "EDGE_DIRECTIONS",
+    "EDGE_RELATION_TYPES",
+    "ENTITY_TYPES",
+    "EVIDENCE_LEVELS",
+    "EXPLORATION_BUDGETS",
+    "LINEAGE_RELATION_TYPES",
+    "REPORT_CATEGORIES",
+    "REPORT_TIERS",
+    "add_entity_alias",
+    "create_edge",
+    "create_entity",
+    "create_lineage_link",
+    "export_obsidian_vault_bundle",
+    "get_graph",
+    "get_lineage",
+    "get_method",
+    "get_report",
+    "import_obsidian_annotation",
+    "ingest_report",
+    "list_methods",
+    "list_obsidian_annotations",
+    "list_reports",
+    "merge_entities",
+    "promote_report_tier",
+    "record_revision_or_invalidation",
+    "register_method",
+    "resolve_entity_alias",
+    "revert_entity_merge",
+    "router",
+    "simulate_propagation",
+]
