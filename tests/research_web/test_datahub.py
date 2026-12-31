@@ -1859,3 +1859,139 @@ async def test_phase2_and_global_indices_use_provider_http_retry_and_sanitize() 
     assert gi_calls == 2
     assert gi_res.status == "complete"
     assert gi_res.rows[0]["index_id"] == "STAR_ALL"
+
+
+@pytest.mark.asyncio
+async def test_akshare_index_kline_sh_csi_and_sz_cni_fallback_on_stale_or_empty_slice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When Sina/EM return stale/empty frames for .SH/.SZ price indices, fall back to CSI/CNI preserving requested asset."""
+    import sys
+    from types import ModuleType
+
+    import pandas as pd
+
+    import app.research_web.datahub.providers_akshare as ak_provider
+    from app.research_web.datahub.contracts import BusinessQuery
+
+    package = ModuleType("akshare")
+    csi_calls: list[dict[str, str]] = []
+    cni_calls: list[dict[str, str]] = []
+
+    def stale_sina(**kwargs):
+        # Returns rows strictly before requested 2026 range (simulating discontinued Sina feed for 000922)
+        return pd.DataFrame(
+            [{"date": "2020-01-02", "open": 4000.0, "high": 4050.0, "low": 3980.0, "close": 4020.0}]
+        )
+
+    def empty_em(**kwargs):
+        return pd.DataFrame(columns=["date", "open", "high", "low", "close"])
+
+    def fake_csindex(**kwargs):
+        csi_calls.append(dict(kwargs))
+        if kwargs.get("start_date") == "20261231":
+            return pd.DataFrame()
+        return pd.DataFrame(
+            [
+                {
+                    "日期": "2026-12-30",
+                    "开盘": 5600.0,
+                    "最高": 5630.0,
+                    "最低": 5590.0,
+                    "收盘": 5620.0,
+                    "涨跌": 10.0,
+                    "涨跌幅": 0.18,
+                    "成交量": 1000000.0,
+                    "成交金额": 120.5,
+                    "滚动市盈率": 8.5,
+                }
+            ]
+        )
+
+    def fake_cni(**kwargs):
+        cni_calls.append(dict(kwargs))
+        return pd.DataFrame(
+            [
+                {
+                    "日期": "2026-12-30",
+                    "开盘价": 9000.0,
+                    "最高价": 9050.0,
+                    "最低价": 8980.0,
+                    "收盘价": 9030.0,
+                    "涨跌幅": 0.0055,
+                    "成交量": 500000.0,
+                    "成交额": 80.0,
+                }
+            ]
+        )
+
+    package.stock_zh_index_daily = stale_sina
+    package.stock_zh_index_daily_em = empty_em
+    package.stock_zh_index_hist_csindex = fake_csindex
+    package.index_hist_cni = fake_cni
+    monkeypatch.setitem(sys.modules, "akshare", package)
+    monkeypatch.setattr(ak_provider, "_invoke", ak_provider.invoke_public)
+
+    # 1. 000922.SH & 935000.SH fall back to CSI official endpoint with requested .SH asset label
+    for sym, code in (("000922.SH", "000922"), ("935000.SH", "935000")):
+        res = await ak_provider.fetch(
+            BusinessQuery(
+                capability="market_bars",
+                source="akshare",
+                parameters={
+                    "asset": sym,
+                    "asset_type": "index",
+                    "start_date": "2026-01-01",
+                    "end_date": "2026-12-31",
+                    "frequency": "daily",
+                    "adjustment": "none",
+                },
+            )
+        )
+        assert res.status == "complete"
+        assert len(res.rows) == 1
+        assert res.rows[0]["asset"] == sym
+        assert res.rows[0]["date"] == "2026-12-30"
+        assert res.rows[0]["close"] == 5620.0
+        assert res.metadata["upstream_id"] == "csindex"
+        assert csi_calls[-1]["symbol"] == code
+
+    # 2. 399303.SZ falls back to CNI official endpoint with requested .SZ asset label
+    res_sz = await ak_provider.fetch(
+        BusinessQuery(
+            capability="market_bars",
+            source="akshare",
+            parameters={
+                "asset": "399303.SZ",
+                "asset_type": "index",
+                "start_date": "2026-01-01",
+                "end_date": "2026-12-31",
+                "frequency": "daily",
+                "adjustment": "none",
+            },
+        )
+    )
+    assert res_sz.status == "complete"
+    assert len(res_sz.rows) == 1
+    assert res_sz.rows[0]["asset"] == "399303.SZ"
+    assert res_sz.rows[0]["close"] == 9030.0
+    assert res_sz.metadata["upstream_id"] == "cnindex"
+    assert cni_calls[-1]["symbol"] == "399303"
+
+    # 3. Single unclosed-today query where Sina/EM/CSI all have 0 rows in range -> clean empty (NOT failed/vendor_unreachable)
+    res_empty = await ak_provider.fetch(
+        BusinessQuery(
+            capability="market_bars",
+            source="akshare",
+            parameters={
+                "asset": "000922.SH",
+                "asset_type": "index",
+                "start_date": "2026-12-31",
+                "end_date": "2026-12-31",
+                "frequency": "daily",
+                "adjustment": "none",
+            },
+        )
+    )
+    assert res_empty.status == "empty"
+    assert res_empty.rows == []

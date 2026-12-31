@@ -2422,3 +2422,390 @@ def test_unified_lake_preview_table_whitelist_sqli_defense_and_routes(
             missing_reader.close()
     finally:
         reader.close()
+
+
+def test_unified_lake_multi_symbol_alias_dedup_and_global_index_calendar(tmp_path: Path) -> None:
+    """Multi-symbol aliases (.SH/.CSI, .SZ/.CNI, commodities) deduplicate by trade_date with exact priority; global indices skip CN holidays."""
+    lake_root = tmp_path / "alias_dedup_lake"
+    db = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db, knowledge_path=lake_root / "knowledge" / "k.sqlite3")
+
+    with connect_research(db_path=db) as conn:
+        conn.executemany(
+            "INSERT INTO trading_calendar (market, trade_date, is_trading_day, source) VALUES ('CN', ?, 1, 'test')",
+            [
+                ("2026-12-25",),
+                ("2026-12-28",),
+                ("2026-12-29",),
+                ("2026-12-30",),
+            ],
+        )
+        # Seed BOTH 000922.SH and 000922.CSI on identical dates with distinct closes so exact-first priority is proven
+        rows = [
+            ("000922.SH", "2026-12-28", "benchmark", 5600.0, "akshare_csindex"),
+            ("000922.SH", "2026-12-29", "benchmark", 5610.0, "akshare_csindex"),
+            ("000922.SH", "2026-12-30", "benchmark", 5620.0, "akshare_csindex"),
+            ("000922.CSI", "2026-12-28", "benchmark", 5500.0, "akshare_csindex"),
+            ("000922.CSI", "2026-12-29", "benchmark", 5510.0, "akshare_csindex"),
+            ("000922.CSI", "2026-12-30", "benchmark", 5520.0, "akshare_csindex"),
+            # 399303.SZ stored only under .SZ, queried via .CNI alias
+            ("399303.SZ", "2026-12-28", "benchmark", 9000.0, "akshare_em"),
+            ("399303.SZ", "2026-12-29", "benchmark", 9010.0, "akshare_em"),
+            ("399303.SZ", "2026-12-30", "benchmark", 9020.0, "akshare_em"),
+            # Commodity duplicate across GC.CMX and COMEXGC
+            ("GC.CMX", "2026-12-29", "commodity", 2650.0, "ext_global_commodity"),
+            ("GC.CMX", "2026-12-30", "commodity", 2660.0, "ext_global_commodity"),
+            ("COMEXGC", "2026-12-29", "commodity", 2600.0, "ext_global_commodity"),
+            ("COMEXGC", "2026-12-30", "commodity", 2610.0, "ext_global_commodity"),
+            # Global indices missing 2026-12-25 (Christmas holiday in US/HK, open in CN)
+            ("SP500", "2026-12-28", "global_index", 6000.0, "global_indices"),
+            ("SP500", "2026-12-29", "global_index", 6010.0, "global_indices"),
+            ("SP500", "2026-12-30", "global_index", 6020.0, "global_indices"),
+            ("HSI", "2026-12-28", "global_index", 20000.0, "global_indices"),
+            ("HSI", "2026-12-29", "global_index", 20100.0, "global_indices"),
+            ("HSI", "2026-12-30", "global_index", 20200.0, "global_indices"),
+        ]
+        conn.executemany(
+            """
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, preclose, volume, amount,
+             available_at, pit_basis, source)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1000, 1e6, ?, 'vendor_native', ?)
+            """,
+            [(s, d, t, p, p, p, p, p, d, src) for s, d, t, p, src in rows],
+        )
+
+    reader = LocalDataReader(
+        root=tmp_path / "unused",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+        clock=lambda: datetime(2026, 12, 30, 10, 0, tzinfo=UTC),
+    )
+    try:
+        # 1. 000922.SH returns 3 deduplicated rows (NOT 6!), preferring 000922.SH close values
+        p_sh = reader.plan_read_through(
+            BusinessQuery(
+                capability="market_bars",
+                parameters={
+                    "asset": "000922.SH",
+                    "asset_type": "index",
+                    "frequency": "daily",
+                    "adjustment": "none",
+                    "start_date": "2026-12-28",
+                    "end_date": "2026-12-30",
+                },
+            )
+        )
+        assert p_sh is not None and p_sh.status == "complete"
+        assert [r["date"] for r in p_sh.local_result.rows] == [
+            "2026-12-28",
+            "2026-12-29",
+            "2026-12-30",
+        ]
+        assert [r["close"] for r in p_sh.local_result.rows] == [5600.0, 5610.0, 5620.0]
+        assert all(r["asset"] == "000922.SH" for r in p_sh.local_result.rows)
+
+        # 2. 000922.CSI prefers 000922.CSI close values and returns 3 unique rows
+        p_csi = reader.plan_read_through(
+            BusinessQuery(
+                capability="market_bars",
+                parameters={
+                    "asset": "000922.CSI",
+                    "asset_type": "index",
+                    "frequency": "daily",
+                    "adjustment": "none",
+                    "start_date": "2026-12-28",
+                    "end_date": "2026-12-30",
+                },
+            )
+        )
+        assert p_csi is not None and p_csi.status == "complete"
+        assert [r["close"] for r in p_csi.local_result.rows] == [5500.0, 5510.0, 5520.0]
+        assert all(r["asset"] == "000922.CSI" for r in p_csi.local_result.rows)
+
+        # 3. H00922.CSI total-return NEVER aliases 000922.SH / 000922.CSI
+        assert (
+            reader.plan_read_through(
+                BusinessQuery(
+                    capability="market_bars",
+                    parameters={
+                        "asset": "H00922.CSI",
+                        "asset_type": "index",
+                        "frequency": "daily",
+                        "adjustment": "none",
+                        "start_date": "2026-12-28",
+                        "end_date": "2026-12-30",
+                    },
+                )
+            )
+            is None
+        )
+
+        # 4. 399303.CNI resolves 399303.SZ cleanly with requested asset label
+        p_cni = reader.plan_read_through(
+            BusinessQuery(
+                capability="market_bars",
+                parameters={
+                    "asset": "399303.CNI",
+                    "asset_type": "index",
+                    "frequency": "daily",
+                    "adjustment": "none",
+                    "start_date": "2026-12-28",
+                    "end_date": "2026-12-30",
+                },
+            )
+        )
+        assert p_cni is not None and p_cni.status == "complete"
+        assert [r["date"] for r in p_cni.local_result.rows] == [
+            "2026-12-28",
+            "2026-12-29",
+            "2026-12-30",
+        ]
+        assert all(r["asset"] == "399303.CNI" for r in p_cni.local_result.rows)
+
+        # 5. GC.CMX deduplicates against COMEXGC preferring GC.CMX
+        p_gc = reader.plan_read_through(
+            BusinessQuery(
+                capability="market_bars",
+                parameters={
+                    "asset": "GC.CMX",
+                    "asset_type": "commodity",
+                    "frequency": "daily",
+                    "adjustment": "none",
+                    "start_date": "2026-12-29",
+                    "end_date": "2026-12-30",
+                },
+            )
+        )
+        assert p_gc is not None and p_gc.status == "complete"
+        assert [r["close"] for r in p_gc.local_result.rows] == [2650.0, 2660.0]
+
+        # 6. SP500 (US) and HSI (HK) do NOT treat CN trading day 2026-12-25 (Christmas) as missing gap
+        for gid in ("SP500", "HSI"):
+            p_g = reader.plan_read_through(
+                BusinessQuery(
+                    capability="market_bars",
+                    parameters={
+                        "asset": gid,
+                        "asset_type": "index",
+                        "frequency": "daily",
+                        "adjustment": "none",
+                        "start_date": "2026-12-25",
+                        "end_date": "2026-12-30",
+                    },
+                )
+            )
+            assert p_g is not None and p_g.status == "complete"
+            assert p_g.missing_dates == ()
+            assert len(p_g.local_result.rows) == 3
+
+        # 7. read_bars_batch deduplicates across all aliases (.SH/.CSI, .SZ/.CNI, commodities)
+        batch = reader.read_bars_batch(
+            ["000922.SH", "399303.CNI", "GC.CMX"],
+            start_date="2026-12-28",
+            end_date="2026-12-30",
+            adjust="none",
+        )
+        assert [r["close"] for r in batch["000922.SH"]] == [5600.0, 5610.0, 5620.0]
+        assert [r["date"] for r in batch["399303.CNI"]] == [
+            "2026-12-28",
+            "2026-12-29",
+            "2026-12-30",
+        ]
+        assert [r["close"] for r in batch["GC.CMX"]] == [2650.0, 2660.0]
+    finally:
+        reader.close()
+
+
+def test_datahub_trailing_today_gap_and_storage_only_fallback_preserves_local_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When intraday/trailing-gap patching or upstream returns empty/unavailable, DataHub preserves local lake rows across asset classes."""
+    lake_root = tmp_path / "trailing_fallback_lake"
+    db = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db, knowledge_path=lake_root / "knowledge" / "k.sqlite3")
+
+    with connect_research(db_path=db) as conn:
+        conn.executemany(
+            "INSERT INTO trading_calendar (market, trade_date, is_trading_day, source) VALUES ('CN', ?, 1, 'test')",
+            [
+                ("2026-12-28",),
+                ("2026-12-29",),
+                ("2026-12-30",),
+                ("2026-12-31",),
+            ],
+        )
+        seed_rows = [
+            # 000922.SH index (trailing today 2026-12-31 missing)
+            ("000922.SH", "2026-12-28", "benchmark", 5590.0, "akshare_csindex"),
+            ("000922.SH", "2026-12-29", "benchmark", 5600.0, "akshare_csindex"),
+            ("000922.SH", "2026-12-30", "benchmark", 5610.0, "akshare_csindex"),
+            # 600519.SH stock (trailing today 2026-12-31 missing)
+            ("600519.SH", "2026-12-28", "stock", 1500.0, "akshare"),
+            ("600519.SH", "2026-12-29", "stock", 1510.0, "akshare"),
+            ("600519.SH", "2026-12-30", "stock", 1520.0, "akshare"),
+            # 510300.SH etf (trailing today 2026-12-31 missing)
+            ("510300.SH", "2026-12-28", "etf", 4.00, "akshare_sina_etf"),
+            ("510300.SH", "2026-12-29", "etf", 4.05, "akshare_sina_etf"),
+            ("510300.SH", "2026-12-30", "etf", 4.10, "akshare_sina_etf"),
+            # H00922.CSI multi-day trailing gap (missing 2026-12-30 and 2026-12-31)
+            ("H00922.CSI", "2026-12-28", "benchmark", 12200.0, "akshare_csindex"),
+            ("H00922.CSI", "2026-12-29", "benchmark", 12240.0, "akshare_csindex"),
+            # 801010.SI storage-only SW1 index with interior + trailing gap (missing 12-29, 12-31)
+            ("801010.SI", "2026-12-28", "sw1", 2700.0, "akshare_sw_daily"),
+            ("801010.SI", "2026-12-30", "sw1", 2720.0, "akshare_sw_daily"),
+        ]
+        conn.executemany(
+            """
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, preclose, volume, amount,
+             available_at, pit_basis, source)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1000, 1e6, ?, 'vendor_native', ?)
+            """,
+            [(s, d, t, p, p, p, p, p, d, src) for s, d, t, p, src in seed_rows],
+        )
+
+    # Intraday 2026-12-31 10:17 CST (02:17 UTC)
+    reader = LocalDataReader(
+        root=tmp_path / "unused_store",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+        clock=lambda: datetime(2026, 12, 31, 2, 17, tzinfo=UTC),
+    )
+    store = Store(tmp_path / "app-data")
+    sid = store.create("fingpt", "trailing-fallback")["id"]
+    hub = DataHub(store, local_reader=reader)
+    upstream_calls: list[dict[str, Any]] = []
+
+    async def empty_upstream(
+        _sid: str,
+        query_obj: Any,
+        _configuration: str | None = None,
+        *,
+        business_query: Any = None,
+        deadline: float | None = None,
+    ) -> Result:
+        q_eff = business_query if business_query is not None else query_obj
+        params = dict(getattr(q_eff, "parameters", None) or {})
+        upstream_calls.append(params)
+        return Result(
+            rows=[],
+            raw=[b"[]"],
+            source_url="mock://empty-intraday",
+            status="empty",
+            provider_id="akshare",
+        )
+
+    monkeypatch.setattr(hub, "_fetch_with_execution_health", empty_upstream)
+    try:
+        # 1. Index, stock, ETF with only today (2026-12-31) missing -> 1 gap probe, NO full-range refetch, preserves all 3 local rows
+        for idx, (sym, atype) in enumerate(
+            [("000922.SH", "index"), ("600519.SH", "stock"), ("510300.SH", "etf")]
+        ):
+            upstream_calls.clear()
+            res = asyncio.run(
+                hub.query(
+                    sid,
+                    f"intraday-{idx}",
+                    BusinessQuery(
+                        capability="market_bars",
+                        source="auto",
+                        parameters={
+                            "asset": sym,
+                            "asset_type": atype,
+                            "frequency": "daily",
+                            "adjustment": "none",
+                            "start_date": "2026-12-28",
+                            "end_date": "2026-12-31",
+                        },
+                    ),
+                )
+            )
+            assert res["status"] == "complete"
+            assert res["row_count"] == 3
+            assert res["provider_metadata"]["local_store_trailing_today_unclosed"] is True
+            assert res["provider_metadata"]["local_store_unfilled_missing_dates"] == ["2026-12-31"]
+            assert any("2026-12-31" in msg for msg in res.get("limitations", []))
+            # Only queried the single missing today date, never discarded local history
+            assert len(upstream_calls) == 1
+            assert upstream_calls[0]["start_date"] == "2026-12-31"
+
+        # 2. Multi-day trailing gap (H00922.CSI missing 12-30 & 12-31) when full upstream ALSO returns empty -> preserves 2 local rows
+        upstream_calls.clear()
+        res_multi = asyncio.run(
+            hub.query(
+                sid,
+                "multi-trailing",
+                BusinessQuery(
+                    capability="market_bars",
+                    source="auto",
+                    parameters={
+                        "asset": "H00922.CSI",
+                        "asset_type": "index",
+                        "frequency": "daily",
+                        "adjustment": "none",
+                        "start_date": "2026-12-28",
+                        "end_date": "2026-12-31",
+                    },
+                ),
+            )
+        )
+        assert res_multi["status"] == "complete"
+        assert res_multi["row_count"] == 2
+        assert res_multi["provider_metadata"]["local_store_trailing_gap_fallback"] is True
+        assert res_multi["provider_metadata"]["local_store_unfilled_missing_dates"] == [
+            "2026-12-30",
+            "2026-12-31",
+        ]
+
+        # 3. Storage-only SW1 index (801010.SI) with gaps where live authorize rejects -> preserves 2 local rows
+        res_sw1 = asyncio.run(
+            hub.query(
+                sid,
+                "sw1-storage-only",
+                BusinessQuery(
+                    capability="market_bars",
+                    source="auto",
+                    parameters={
+                        "asset": "801010.SI",
+                        "asset_type": "index",
+                        "frequency": "daily",
+                        "adjustment": "none",
+                        "start_date": "2026-12-28",
+                        "end_date": "2026-12-31",
+                    },
+                ),
+            )
+        )
+        assert res_sw1["status"] == "complete"
+        assert res_sw1["row_count"] == 2
+        assert res_sw1["provider_metadata"]["local_store_gap_fallback"] is True
+
+        # 4. refresh=True still bypasses local lake and surfaces upstream empty directly
+        res_refresh = asyncio.run(
+            hub.query(
+                sid,
+                "force-refresh",
+                BusinessQuery(
+                    capability="market_bars",
+                    source="akshare",
+                    refresh=True,
+                    parameters={
+                        "asset": "000922.SH",
+                        "asset_type": "index",
+                        "frequency": "daily",
+                        "adjustment": "none",
+                        "start_date": "2026-12-28",
+                        "end_date": "2026-12-31",
+                    },
+                ),
+            )
+        )
+        assert res_refresh["status"] == "empty"
+        assert res_refresh["row_count"] == 0
+    finally:
+        asyncio.run(hub.close())
+        reader.close()

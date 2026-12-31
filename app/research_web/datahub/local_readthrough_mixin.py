@@ -6,6 +6,7 @@ import asyncio
 import sys
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 from core.observability import get_logger
 
@@ -22,6 +23,73 @@ else:
     _MixinBase = object
 
 log = get_logger(__name__)
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _local_reader_today_shanghai(local_reader: Any) -> str:
+    clock = getattr(local_reader, "clock", None)
+    now = clock() if callable(clock) else datetime.now(UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    return now.astimezone(_SHANGHAI_TZ).date().isoformat()
+
+
+def _build_local_gap_fallback_result(
+    local_result: providers.Result,
+    missing_dates: tuple[str, ...],
+    *,
+    today_only: bool,
+    trailing_only: bool,
+) -> providers.Result:
+    """Build a clean local-lake result preserving historical rows when gap patching yields no rows."""
+    max_local_date = max(
+        (str(r.get("date") or "")[:10] for r in local_result.rows if r.get("date")),
+        default=str(local_result.as_of or "")[:10],
+    )
+    if today_only:
+        note = (
+            f"当日 ({missing_dates[0]}) 日线尚未收盘或上游暂未发布，"
+            f"已返回截至 {max_local_date} 的本地湖历史记录。"
+        )
+    elif trailing_only:
+        note = (
+            f"上游暂未返回尾部缺失日期 ({', '.join(missing_dates)}) 的日线数据，"
+            f"已返回截至 {max_local_date} 的本地湖历史记录。"
+        )
+    else:
+        sample = ", ".join(missing_dates[:5])
+        suffix = f" 等 {len(missing_dates)} 日" if len(missing_dates) > 5 else ""
+        note = (
+            f"上游暂不可用或未返回缺失日期 ({sample}{suffix})，"
+            f"已保留返回截至 {max_local_date} 的本地湖历史记录。"
+        )
+    limitations = list(local_result.limitations)
+    if note not in limitations:
+        limitations.append(note)
+    fallback_meta = {
+        **(local_result.metadata or {}),
+        "local_store_hit": True,
+        "local_store_trailing_gap_fallback": trailing_only,
+        "local_store_gap_fallback": True,
+        "local_store_trailing_today_unclosed": today_only,
+        "local_store_unfilled_missing_dates": list(missing_dates),
+        "quality_accepted": True,
+    }
+    return providers.Result(
+        rows=list(local_result.rows),
+        raw=list(local_result.raw),
+        source_url=local_result.source_url,
+        status="complete",
+        pages_fetched=local_result.pages_fetched,
+        provider_total=len(local_result.rows),
+        pagination_complete=True,
+        fields=dict(local_result.fields),
+        as_of=max_local_date or local_result.as_of,
+        raw_bytes=local_result.raw_bytes,
+        provider_id=local_result.provider_id,
+        limitations=limitations,
+        metadata=fallback_meta,
+    )
 
 
 def _hub_pkg() -> Any:
@@ -156,6 +224,7 @@ class DataHubLocalReadThroughMixin(_MixinBase):
         *,
         call_id: str | None = None,
         system_scope: bool = False,
+        local_fallback: list[tuple[providers.Result, Any]] | None = None,
     ) -> tuple[providers.Result | None, Any]:
         if self.local_reader is None or not isinstance(query, BusinessQuery) or query.refresh:
             return None, initial
@@ -297,6 +366,49 @@ class DataHubLocalReadThroughMixin(_MixinBase):
                     stitched_meta["local_store_sources"] = stitched_sources
                     stitched_meta["local_source_digests"] = stitched_digests
                 return stitched, resolution
+
+            if result.rows and query.as_of is None:
+                if any(self.source_configuration_digest(k) != v for k, v in digests.items()):
+                    raise StoreError(
+                        "补缺期间来源授权已变化", "data_source_authorization_changed", 409
+                    )
+                max_local_date = max(
+                    (str(r.get("date") or "")[:10] for r in result.rows if r.get("date")),
+                    default="",
+                )
+                is_trailing_only = bool(
+                    max_local_date and all(d > max_local_date for d in missing_dates)
+                )
+                today_sh = _local_reader_today_shanghai(self.local_reader)
+                if is_trailing_only and missing_dates == (today_sh,):
+                    log.info(
+                        "datahub_local_trailing_today_fallback",
+                        capability=query.capability,
+                        missing_date=today_sh,
+                        local_rows=len(result.rows),
+                        max_local_date=max_local_date,
+                    )
+                    return (
+                        _build_local_gap_fallback_result(
+                            result,
+                            missing_dates,
+                            today_only=True,
+                            trailing_only=True,
+                        ),
+                        resolution,
+                    )
+                if local_fallback is not None:
+                    local_fallback.append(
+                        (
+                            _build_local_gap_fallback_result(
+                                result,
+                                missing_dates,
+                                today_only=False,
+                                trailing_only=is_trailing_only,
+                            ),
+                            resolution,
+                        )
+                    )
             return None, initial
         return None, initial
 

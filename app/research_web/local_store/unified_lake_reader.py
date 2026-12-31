@@ -219,6 +219,28 @@ class LocalReadThroughPlan:
     source: str = ""
 
 
+def _deduplicate_rows_by_date(
+    rows: Sequence[sqlite3.Row],
+    *,
+    date_col: str,
+    symbol_order: Sequence[str],
+) -> list[sqlite3.Row]:
+    """Deduplicate multi-symbol SQLite rows by date, preferring earlier `symbol_order` entries."""
+    if len(rows) <= 1:
+        return list(rows)
+    priority = {sym: idx for idx, sym in enumerate(symbol_order)}
+    fallback_rank = len(symbol_order)
+    by_date: dict[str, sqlite3.Row] = {}
+    for row in rows:
+        key = str(row[date_col])
+        existing = by_date.get(key)
+        if existing is None or priority.get(str(row["symbol"]), fallback_rank) < priority.get(
+            str(existing["symbol"]), fallback_rank
+        ):
+            by_date[key] = row
+    return [by_date[k] for k in sorted(by_date)]
+
+
 def _map_lake_source(raw_source: str) -> str:
     cleaned = str(raw_source or "").strip().lower()
     source = _LAKE_SOURCE_TO_DATAHUB.get(cleaned, cleaned)
@@ -570,11 +592,15 @@ class UnifiedLakeReaderMixin:
             type_clause = "+asset_type = 'etf'"
         elif asset_type == "index":
             type_clause = "+asset_type IN ('benchmark', 'sw1', 'global_index', 'index')"
-            # Price-index .SH <-> .CSI equivalence in lake (never cross-match H/N total-return).
+            # Price-index .SH <-> .CSI and .SZ <-> .CNI equivalence in lake (never cross-match H/N total-return).
             if re.fullmatch(r"(?:000[0-9]{3}|93[0-9]{4})\.SH", asset):
                 query_symbols = [asset, f"{asset[:6]}.CSI"]
             elif re.fullmatch(r"(?:000[0-9]{3}|93[0-9]{4})\.CSI", asset):
                 query_symbols = [asset, f"{asset[:6]}.SH"]
+            elif re.fullmatch(r"399[0-9]{3}\.SZ", asset):
+                query_symbols = [asset, f"{asset[:6]}.CNI"]
+            elif re.fullmatch(r"399[0-9]{3}\.CNI", asset):
+                query_symbols = [asset, f"{asset[:6]}.SZ"]
         else:
             return None
 
@@ -608,7 +634,22 @@ class UnifiedLakeReaderMixin:
         ).fetchall()
         if not raw_rows:
             return None
-        matched_lake_symbol = str(raw_rows[0]["symbol"])
+        if len(query_symbols) > 1:
+            raw_rows = _deduplicate_rows_by_date(
+                raw_rows, date_col="trade_date", symbol_order=query_symbols
+            )
+        matched_lake_symbol = (
+            query_symbols[0]
+            if any(str(r["symbol"]) == query_symbols[0] for r in raw_rows)
+            else str(raw_rows[0]["symbol"])
+        )
+        if asset_type == "index" and str(raw_rows[0]["asset_type"]) == "global_index":
+            if asset in {"HSI", "HSCEI", "HSTECH"}:
+                market_code = "HK"
+                currency_code = "HKD"
+            else:
+                market_code = "US"
+                currency_code = "USD"
 
         row_sources = {_map_lake_source(r["source"]) for r in raw_rows}
         if "" in row_sources:
@@ -762,7 +803,9 @@ class UnifiedLakeReaderMixin:
 
         out_rows = [
             {
-                "asset": out_asset_symbol if is_commodity else b["symbol"],
+                "asset": (
+                    out_asset_symbol if (is_commodity or len(query_symbols) > 1) else b["symbol"]
+                ),
                 "date": b["trade_date"],
                 "open": b.get("open"),
                 "high": b.get("high"),
@@ -1586,6 +1629,10 @@ class UnifiedLakeReaderMixin:
                 return None
             if not rows_db:
                 return None
+            if len(candidates) > 1:
+                rows_db = _deduplicate_rows_by_date(
+                    rows_db, date_col="trade_date", symbol_order=candidates
+                )
             bond_dates = {str(r["trade_date"]) for r in rows_db}
             if _lake_window_has_coverage_gap(
                 bond_dates,
@@ -1691,6 +1738,10 @@ class UnifiedLakeReaderMixin:
                 return None
             if not rows_db:
                 return None
+            if len(candidates) > 1:
+                rows_db = _deduplicate_rows_by_date(
+                    rows_db, date_col="business_date", symbol_order=candidates
+                )
             nav_dates = {str(r["business_date"]) for r in rows_db}
             if (start_d is not None or end_d is not None) and _lake_window_has_coverage_gap(
                 nav_dates,
@@ -1766,10 +1817,17 @@ class UnifiedLakeReaderMixin:
                 sym = f"{sym}.SZ"
             elif sym.startswith(("92", "8", "4")):
                 sym = f"{sym}.BJ"
+        commodity_match = _resolve_global_commodity_lake_candidates(sym)
+        if commodity_match is not None:
+            return commodity_match
         if re.fullmatch(r"(?:000[0-9]{3}|93[0-9]{4})\.SH", sym):
             return (sym, (sym, f"{sym[:6]}.CSI"))
         if re.fullmatch(r"(?:000[0-9]{3}|93[0-9]{4})\.CSI", sym):
             return (sym, (sym, f"{sym[:6]}.SH"))
+        if re.fullmatch(r"399[0-9]{3}\.SZ", sym):
+            return (sym, (sym, f"{sym[:6]}.CNI"))
+        if re.fullmatch(r"399[0-9]{3}\.CNI", sym):
+            return (sym, (sym, f"{sym[:6]}.SZ"))
         return (sym, (sym,))
 
     def read_bars_batch(
@@ -1925,7 +1983,21 @@ class UnifiedLakeReaderMixin:
             matched_lake_sym = next((c for c in cands if c in bars_by_lake_sym), None)
             if matched_lake_sym is None:
                 continue
-            raw_bars = bars_by_lake_sym[matched_lake_sym]
+            if adj_mode == "none" and len(cands) > 1:
+                merged_by_date: dict[str, dict[str, Any]] = {}
+                for cand in cands:
+                    for bar in bars_by_lake_sym.get(cand, ()):
+                        td = str(bar["trade_date"])
+                        if td not in merged_by_date:
+                            merged_by_date[td] = bar
+                raw_bars = [merged_by_date[td] for td in sorted(merged_by_date)]
+            else:
+                dedup_by_date: dict[str, dict[str, Any]] = {}
+                for bar in bars_by_lake_sym[matched_lake_sym]:
+                    td = str(bar["trade_date"])
+                    if td not in dedup_by_date:
+                        dedup_by_date[td] = bar
+                raw_bars = [dedup_by_date[td] for td in sorted(dedup_by_date)]
             if adj_mode in {"qfq", "hfq"}:
                 adjusted = _lake_dynamic_adjust_rows(
                     raw_bars,

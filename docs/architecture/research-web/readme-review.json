@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 Swarm Wave 2 六轨全栈升级：1) 多分包壳层资产（React.lazy 按工作区懒加载 + `shell-dist/chunks/*.js` 校验 + 4 项 CSS Token 解析与 0 bareColor 债务）；2) 数据湖 DuckDB 加速拆分 briefs/diagnosis、`LakeIngestRun` 落库、`dim_assets` 搜索缓存与只读表预览 API；3) 后端 DataHub/FinGPT 拆解（`contract_domains/`、`compare_metrics`/`compare_targets`、统一 provider HTTP、只读 `/api/research/data/registry` 与 bridge 协议）；4) 前端四大巨石拆分（Skills/FinGPT/Asset/types）+ 面板窗口化与 Warehouse 预览抽屉；5) 迁移 iFinD 入 DataHub、清零 `core_legacy_ratchet`（0/0）并退役 ~180k 行历史遗留代码；6) 拆分 `service.py`（`service_capabilities.py`、`service_lifecycle.py`）、加速 pytest 夹具/日志、扩展 `ci_scope` 并缓存 deploy `node_modules`。不改变安装入口、端口或核心依赖锁。",
-  "reason": "本次六轨迭代均为前端分包/组件拆分、数据湖与 CI 提速、内部模块拆分、2 个无密钥只读接口及历史死代码退役，保持既有安装命令、启动器、8088 端口、依赖锁与安全边界，未变更根 README 所述对外使用方式。"
+  "summary": "系统性修复全资产盘中/尾部缺口读穿返回空图、多别名双倍重复行与国内指数上游官方接口兜底：1) DataHub._local_store_read 与 _query 在当日未收盘单日缺口或上游空/失败时保全已有本地湖历史行并附带清晰说明；2) UnifiedLakeReader 对 .SH/.CSI、.SZ/.CNI、商品与债/基多候选别名按交易日严格去重（精确 symbol 优先，不交叉 H/N 全收益）并修正 global_index 的 US/HK 市场日历；3) providers_akshare 指数路径先切片后判空，全面兜底 000xxx/93xxxx.SH -> CSI 与 399xxx.SZ -> CNI 官方接口。",
+  "reason": "本次热修复仅调整 DataHub 本地湖读穿容错、别名去重与既有 AKShare 指数官方兜底逻辑，不改变对外安装入口、端口、依赖锁或用户使用方式，根 README 无需变更。"
 }
