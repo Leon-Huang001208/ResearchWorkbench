@@ -1,0 +1,102 @@
+"""Modular parts for calendar_sources."""
+
+from .baidu import (
+    _normalize_baidu_earnings,
+    _normalize_baidu_economic,
+    fetch_baidu_calendar,
+)
+from .cache_and_http import (
+    _ALLOWED_HOSTS,
+    _HTTP_TIMEOUT,
+    _NUM_RE,
+    _REGION_PREFIX_MAP,
+    _USER_AGENT,
+    _cache_dir_from_research,
+    _cached_fetch,
+    _clean_val,
+    _extract_watchlist_sets,
+    _fetch_json_sync,
+    _infer_region_from_text,
+    _is_watchlist_match,
+    _parse_float,
+    _read_disk_cache,
+    _read_disk_cache_stale,
+    _write_disk_cache,
+    compute_surprise_direction,
+)
+from .central_bank_macro import (
+    _BOJ_DECISION_DATES,
+    _ECB_DECISION_DATES,
+    central_bank_and_china_macro_items,
+)
+from .cls_and_holidays import (
+    _CURATED_MAJOR_EVENTS,
+    _HOLIDAY_ZH_MAP,
+    _classify_cls_event,
+    _holiday_badge_for,
+    curated_major_event_items,
+    fetch_cls_calendar,
+    fetch_public_holidays_cn_us_hk,
+)
+from .eastmoney import _em_query, fetch_eastmoney_calendar
+from .market_mechanics import (
+    _iter_year_months,
+    _last_day_of_month,
+    _next_business_day,
+    _nth_weekday,
+    _prev_business_day,
+    market_mechanics_event_items,
+)
+from .treasury_auctions import (
+    _format_treasury_term_zh,
+    _format_usd_offering,
+    _normalize_treasury_auctions,
+    fetch_treasury_auctions,
+)
+from .user_store import CalendarUserStore
+
+__all__ = [
+    "_ALLOWED_HOSTS",
+    "_BOJ_DECISION_DATES",
+    "_CURATED_MAJOR_EVENTS",
+    "_ECB_DECISION_DATES",
+    "_HOLIDAY_ZH_MAP",
+    "_HTTP_TIMEOUT",
+    "_NUM_RE",
+    "_REGION_PREFIX_MAP",
+    "_USER_AGENT",
+    "CalendarUserStore",
+    "_cache_dir_from_research",
+    "_cached_fetch",
+    "_classify_cls_event",
+    "_clean_val",
+    "_em_query",
+    "_extract_watchlist_sets",
+    "_fetch_json_sync",
+    "_format_treasury_term_zh",
+    "_format_usd_offering",
+    "_holiday_badge_for",
+    "_infer_region_from_text",
+    "_is_watchlist_match",
+    "_iter_year_months",
+    "_last_day_of_month",
+    "_next_business_day",
+    "_normalize_baidu_earnings",
+    "_normalize_baidu_economic",
+    "_normalize_treasury_auctions",
+    "_nth_weekday",
+    "_parse_float",
+    "_prev_business_day",
+    "_read_disk_cache",
+    "_read_disk_cache_stale",
+    "_write_disk_cache",
+    "central_bank_and_china_macro_items",
+    "compute_surprise_direction",
+    "curated_major_event_items",
+    "fetch_baidu_calendar",
+    "fetch_cls_calendar",
+    "fetch_eastmoney_calendar",
+    "fetch_public_holidays_cn_us_hk",
+    "fetch_treasury_auctions",
+    "market_mechanics_event_items",
+]

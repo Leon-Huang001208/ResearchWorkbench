@@ -65,6 +65,7 @@ Categorized reference of active automation, verification, build, governance, dat
 | `documentation_markdown.py` | Minimal dependency-free Markdown-to-HTML converter for API manual samples. |
 | `generate_datahub_tool_docs.py` | Generate structured DataHub tool reference docs from manual pages. |
 | `generate_py_file_index.py` | Generate or verify (`--check`) `docs/generated/py_file_index.md`. |
+| `sync_all_contracts.py` | One-command contract syncer (`--sync`) and drift verifier (`--check`) covering documentation center, API atlas, Python file index, and layer boundaries. |
 | `context_bootstrap.py` | Fast, deterministic context-recovery CLI for AI coding sessions. |
 
 ## 4. Data Lake, Ingestion, Database & Report Tooling
@@ -72,6 +73,7 @@ Categorized reference of active automation, verification, build, governance, dat
 | Script | Purpose |
 |---|---|
 | `pit_lake_schedule.py` | Mac mini L0/L1/L2 multi-frequency PIT lake operations scheduler and `launchd` generator. |
+| `lake_hot_backup.py` | Online SQLite PIT data-lake hot backup utility with integrity verification and retention rotation. |
 | `backfill_qdii_etf_adjustments.py` | Backfill official share-split adjustment factors for QDII ETFs in the PIT SQLite lake. |
 | `run_official_index_structure_ingestion.py` | Run official CSI/CNI index constituent and structure ingestion. |
 | `run_wind_index_structure_probe.py` | Build, prime, and read the Wind index structure probe workbook. |
