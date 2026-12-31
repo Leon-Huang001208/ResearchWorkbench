@@ -2241,9 +2241,9 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
     ['#/fingpt?view=ask', '#/fingpt?view=ask', '#/fingpt?view=ask'],
     ['#/fingpt?view=projects&rsi=coverage', '#/fingpt?view=ask', '#/fingpt?view=projects&rsi=evidence'],
     ['#/fingpt?project=default&view=projects', '#/fingpt?view=ask', '#/fingpt?view=projects'],
-    ['#/reports', '#/reports', '#/reports'],
-    ['#/reports?source_id=dividend-sample&view=local&version=A', '#/reports', '#/reports?view=local'],
-    ['#/reports/local?source_id=dividend-sample&version=A', '#/reports', '#/reports?view=local'],
+    ['#/reports', '#/reports'],
+    ['#/reports?source_id=dividend-sample&view=local&version=A', '#/reports'],
+    ['#/reports/local?source_id=dividend-sample&version=A', '#/reports'],
   ]) {
     await t.test(`Dock ${hash}`, async () => {
       location.hash = hash;

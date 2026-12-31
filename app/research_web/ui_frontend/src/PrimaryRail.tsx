@@ -126,7 +126,6 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     icon: 'navReports',
     items: [
       { id: 'reports', label: '报告', href: '#/reports', icon: 'navReports' },
-      { id: 'local', label: '本机报告', href: '#/reports?view=local', icon: 'document' },
     ],
   },
   {
@@ -231,17 +230,12 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
     return h === '#/assets' || h === '#/assets/' || h.startsWith('#/assets?');
   }
   if (groupPage === 'reports' || groupPage === 'fingpt') {
-    const [path, query] = h.split('?');
+    if (groupPage === 'reports') return item.id === 'reports';
+    const [, query] = h.split('?');
     const params = new URLSearchParams(query);
     const view = activeView ?? params.get('view');
-    if (groupPage === 'fingpt') {
-      const stage = params.get('rsi') || '';
-      return item.id === (view !== 'projects' ? 'ask' : Object.hasOwn(rsiStages, stage) ? 'rsi-workbench' : 'projects');
-    }
-    const reportsPath = /^#\/reports(?:\/(local))?\/?$/.exec(path);
-    const local = activeView ? activeView === 'local' : !params.has('q') && !params.has('status') &&
-      reportsPath && (reportsPath[1] || view) === 'local';
-    return item.id === (local ? 'local' : 'reports');
+    const stage = params.get('rsi') || '';
+    return item.id === (view !== 'projects' ? 'ask' : Object.hasOwn(rsiStages, stage) ? 'rsi-workbench' : 'projects');
   }
   if (groupPage === 'skills') {
     const params = new URLSearchParams(h.split('?')[1]);
@@ -305,12 +299,13 @@ export function PrimaryRail({ page, links, moduleItems, activeView, account, rep
   const groups = MODULE_GROUPS.map((group) => {
     const items = moduleItems?.[group.page] ?? group.items;
     if (group.page !== 'reports') return { ...group, items };
-    const href = links.find((link) => link.href.startsWith('#/reports'))?.href ?? group.href;
-    if (reportsAllowed) return { ...group, href, items };
+    const href = reportsAllowed
+      ? (links.find((link) => link.href.startsWith('#/reports'))?.href ?? group.href)
+      : '#/reports?view=local';
     return {
       ...group,
-      href: '#/reports?view=local',
-      items: items.filter((item) => item.id === 'local'),
+      href,
+      items: [{ id: 'reports', label: '报告', href, icon: 'navReports' }],
     };
   });
   const [overlay, setOverlay] = useState<DockOverlayState>(null);

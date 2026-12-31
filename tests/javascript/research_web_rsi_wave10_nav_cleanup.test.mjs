@@ -312,7 +312,7 @@ test('Wave 10 Nav Cleanup: Assets & Skills Dock flyouts are trimmed to 2 clean i
   }
 });
 
-test('Wave 10 Nav Cleanup: Reports Dock flyout is restored to clean 2-item (or 1-item restricted) layout while preserving in-page tabs', async () => {
+test('Wave 10 Nav Cleanup: Reports Dock is a single clean item while keeping #/reports?view=local working internally', async () => {
   const src = fs.readFileSync(PRIMARY_RAIL_TSX, 'utf-8');
   const { isSubItemActive } = await loadPrimaryRailActiveResolver();
 
@@ -325,42 +325,48 @@ test('Wave 10 Nav Cleanup: Reports Dock flyout is restored to clean 2-item (or 1
   ].map((m) => ({ id: m[1], label: m[2], href: m[3], icon: m[4] }));
   assert.deepEqual(reportsItems, [
     { id: 'reports', label: '报告', href: '#/reports', icon: 'navReports' },
-    { id: 'local', label: '本机报告', href: '#/reports?view=local', icon: 'document' },
   ]);
 
   const owner = { id: 'owner', username: 'owner', role: 'admin', primary: true };
   const member = { id: 'member', username: 'member', role: 'user', primary: false };
 
-  for (const [hash, expectedDockActive] of [
-    ['#/reports', ['reports']],
-    ['#/reports?view=desk', ['reports']],
-    ['#/reports?view=team', ['reports']],
-    ['#/reports?view=templates', ['reports']],
-    ['#/reports?view=library', ['reports']],
-    ['#/reports?view=workflows', ['reports']],
-    ['#/reports?view=local', ['local']],
-    ['#/reports?source_id=sample&view=local&version=A', ['local']],
+  for (const hash of [
+    '#/reports',
+    '#/reports?view=desk',
+    '#/reports?view=team',
+    '#/reports?view=templates',
+    '#/reports?view=library',
+    '#/reports?view=workflows',
+    '#/reports?view=local',
+    '#/reports?source_id=sample&view=local&version=A',
   ]) {
     const route = parseRoute(hash);
     const rail = primaryRailModel({ route, account: owner });
     assert.deepEqual(rail.moduleItems.reports.map((i) => i.href), reportsDockMenu, hash);
-    assert.deepEqual(rail.moduleItems.reports.map((i) => i.label), ['报告', '本机报告'], hash);
-    assert.deepEqual(rail.moduleItems.reports.filter((i) => i.active).map((i) => i.id), expectedDockActive, hash);
+    assert.deepEqual(
+      rail.moduleItems.reports.map((i) => [i.id, i.label, i.href, i.active]),
+      [['reports', '报告', '#/reports', true]],
+      hash,
+    );
 
     const standaloneActive = reportsItems
       .filter((i) => isSubItemActive(i, hash, 'reports', 'reports', route.reportView))
       .map((i) => i.id);
-    assert.deepEqual(standaloneActive, expectedDockActive, `PrimaryRail standalone ${hash}`);
+    assert.deepEqual(standaloneActive, ['reports'], `PrimaryRail standalone ${hash}`);
 
-    // In-page secondaryEntries still preserves full 5 tabs for owner
-    assert.equal(secondaryEntries(route, { account: owner }).length, 5, hash);
+    // In-page secondaryEntries still preserves full 5 tabs and #/reports?view=local for internal links
+    const entries = secondaryEntries(route, { account: owner });
+    assert.equal(entries.length, 5, hash);
+    if (hash.includes('view=local')) {
+      assert.deepEqual(entries.filter((i) => i.active).map((i) => i.id), ['local'], hash);
+    }
   }
 
-  // Restricted account sees only 1 direct Dock entry (#/reports?view=local) while in-page tabs stay intact
+  // Restricted account gets 1 direct Dock entry pointing to #/reports?view=local
   const restrictedRail = primaryRailModel({ route: parseRoute('#/reports?view=local'), account: member });
   assert.deepEqual(
     restrictedRail.moduleItems.reports.map((i) => [i.id, i.label, i.href, i.active]),
-    [['local', '本机报告', '#/reports?view=local', true]],
+    [['reports', '报告', '#/reports?view=local', true]],
   );
   assert.equal(secondaryEntries(parseRoute('#/reports?view=local'), { account: member }).length, 3);
 });

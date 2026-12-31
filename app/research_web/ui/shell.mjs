@@ -109,10 +109,10 @@ export function primaryRailModel(options = {}) {
     } else {
       const entries = secondaryEntries(key === primaryPage ? route : { page: key }, { account, settingsSection: options.settingsSection });
       if (key === 'assets') {
-        // Keep in-page assetTabs (indexes/funds/bonds) reachable while projecting only the 2 core Dock entries.
+        // Project the 2 core Assets Dock entries (全市场看盘, 自选终端).
         moduleItems.assets = entries.filter(item => item.id === 'search' || item.id === 'assets');
       } else if (key === 'skills') {
-        // Keep in-page skill views (mine/market/connections/plugin) reachable while projecting 2 core Dock entries.
+        // Keep in-page skill views (mine/market/connections) reachable while projecting 2 core Dock entries.
         const activeId = entries.find(item => item.active)?.id;
         const dockActive = ['skill', 'mine'].includes(activeId)
           ? 'skill'
@@ -123,14 +123,10 @@ export function primaryRailModel(options = {}) {
           .filter(item => item.id === 'skill' || item.id === 'connector')
           .map(item => ({ ...item, active: item.id === dockActive }));
       } else if (key === 'reports') {
-        // Keep in-page Reports tabs working while projecting the clean 2-item (or 1-item restricted) Dock menu.
-        const activeId = entries.find(item => item.active)?.id;
-        moduleItems.reports = reportsAllowed
-          ? [
-              { id: 'reports', label: '报告', href: '#/reports', active: activeId !== 'local' },
-              { id: 'local', label: '本机报告', href: '#/reports?view=local', active: activeId === 'local' },
-            ]
-          : [{ id: 'local', label: '本机报告', href: '#/reports?view=local', active: true }];
+        // Keep in-page Reports tabs and #/reports?view=local working internally while projecting 1 clean Dock item.
+        moduleItems.reports = [
+          { id: 'reports', label: '报告', href: reportsAllowed ? '#/reports' : '#/reports?view=local', active: true },
+        ];
       } else {
         // A direct legacy link may add a contextual tab to the page, but not to the global Dock.
         const tabs = key === 'intel' ? intelPrimaryTabs : key === 'simulation' ? simulationTabs : null;

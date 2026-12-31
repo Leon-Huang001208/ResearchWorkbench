@@ -36,7 +36,7 @@ export const fingptDestinations = [
 
 export const assetsDockMenu = ['#/assets/search', '#/assets'];
 export const skillsDockMenu = ['#/skills?kind=skill', '#/skills?kind=connector'];
-export const reportsDockMenu = ['#/reports', '#/reports?view=local'];
+export const reportsDockMenu = ['#/reports'];
 
 function mapSkillsDockCurrent(current) {
   if (['#/skills?kind=skill', '#/skills?kind=skill&view=mine'].includes(current)) {
@@ -93,8 +93,8 @@ export function* siteCases() {
   ])) {
     yield {
       ...row,
-      dockMenu: reportsDockMenu,
-      dockCurrent: row.current === '#/reports?view=local' ? '#/reports?view=local' : '#/reports',
+      dockMenu: null,
+      dockCurrent: undefined,
     };
   }
   for (const account of [member, admin]) {
