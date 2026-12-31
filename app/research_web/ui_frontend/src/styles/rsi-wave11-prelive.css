@@ -1,0 +1,419 @@
+/* Wave 11 Track 3 — Pre-Live Readiness & Monthly Audit Pack V3 Ultra-Minimalist CSS
+ * Strictly conforms to UI_STANDARDS.md:
+ * - Zero bare hex / rgb / rgba color literals
+ * - Zero bare px > 3px (only 0, 1px, 2px, 3px hairline exceptions)
+ * - Zero pills/capsules (no border-radius: 999px / --radius-pill), zero decorative dots (no 50%)
+ * - Zero boxy card wrappers, zero vertical KPI dividers, zero extra horizontal rules
+ * - Dual reduced-motion guardrails
+ */
+
+.rsi-prelive-panel {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-5);
+  padding-block: var(--space-2) var(--space-5);
+  background: transparent;
+  border: 0;
+}
+
+/* ── Quiet Header & Controls ───────────────────────────────────────────────── */
+
+.rsi-prelive-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  min-inline-size: 0;
+}
+
+.rsi-prelive-title-group {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+  min-inline-size: 0;
+}
+
+.rsi-prelive-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.rsi-prelive-score {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rsi-prelive-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  min-inline-size: 0;
+}
+
+/* Borderless target observation month selector (pure light-dark, zero pills) */
+.rsi-prelive-months {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.rsi-prelive-months-label {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  margin-inline-end: var(--space-1);
+  white-space: nowrap;
+}
+
+.rsi-prelive-month-btn {
+  appearance: none;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  padding: var(--space-1) var(--space-2);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color var(--duration-fast) var(--glass-ease),
+    background-color var(--duration-fast) var(--glass-ease),
+    border-color var(--duration-fast) var(--glass-ease);
+}
+
+.rsi-prelive-month-btn:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.rsi-prelive-month-btn[aria-pressed='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  border-block-end-color: var(--accent);
+}
+
+.rsi-prelive-month-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rsi-prelive-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.rsi-prelive-action-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color var(--duration-fast) var(--glass-ease),
+    background-color var(--duration-fast) var(--glass-ease);
+}
+
+.rsi-prelive-action-link:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.rsi-prelive-action-link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rsi-prelive-action-link:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rsi-prelive-action-link[data-copied='true'] {
+  color: var(--color-success);
+}
+
+.rsi-prelive-icon {
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
+  flex: 0 0 auto;
+}
+
+/* ── 4-KPI Horizontal Strip (Borderless, Zero Vertical Dividers) ────────────── */
+
+.rsi-prelive-kpi-strip {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-6);
+  padding-block: var(--space-1);
+}
+
+.rsi-prelive-kpi {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1);
+  align-content: start;
+}
+
+.rsi-prelive-kpi-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.rsi-prelive-kpi-value {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-3xl);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.025em;
+  line-height: var(--leading-tight);
+  color: var(--text);
+  min-inline-size: 0;
+}
+
+.rsi-prelive-kpi-value[data-tone='success'] {
+  color: var(--color-success);
+}
+
+.rsi-prelive-kpi-value[data-tone='warning'] {
+  color: var(--color-warning);
+}
+
+.rsi-prelive-kpi-value[data-tone='danger'] {
+  color: var(--color-danger);
+}
+
+.rsi-prelive-kpi-unit {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.rsi-prelive-kpi-sub {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-inline-size: 0;
+}
+
+/* ── Borderless 8-Row A03-A20 Readiness Gate Table ─────────────────────────── */
+
+.rsi-prelive-table-wrap {
+  min-inline-size: 0;
+  overflow-x: auto;
+}
+
+.rsi-prelive-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-sm);
+}
+
+.rsi-prelive-table th {
+  padding: var(--space-2) var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+  text-align: left;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rsi-prelive-table th:first-child,
+.rsi-prelive-table td:first-child {
+  padding-inline-start: 0;
+}
+
+.rsi-prelive-table th:last-child,
+.rsi-prelive-table td:last-child {
+  padding-inline-end: 0;
+}
+
+.rsi-prelive-table td {
+  padding: var(--space-2-5) var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+  vertical-align: top;
+  color: var(--text);
+  line-height: var(--leading-normal);
+}
+
+.rsi-prelive-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.rsi-prelive-acc-id {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rsi-prelive-gate-title {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.rsi-prelive-gate-status {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.rsi-prelive-gate-status[data-tone='success'] {
+  color: var(--color-success);
+}
+
+.rsi-prelive-gate-status[data-tone='warning'] {
+  color: var(--color-warning);
+}
+
+.rsi-prelive-gate-status[data-tone='danger'] {
+  color: var(--color-danger);
+}
+
+.rsi-prelive-gate-summary {
+  display: grid;
+  gap: var(--space-0-5);
+  min-inline-size: 0;
+}
+
+.rsi-prelive-evidence-list {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.rsi-prelive-next-action {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* ── Collapsible Quiet Markdown Audit Pack Preview ─────────────────────────── */
+
+.rsi-prelive-md-details {
+  min-inline-size: 0;
+  border-block-start: 1px solid var(--line);
+  padding-block-start: var(--space-3);
+}
+
+.rsi-prelive-md-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  list-style: none;
+  cursor: pointer;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  padding-block: var(--space-1);
+  transition: color var(--duration-fast) var(--glass-ease);
+}
+
+.rsi-prelive-md-summary::-webkit-details-marker {
+  display: none;
+}
+
+.rsi-prelive-md-summary:hover {
+  color: var(--text);
+}
+
+.rsi-prelive-md-summary:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rsi-prelive-md-summary-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.rsi-prelive-md-pre {
+  margin: var(--space-2-5) 0 0;
+  padding: var(--space-3-5);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-relaxed);
+  color: var(--text);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rsi-prelive-disclaimer {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+/* ── Responsive & Dual Reduced-Motion Guardrails ───────────────────────────── */
+
+@media (max-width: 48rem) {
+  .rsi-prelive-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 37.5rem) {
+  .rsi-prelive-kpi-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rsi-prelive-month-btn,
+  .rsi-prelive-action-link,
+  .rsi-prelive-md-summary {
+    transition: none !important;
+  }
+}
+
+:root[data-motion='reduced'] .rsi-prelive-month-btn,
+:root[data-motion='reduced'] .rsi-prelive-action-link,
+:root[data-motion='reduced'] .rsi-prelive-md-summary {
+  transition: none !important;
+}
