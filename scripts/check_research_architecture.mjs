@@ -166,17 +166,25 @@ export function collectGatewayProxyAPIs(content, source) {
   if(!calls.length)return [];
   const methods=[...content.matchAll(/^    methods\s*=\s*(.+)$/gm)];
   const expected=['GET','POST','PUT','PATCH','DELETE','HEAD'];
-  const tail=`    if facade is None:
+  const legacyTail=`    if facade is None:
         app.add_api_route("/{path:path}", proxy, methods=methods)
     else:
         app.add_api_route("/api/research/{path:path}", proxy, methods=methods)
         app.add_api_route("/frameworks-embed/{path:path}", proxy, methods=methods)
         app.mount("/", facade.app, name="mcp-readonly")
     return app`;
+  const partsTail=`    if ctx.facade is None:
+        app.add_api_route("/{path:path}", proxy, methods=methods)
+    else:
+        app.add_api_route("/api/research/{path:path}", proxy, methods=methods)
+        app.add_api_route("/frameworks-embed/{path:path}", proxy, methods=methods)
+        app.mount("/", ctx.facade.app, name="mcp-readonly")`;
   let values;
   try { values=JSON.parse(methods[0]?.[1] || 'null'); } catch { throw new Error('unsupported gateway methods'); }
-  if(source!=='app/research_web/multiuser/gateway.py' || calls.length!==3 || methods.length!==1 ||
-      JSON.stringify(values)!==JSON.stringify(expected) || !content.includes(`${methods[0][0]}\n${tail}`)) {
+  const isLegacy=source==='app/research_web/multiuser/gateway.py' && content.includes(`${methods[0][0]}\n${legacyTail}`);
+  const isParts=source==='app/research_web/multiuser/gateway_parts/proxy_routes.py' && content.includes(`${methods[0][0]}\n${partsTail}`);
+  if((!isLegacy && !isParts) || calls.length!==3 || methods.length!==1 ||
+      JSON.stringify(values)!==JSON.stringify(expected)) {
     throw new Error('unsupported conditional gateway declaration');
   }
   return ['/{path:path}','/api/research/{path:path}','/frameworks-embed/{path:path}'].flatMap(declaredPath=>
@@ -340,6 +348,26 @@ export function checkResearchArchitecture({projectRoot,changedFiles=[],base}) {
     for (const match of gatewayCode.matchAll(/^from\s+\.(\w+(?:\.\w+)*)\s+import\s+router(?:\s+as\s+(\w+))?\s*$/gm)) {
       const alias=match[2] || 'router';
       if (new RegExp(`app\\.include_router\\(\\s*${alias}\\s*\\)`).test(gatewayCode)) mountedSources.add(`app/research_web/multiuser/${match[1].replaceAll('.','/')}.py`);
+    }
+    const partsInit='app/research_web/multiuser/gateway_parts/__init__.py';
+    if (researchFiles.includes(partsInit)) {
+      const partsInitCode=read(partsInit)?.toString('utf8') || '';
+      const importedFromParts=new Set();
+      for (const block of gatewayCode.matchAll(/^from\s+\.gateway_parts\s+import\s+(?:\(([^)]*)\)|([^\n]+))/gm)) {
+        for (const sym of (block[1] || block[2] || '').split(',')) {
+          const clean=sym.trim().split(/\s+as\s+/)[0]?.trim();
+          if (clean) importedFromParts.add(clean);
+        }
+      }
+      for (const exp of partsInitCode.matchAll(/^from\s+\.(\w+)\s+import\s+(?:\(([^)]*)\)|([^\n]+))/gm)) {
+        const modName=exp[1];
+        const syms=(exp[2] || exp[3] || '').split(',').map(s=>s.trim()).filter(Boolean);
+        for (const fn of syms) {
+          if (/^register_[a-z0-9_]+_routes$/.test(fn) && importedFromParts.has(fn) && new RegExp(`\\b${fn}\\(\\s*app\\s*,\\s*ctx\\s*\\)`).test(gatewayCode)) {
+            mountedSources.add(`app/research_web/multiuser/gateway_parts/${modName}.py`);
+          }
+        }
+      }
     }
   }
   for (const source of researchFiles.filter(file=>file.endsWith('.py'))) {

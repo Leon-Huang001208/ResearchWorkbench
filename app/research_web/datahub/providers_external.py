@@ -27,6 +27,14 @@ from .external_sources import (
     inventory_rows,
     readable_endpoints,
 )
+from .provider_http import (
+    RetryPolicy,
+    TimeoutBudget,
+    async_stream_bytes_with_retry,
+    build_httpx_client_kwargs,
+    log_provider_http_failure,
+    sanitize_http_error,
+)
 from .providers import DEADLINE, MAX_RESPONSE_BYTES, MAX_ROWS, ProviderError, Result
 from .providers_kapsarc import (
     KAPSARC_METADATA_URL,
@@ -1180,25 +1188,45 @@ def _rows_reflect_credentials(rows: Any, secrets: list[str]) -> bool:
     return False
 
 
+_EXTERNAL_GET_RETRY_POLICY = RetryPolicy(max_attempts=2, base_delay=0.05, max_delay=0.25)
+_EXTERNAL_NO_RETRY_POLICY = RetryPolicy(max_attempts=1)
+
+
+def _external_status_error(status_code: int) -> str:
+    if 300 <= status_code < 400:
+        return "redirect_denied"
+    return f"http_{status_code}"
+
+
 async def bounded_response(
-    client: httpx.AsyncClient, method: str, url: str, **kwargs: Any
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    budget: TimeoutBudget | None = None,
+    policy: RetryPolicy | None = None,
+    provider: str | None = None,
+    **kwargs: Any,
 ) -> tuple[bytes, str, str]:
-    async with client.stream(method, url, **kwargs) as response:
-        if response.is_redirect:
-            raise ProviderError("redirect_denied")
-        if response.status_code != 200:
-            raise ProviderError(f"http_{response.status_code}")
-        chunks, size = [], 0
-        async for chunk in response.aiter_bytes():
-            size += len(chunk)
-            if size > MAX_RESPONSE_BYTES:
-                raise ProviderError("response_size_limit")
-            chunks.append(chunk)
-        return (
-            b"".join(chunks),
-            response.headers.get("content-type", ""),
-            response.encoding or "utf-8",
-        )
+    eff_policy = policy or (
+        _EXTERNAL_GET_RETRY_POLICY if method.upper() == "GET" else _EXTERNAL_NO_RETRY_POLICY
+    )
+    raw, resp_headers, encoding = await async_stream_bytes_with_retry(
+        client,
+        method,
+        url,
+        params=kwargs.get("params"),
+        headers=kwargs.get("headers"),
+        json_body=kwargs.get("json"),
+        data=kwargs.get("data"),
+        content=kwargs.get("content"),
+        policy=eff_policy,
+        budget=budget,
+        max_bytes=MAX_RESPONSE_BYTES,
+        status_error_mapper=_external_status_error,
+        provider=provider,
+    )
+    return raw, resp_headers.get("content-type", ""), encoding
 
 
 async def _source_secret(connections: Any, source_id: str) -> str:
@@ -1275,13 +1303,20 @@ async def credentials(
 
 async def verify_quantapi_authorization(connections, *, transport=None):
     """Verify existing access via metadata, or exchange a refresh-only config."""
+    started = time.perf_counter()
     try:
         async with (
             asyncio.timeout(12),
             httpx.AsyncClient(
-                transport=transport, timeout=8, follow_redirects=False, trust_env=False
+                **build_httpx_client_kwargs(
+                    raw_timeout=8,
+                    transport=transport,
+                    follow_redirects=False,
+                    strip_proxy=True,
+                )
             ) as client,
         ):
+            budget = TimeoutBudget(12.0)
             secret = await _source_secret(connections, "ext_ths")
             access, _refresh = _quantapi_configuration(secret)
             token, sensitive = await _quantapi_credentials(client, secret)
@@ -1291,6 +1326,9 @@ async def verify_quantapi_authorization(connections, *, transport=None):
                     "GET",
                     "https://quantapi.51ifind.com/ds_service_basic/api/v1/get_limit_policy",
                     headers={"access_token": token},
+                    budget=budget,
+                    policy=_EXTERNAL_NO_RETRY_POLICY,
+                    provider="ext_ths",
                 )
                 policy = json.loads(raw)
                 fields = {
@@ -1322,7 +1360,14 @@ async def verify_quantapi_authorization(connections, *, transport=None):
             and str(exc) in {"blocked_config", "redirect_denied", "response_size_limit"}
             else "vendor_auth_failed"
         )
-        log.warning("quantapi_authorization_failed", reason=reason)
+        log_provider_http_failure(
+            log,
+            "quantapi_authorization_failed",
+            provider="ext_ths",
+            exc=exc,
+            started_at=started,
+            reason=reason,
+        )
         raise ProviderError(reason) from None
     log.info(
         "quantapi_authorization_verified", method="limit_policy" if access else "refresh_exchange"
@@ -1400,6 +1445,7 @@ async def fetch(
     connections: Any = None,
 ) -> Result:
     source_id = query.source
+    started = time.perf_counter()
     result = Result(provider_id=source_id)
     try:
         dataset = query.parameters.get("dataset", "catalog")
@@ -1463,15 +1509,18 @@ async def fetch(
         reflected: list[str] = []
         metadata_raw = b""
         async with asyncio.timeout(DEADLINE):
+            budget = TimeoutBudget(float(DEADLINE))
             async with httpx.AsyncClient(
-                transport=transport,
-                timeout=DEADLINE,
-                trust_env=False,
-                follow_redirects=False,
-                headers={
-                    "User-Agent": "Mozilla/5.0 ResearchWorkbench/1.0",
-                    "Accept": "application/json,text/csv,application/xml,text/html",
-                },
+                **build_httpx_client_kwargs(
+                    timeout=float(DEADLINE),
+                    transport=transport,
+                    follow_redirects=False,
+                    strip_proxy=True,
+                    headers={
+                        "User-Agent": "Mozilla/5.0 ResearchWorkbench/1.0",
+                        "Accept": "application/json,text/csv,application/xml,text/html",
+                    },
+                )
             ) as client:
                 headers = dict(endpoint.get("headers", {}))
                 if endpoint.get("specialAuth"):
@@ -1486,19 +1535,31 @@ async def fetch(
                         reflected.extend(sensitive)
                         auth = endpoint["auth"]
                         headers[auth["header"]] = auth.get("prefix", "") + secret
-                    request = {"headers": headers}
+                    req_params: dict[str, Any] | None = None
                     if args.get("query"):
                         # Preserve fixed query parameters while applying explicit business filters.
-                        combined = dict(httpx.URL(url).params)
+                        combined: dict[str, Any] = dict(httpx.URL(url).params)
                         combined.update(args["query"])
-                        request["params"] = combined
-                    if endpoint["method"] == "POST":
-                        request["json"] = args.get("body", {})
+                        req_params = combined
+                    req_json = args.get("body", {}) if endpoint["method"] == "POST" else None
                     raw, content_type, encoding = await bounded_response(
-                        client, endpoint["method"], url, **request
+                        client,
+                        endpoint["method"],
+                        url,
+                        budget=budget,
+                        provider=source_id,
+                        headers=headers,
+                        params=req_params,
+                        json=req_json,
                     )
                 if (source_id, dataset) == ("ext_kapsarc", "production"):
-                    metadata_raw, _, _ = await bounded_response(client, "GET", KAPSARC_METADATA_URL)
+                    metadata_raw, _, _ = await bounded_response(
+                        client,
+                        "GET",
+                        KAPSARC_METADATA_URL,
+                        budget=budget,
+                        provider=source_id,
+                    )
         if any(value and value.encode() in raw for value in reflected):
             raise ProviderError("credential_reflection")
         if reflected:
@@ -1780,5 +1841,13 @@ async def fetch(
         result.rows = []
         result.raw = []
         result.limitations = [reason]
-        log.warning("external_source_failed", source=source_id, reason=reason)
+        log.warning(
+            "external_source_failed",
+            provider=source_id,
+            source=source_id,
+            reason=reason,
+            error_code=str(sanitize_http_error(exc)),
+            duration_ms=round((time.perf_counter() - started) * 1000, 1),
+            error_type=type(exc).__name__,
+        )
     return result

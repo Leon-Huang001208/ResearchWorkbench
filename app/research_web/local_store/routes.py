@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
+import time
 from datetime import date
 from typing import Any
 
@@ -15,6 +17,7 @@ from core.observability import get_logger
 
 from ..store import StoreError
 from .ingestors import DATASET_REGISTRY
+from .lake_reader import MetadataTTLCache, sqlite_file_fingerprint
 from .models import VALID_CADENCES, VALID_CATEGORIES, LocalStoreError
 from .storage import LocalDataStore
 from .sync_engine import LocalSyncEngine
@@ -24,6 +27,8 @@ log = get_logger(__name__)
 router = APIRouter(prefix="/api/research")
 
 MAX_SYNC_REQUEST_BYTES = 16 * 1024
+
+_STATUS_ROUTE_CACHE = MetadataTTLCache(default_ttl_seconds=10.0, max_entries=32)
 
 
 class LocalStoreSyncRequest(BaseModel):
@@ -135,6 +140,47 @@ def _resolve_engine(request: Request) -> LocalSyncEngine:
     return LocalSyncEngine(store, connections=connections, data_home=data_home)
 
 
+def _compute_local_store_status_sync(store: LocalDataStore, reader: Any) -> dict[str, Any]:
+    """Compute status summary with single-flight coalescing across concurrent `/status` requests."""
+    if (
+        not _legacy_store_initialized(store)
+        and reader is not None
+        and callable(getattr(reader, "unified_lake_status_summary", None))
+    ):
+        # `unified_lake_status_summary` already uses `(db_path, mtime_ns, size, wal)` TTL + single-flight.
+        # Wrap by reader identity so mocked/custom readers without `_get_metadata_cache` also coalesce.
+        db_path_fn = getattr(reader, "_lake_db_path", None)
+        db_path = db_path_fn() if callable(db_path_fn) else None
+        if db_path is not None and callable(getattr(reader, "_get_metadata_cache", None)):
+            summary = reader.unified_lake_status_summary()
+            if summary is not None:
+                return summary
+        else:
+            fp = (
+                sqlite_file_fingerprint(db_path)
+                if db_path is not None
+                else (str(id(reader)), 0, 0, 0, 0)
+            )
+            coalesced = _STATUS_ROUTE_CACHE.get_or_compute(
+                ("route_unified_status", id(reader), fp),
+                reader.unified_lake_status_summary,
+                now_ts=time.time(),
+                ttl_seconds=0.0,
+            )
+            if coalesced is not None:
+                return coalesced
+
+    # Legacy LocalDataStore path: coalesce concurrent requests keyed by catalog file fingerprint
+    catalog_fp = sqlite_file_fingerprint(store.catalog_path)
+    legacy_ttl = 5.0 if catalog_fp[1] > 0 else 0.0
+    return _STATUS_ROUTE_CACHE.get_or_compute(
+        ("route_legacy_status", id(store), catalog_fp),
+        store.status_summary,
+        now_ts=time.time(),
+        ttl_seconds=legacy_ttl,
+    )
+
+
 @router.get("/data/local-store/status")
 async def local_store_status(request: Request) -> dict[str, Any]:
     """Return sanitized WorkDisk readiness, dataset coverage, watermarks, runs, and byte usage."""
@@ -142,15 +188,9 @@ async def local_store_status(request: Request) -> dict[str, Any]:
     reader = _resolve_reader(request)
     service = getattr(request.app.state, "research", None)
     local_sync = getattr(service, "local_sync", None)
-    summary: dict[str, Any] | None = None
-    if (
-        not _legacy_store_initialized(store)
-        and reader is not None
-        and callable(getattr(reader, "unified_lake_status_summary", None))
-    ):
-        summary = await asyncio.to_thread(reader.unified_lake_status_summary)
-    if summary is None:
-        summary = await asyncio.to_thread(store.status_summary)
+    summary = copy.deepcopy(
+        await asyncio.to_thread(_compute_local_store_status_sync, store, reader)
+    )
     if local_sync is not None:
         summary["scheduler"] = local_sync.activity_witness()
     elif not isinstance(summary.get("scheduler"), dict):

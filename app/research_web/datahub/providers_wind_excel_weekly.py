@@ -391,7 +391,7 @@ class WindExcelWeeklyProvider:
         }
 
     def _calendar(self, client, market, start, contract):
-        from data_layer.adapters.wind.client import _EXCEL_OPERATION_LOCK
+        from .wind_client.client import _EXCEL_OPERATION_LOCK
 
         spec = self.source_contract["calendars"][market]
         if spec.get("calendar_source") == "exchange_calendar":
@@ -567,7 +567,7 @@ class WindExcelWeeklyProvider:
                 raise ProviderError("weekly_excel_historical_recheck_not_formal")
             exports = read_exports(self.run_root, self.manifest, self.source_contract, contract)
             if self.client_factory is None:
-                from data_layer.adapters.wind.client import WindExcelClient
+                from .wind_client.client import WindExcelClient
 
                 client = WindExcelClient(isolated_workbook=True, existing_app_only=True)
             else:
@@ -653,7 +653,7 @@ class WindExcelWeeklyProvider:
                             cursor = end + _DAY
                         options = f'Period=D;PriceAdj=U;Days=Trading;Fill=Blank;TradingCalendar={calendar["wind_calendar"]}'
                     for cursor, end in ranges:
-                        from data_layer.adapters.wind.client import (
+                        from .wind_client.client import (
                             _EXCEL_OPERATION_LOCK,
                             build_wsd_formula,
                         )

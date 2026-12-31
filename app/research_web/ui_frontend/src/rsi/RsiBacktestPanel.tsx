@@ -38,6 +38,45 @@ export interface BacktestPlanRequest {
   bind_pit_replay_receipt: boolean;
 }
 
+export interface CompareEtfRequest {
+  decision_id: string;
+  symbols: string[];
+  account_id: string;
+  initial_cash: number;
+  fee_bps: number;
+  slippage_bps: number;
+  fill_price_basis: 'open' | 'close';
+  include_dividends: boolean;
+}
+
+export interface CompareEtfItem {
+  symbol: string;
+  name: string;
+  listed_at: string | null;
+  eligible: boolean;
+  cumulative_return_pct: number | null;
+  cagr_pct: number | null;
+  max_drawdown_pct: number | null;
+  sharpe_zero_rf: number | null;
+  tracking_diff_pct: number | null;
+  total_fees: number | null;
+  total_dividends: number | null;
+  trade_count: number;
+  restricted_count: number;
+  gap_count: number;
+  error: string | null;
+}
+
+export interface CompareEtfResponse {
+  decision_id: string;
+  account_id: string;
+  initial_cash: number;
+  benchmark_return_pct: number | null;
+  theory_return_pct: number | null;
+  best_symbol: string | null;
+  items: CompareEtfItem[];
+}
+
 export interface BacktestLedger {
   cash?: number | null;
   positions?: Record<string, number>;
@@ -474,6 +513,65 @@ function resolveCurvePoints(
   return out;
 }
 
+export function buildDefaultCompareSymbols(
+  items: BacktestVehicleOption[],
+  currentSymbol: string,
+  maxDefault = 3,
+): string[] {
+  const limit = Math.max(1, Math.min(maxDefault, 5));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const trimmedCurrent = currentSymbol.trim();
+  if (trimmedCurrent && items.some((item) => item.symbol === trimmedCurrent)) {
+    out.push(trimmedCurrent);
+    seen.add(trimmedCurrent);
+  }
+  for (const item of items) {
+    if (out.length >= limit) break;
+    if (!item.symbol || seen.has(item.symbol)) continue;
+    seen.add(item.symbol);
+    out.push(item.symbol);
+  }
+  return out;
+}
+
+export function toggleCompareSymbol(
+  selected: string[],
+  targetSymbol: string,
+  maxCount = 5,
+): string[] {
+  const clean = targetSymbol.trim();
+  if (!clean) return selected;
+  if (selected.includes(clean)) {
+    return selected.filter((sym) => sym !== clean);
+  }
+  if (selected.length >= maxCount) return selected;
+  return [...selected, clean];
+}
+
+export function computeUnderwaterDrawdownSeries(rawVals: Array<number | null>): {
+  data: Array<number | null>;
+  worstPct: number | null;
+} {
+  const positiveCount = rawVals.filter((v): v is number => isFiniteNumber(v) && v > 0).length;
+  if (positiveCount < 2) {
+    return { data: [], worstPct: null };
+  }
+  let peak: number | null = null;
+  let worst = 0;
+  const data = rawVals.map((v) => {
+    if (!isFiniteNumber(v) || v <= 0) return null;
+    if (peak === null || v > peak) {
+      peak = v;
+    }
+    const dd = peak > 0 ? ((v - peak) / peak) * 100 : 0;
+    if (dd < worst) worst = dd;
+    const rounded = Number(dd.toFixed(2));
+    return Object.is(rounded, -0) ? 0 : rounded;
+  });
+  return { data, worstPct: Number(worst.toFixed(2)) };
+}
+
 export function buildBacktestEquityChartSpec(
   preview: BacktestPreview | null | undefined,
   initialCash: number | null,
@@ -542,11 +640,75 @@ export function buildBacktestEquityChartSpec(
 
   if (normalizedSeries.length === 0 && cashSeries.length === 0) return null;
 
+  // View 2: Relative Excess (account / index_nav + theory / index_nav, else account / vehicle_nav)
+  const indexPositiveCount = points.filter(
+    (pt) => isFiniteNumber(pt.index_nav) && pt.index_nav > 0,
+  ).length;
+  const relativeExcessSeries: ChartSeriesSpec[] = [];
+  const buildRatioSeries = (
+    name: string,
+    numKey: 'account_nav' | 'theory_nav',
+    denKey: 'index_nav' | 'vehicle_nav',
+    style: 'solid' | 'dashed',
+    isBenchmark = false,
+  ) => {
+    const ratios = points.map((pt) => {
+      const num = pt[numKey];
+      const den = pt[denKey];
+      if (!isFiniteNumber(num) || !isFiniteNumber(den) || num <= 0 || den <= 0) return null;
+      return Number((num / den).toFixed(4));
+    });
+    const finiteRatios = ratios.filter((v): v is number => isFiniteNumber(v));
+    if (finiteRatios.length < 2) return;
+    const lastRatio = finiteRatios[finiteRatios.length - 1];
+    relativeExcessSeries.push({
+      name,
+      data: ratios,
+      type: 'line',
+      style,
+      badge: formatSignedDelta((lastRatio - 1) * 100, 2, '%'),
+      ...(isBenchmark ? { is_benchmark: true } : {}),
+    });
+  };
+
+  if (indexPositiveCount >= 2) {
+    buildRatioSeries('个人账户 / 指数基准', 'account_nav', 'index_nav', 'solid');
+    buildRatioSeries('理论策略 / 指数基准', 'theory_nav', 'index_nav', 'dashed', true);
+  } else {
+    buildRatioSeries('个人账户 / ETF载体', 'account_nav', 'vehicle_nav', 'solid');
+  }
+
+  // View 3: Underwater Drawdown (% <= 0) for account vs index benchmark
+  const drawdownSeries: ChartSeriesSpec[] = [];
+  const acctDd = computeUnderwaterDrawdownSeries(points.map((pt) => pt.account_nav));
+  if (acctDd.data.length > 0) {
+    drawdownSeries.push({
+      name: '个人账户回撤',
+      data: acctDd.data,
+      type: 'line',
+      unit: '%',
+      style: 'solid',
+      ...(acctDd.worstPct !== null ? { badge: formatSignedDelta(acctDd.worstPct, 2, '%') } : {}),
+    });
+  }
+  const idxDd = computeUnderwaterDrawdownSeries(points.map((pt) => pt.index_nav));
+  if (idxDd.data.length > 0) {
+    drawdownSeries.push({
+      name: '指数基准回撤',
+      data: idxDd.data,
+      type: 'line',
+      unit: '%',
+      style: 'dashed',
+      is_benchmark: true,
+      ...(idxDd.worstPct !== null ? { badge: formatSignedDelta(idxDd.worstPct, 2, '%') } : {}),
+    });
+  }
+
   const views: ChartViewSpec[] = [];
   if (normalizedSeries.length > 0) {
     views.push({
       id: 'normalized',
-      label: '归一化净值（基准 = 1.00）',
+      label: '归一化净值',
       type: 'line',
       x_axis: { categories: dates },
       y_axis: { label: '归一化净值' },
@@ -554,13 +716,35 @@ export function buildBacktestEquityChartSpec(
       reference_lines: [{ value: 1, label: '基准 1.00', style: 'dashed' }],
     });
   }
+  if (relativeExcessSeries.length > 0) {
+    views.push({
+      id: 'relative_excess',
+      label: '相对超额',
+      type: 'line',
+      x_axis: { categories: dates },
+      y_axis: { label: '相对净值比' },
+      series: relativeExcessSeries,
+      reference_lines: [{ value: 1, label: '基准 1.00', style: 'dashed' }],
+    });
+  }
+  if (drawdownSeries.length > 0) {
+    views.push({
+      id: 'drawdown',
+      label: '回撤水下图',
+      type: 'line',
+      x_axis: { categories: dates },
+      y_axis: { label: '水下回撤', unit: '%' },
+      series: drawdownSeries,
+      reference_lines: [{ value: 0, label: '0% 水位', style: 'dashed' }],
+    });
+  }
   if (cashSeries.length > 0) {
     views.push({
       id: 'cash',
-      label: '账户资金（CNY）',
+      label: '账户净值 (CNY)',
       type: 'line',
       x_axis: { categories: dates },
-      y_axis: { label: '账户资金', unit: 'CNY' },
+      y_axis: { label: '账户净值', unit: 'CNY' },
       series: cashSeries,
       ...(baseCash !== null
         ? {
@@ -775,9 +959,16 @@ export function RsiBacktestPanel({
   const [planError, setPlanError] = useState('');
   const [dispatchError, setDispatchError] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(() => !latestPersistedBacktest);
+  const [paramsExpanded, setParamsExpanded] = useState<boolean>(false);
+
+  const [compareSymbols, setCompareSymbols] = useState<string[]>([]);
+  const [compareResult, setCompareResult] = useState<CompareEtfResponse | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const [compareError, setCompareError] = useState('');
 
   const vehicleAbortRef = useRef<AbortController | null>(null);
   const planAbortRef = useRef<AbortController | null>(null);
+  const compareAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!approvedDecisions.some((item) => item.id === decisionId)) {
@@ -822,13 +1013,82 @@ export function RsiBacktestPanel({
     return () => {
       vehicleAbortRef.current?.abort();
       planAbortRef.current?.abort();
+      compareAbortRef.current?.abort();
     };
   }, [loadVehicles]);
+
+  const compareCandidates = useMemo<BacktestVehicleOption[]>(() => {
+    const items = vehiclesData?.items ?? [];
+    if (items.length <= 5) return items;
+    const active = items.find((item) => item.symbol === symbol);
+    if (!active) return items.slice(0, 5);
+    const others = items.filter((item) => item.symbol !== active.symbol).slice(0, 4);
+    return [active, ...others];
+  }, [vehiclesData, symbol]);
+
+  useEffect(() => {
+    const items = vehiclesData?.items ?? [];
+    if (items.length === 0) return;
+    setCompareSymbols((prev) => {
+      const validPrev = prev.filter((sym) => items.some((item) => item.symbol === sym));
+      if (validPrev.length > 0) return validPrev;
+      return buildDefaultCompareSymbols(items, symbol || items[0]?.symbol || '');
+    });
+  }, [vehiclesData, symbol]);
 
   const selectedVehicle = useMemo(
     () => vehiclesData?.items.find((item) => item.symbol === symbol) ?? null,
     [vehiclesData, symbol],
   );
+
+  async function handleRunCompare() {
+    if (!decisionId || compareSymbols.length === 0 || comparing) return;
+    compareAbortRef.current?.abort();
+    const controller = new AbortController();
+    compareAbortRef.current = controller;
+    setCompareError('');
+    setComparing(true);
+    try {
+      const cashNum = Number(initialCash);
+      const feeNum = Number(feeBps);
+      const slipNum = Number(slippageBps);
+      if (!Number.isFinite(cashNum) || cashNum <= 0) {
+        setCompareError('初始本金必须为大于 0 的有限数值。');
+        return;
+      }
+      const body: CompareEtfRequest = {
+        decision_id: decisionId,
+        symbols: compareSymbols.slice(0, 5),
+        account_id: accountId.trim() || 'paper-etf',
+        initial_cash: cashNum,
+        fee_bps: Number.isFinite(feeNum) && feeNum >= 0 ? feeNum : 0,
+        slippage_bps: Number.isFinite(slipNum) && slipNum >= 0 ? slipNum : 0,
+        fill_price_basis: fillBasis,
+        include_dividends: includeDividends,
+      };
+      const result = await fetcher<CompareEtfResponse>(
+        `/${encodeURIComponent(draftId)}/rsi/backtest/compare`,
+        controller.signal,
+        body,
+        'POST',
+      );
+      if (controller.signal.aborted) return;
+      setCompareResult(result);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setCompareError(errorMessage(err, '多标的横向对比失败，请检查研究批准与 PIT 湖数据。'));
+    } finally {
+      if (!controller.signal.aborted) setComparing(false);
+    }
+  }
+
+  function handleSwitchCompareSymbol(targetSymbol: string) {
+    if (!targetSymbol || targetSymbol === symbol) return;
+    setSymbol(targetSymbol);
+    setPlan(null);
+    setPlanError('');
+    setDispatchError('');
+  }
 
   async function handleGeneratePlan() {
     if (!decisionId || !symbol || planning) return;
@@ -934,8 +1194,6 @@ export function RsiBacktestPanel({
     !vehiclesError &&
     vehiclesData !== null &&
     (!vehiclesData.pit_available || vehiclesData.items.length === 0);
-
-  const [paramsExpanded, setParamsExpanded] = useState<boolean>(false);
 
   const advancedDigest = `费率 ${feeBps || '0'} bps · 滑点 ${slippageBps || '0'} bps · ${
     fillBasis === 'close' ? '收盘价' : '开盘价'
@@ -1057,6 +1315,8 @@ export function RsiBacktestPanel({
                       onChange={(e) => {
                         setDecisionId(e.currentTarget.value);
                         setPlan(null);
+                        setCompareResult(null);
+                        setCompareError('');
                       }}
                       data-rsi-m5-decision=""
                     >
@@ -1522,6 +1782,156 @@ export function RsiBacktestPanel({
                   </tbody>
                 </table>
               </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {!loadingVehicles && vehiclesData?.pit_available && compareCandidates.length > 0 ? (
+        <div className="rsi-m5-compare-section" data-rsi-m5-compare="">
+          <div className="rsi-m5-compare-head">
+            <div className="rsi-m5m7-title-group">
+              <h3>多标的横向对比</h3>
+              {compareResult ? (
+                <span className="rsi-m5m7-subtitle rsi-num-inline">
+                  指数基准 {formatSignedDelta(compareResult.benchmark_return_pct, 2, '%')} · 理论策略{' '}
+                  {formatSignedDelta(compareResult.theory_return_pct, 2, '%')}
+                </span>
+              ) : (
+                <span className="rsi-m5m7-subtitle">
+                  同口径只读回放最多 5 只 PIT 湖 ETF（不改账本与草稿状态）
+                </span>
+              )}
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              pending={comparing}
+              disabled={!decisionId || compareSymbols.length === 0 || comparing || submitting}
+              onClick={() => void handleRunCompare()}
+              data-rsi-m5-compare-btn=""
+            >
+              {comparing ? '正在对比…' : '横向对比'}
+            </Button>
+          </div>
+
+          <div
+            className="rsi-m5-compare-toggles"
+            role="group"
+            aria-label="选择横向对比 ETF 标的"
+            data-rsi-m5-compare-toggles=""
+          >
+            {compareCandidates.map((item) => {
+              const isSelected = compareSymbols.includes(item.symbol);
+              const atCap = !isSelected && compareSymbols.length >= 5;
+              return (
+                <button
+                  key={item.symbol}
+                  type="button"
+                  className="rsi-m5-compare-toggle"
+                  aria-pressed={isSelected}
+                  data-selected={isSelected ? 'true' : undefined}
+                  data-rsi-m5-compare-toggle={item.symbol}
+                  disabled={comparing || atCap}
+                  onClick={() =>
+                    setCompareSymbols((prev) => toggleCompareSymbol(prev, item.symbol, 5))
+                  }
+                >
+                  <span className="rsi-num-inline">{item.symbol}</span>
+                  <span className="rsi-m5-compare-toggle-name">{item.name}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {compareError ? <StatusBanner tone="danger">{compareError}</StatusBanner> : null}
+
+          {compareResult ? (
+            <div className="rsi-m5m7-table-scroll">
+              <table className="rsi-m5m7-table" data-rsi-m5-compare-table="">
+                <thead>
+                  <tr>
+                    <th>ETF 标的</th>
+                    <th className="rsi-num">累计收益</th>
+                    <th className="rsi-num">年化 CAGR</th>
+                    <th className="rsi-num">最大回撤</th>
+                    <th className="rsi-num">夏普</th>
+                    <th className="rsi-num">跟踪偏差</th>
+                    <th className="rsi-num">交易 / 受限</th>
+                    <th>切换</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {compareResult.items.map((row) => {
+                    const isCurrent = row.symbol === symbol;
+                    const isBest = Boolean(
+                      compareResult.best_symbol && row.symbol === compareResult.best_symbol,
+                    );
+                    return (
+                      <tr
+                        key={row.symbol}
+                        data-rsi-compare-row={row.symbol}
+                        data-eligible={row.eligible ? 'true' : 'false'}
+                      >
+                        <td>
+                          <div className="rsi-m5-compare-symbol-cell">
+                            <span className="rsi-m5-compare-symbol rsi-num-inline">
+                              {row.symbol}
+                            </span>
+                            <span
+                              className="rsi-m5-compare-name rsi-ellipsis"
+                              data-tooltip={row.error ? `${row.name} · ${row.error}` : row.name}
+                            >
+                              {row.name}
+                            </span>
+                            {isBest ? (
+                              <span className="rsi-m5-compare-flag rsi-num-pos">最优</span>
+                            ) : null}
+                            {isCurrent ? (
+                              <span className="rsi-m5-compare-flag">当前</span>
+                            ) : null}
+                            {!row.eligible ? (
+                              <span
+                                className="rsi-m5-compare-flag rsi-num-warning"
+                                data-tooltip={row.error || '不可交易或缺少有效行情'}
+                              >
+                                不可用
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td className={`rsi-num ${deltaToneClass(row.cumulative_return_pct)}`}>
+                          {formatSignedDelta(row.cumulative_return_pct, 2, '%')}
+                        </td>
+                        <td className={`rsi-num ${deltaToneClass(row.cagr_pct)}`}>
+                          {formatSignedDelta(row.cagr_pct, 2, '%')}
+                        </td>
+                        <td className={`rsi-num ${deltaToneClass(row.max_drawdown_pct)}`}>
+                          {formatSignedDelta(row.max_drawdown_pct, 2, '%')}
+                        </td>
+                        <td className="rsi-num">{formatNumber(row.sharpe_zero_rf, 2)}</td>
+                        <td className={`rsi-num ${deltaToneClass(row.tracking_diff_pct)}`}>
+                          {formatSignedDelta(row.tracking_diff_pct, 2, '%')}
+                        </td>
+                        <td className="rsi-num">
+                          {`${row.trade_count} / ${row.restricted_count}`}
+                        </td>
+                        <td>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={!row.eligible || isCurrent || planning || submitting}
+                            data-rsi-m5-switch-symbol={row.symbol}
+                            onClick={() => handleSwitchCompareSymbol(row.symbol)}
+                          >
+                            {isCurrent ? '当前标的' : '切换该标的'}
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           ) : null}
         </div>

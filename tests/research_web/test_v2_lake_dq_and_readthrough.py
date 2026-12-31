@@ -2279,6 +2279,7 @@ def test_dim_assets_search_cache_speed_and_mtime_invalidation(
 def test_unified_lake_preview_table_whitelist_sqli_defense_and_routes(
     tmp_path: Path,
 ) -> None:
+    import json
     from types import SimpleNamespace
 
     from fastapi import FastAPI
@@ -2377,14 +2378,43 @@ def test_unified_lake_preview_table_whitelist_sqli_defense_and_routes(
         assert set(body.keys()) == {
             "dataset_id",
             "columns",
+            "column_types",
             "rows",
             "total_count",
             "sampled_count",
+            "parquet_synced_at",
         }
         assert body["dataset_id"] == "bars_daily_raw"
         assert body["total_count"] == 25
         assert body["sampled_count"] == 5
         assert len(body["rows"]) == 5
+        assert body["column_types"]["symbol"] == "text"
+        assert body["column_types"]["trade_date"] == "date"
+        assert body["column_types"]["close"] == "number"
+        assert body["parquet_synced_at"] is None
+
+        # When a Parquet manifest exists, parquet_synced_at is surfaced cleanly
+        (lake_root / "lake" / "parquet_export_manifest.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "exported_at": "2026-12-30T17:20:00+00:00",
+                    "tables": {
+                        "bars_daily_raw": {
+                            "layer": "bronze",
+                            "exported_at": "2026-12-30T17:20:00+00:00",
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        reader._get_metadata_cache().invalidate()
+        r_synced = client.get(
+            "/api/research/data/local-store/datasets/bars_daily_raw/preview?limit=3"
+        )
+        assert r_synced.status_code == 200
+        assert r_synced.json()["parquet_synced_at"] == "2026-12-30T17:20:00+00:00"
 
         r_clamp = client.get(
             "/api/research/data/local-store/datasets/bars_daily_raw/preview?limit=500"
@@ -2420,6 +2450,313 @@ def test_unified_lake_preview_table_whitelist_sqli_defense_and_routes(
             assert r_503.json()["error"]["code"] == "lake_unavailable"
         finally:
             missing_reader.close()
+    finally:
+        reader.close()
+
+
+# ---------------------------------------------------------------------------
+# Wave 3 Track C: Facade splits, Metadata TTL + Single-Flight, 0-byte WAL & DuckDB Accel
+# ---------------------------------------------------------------------------
+
+
+def test_wave3_facades_line_limits_exports_and_ingestors_monkeypatch_compat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.research_web.datahub.providers import Result
+    from app.research_web.local_store import ingestors as ingestors_mod
+    from app.research_web.local_store import unified_lake_reader as ulr_mod
+
+    repo_root = Path(__file__).resolve().parents[2]
+    ulr_lines = (
+        (repo_root / "app/research_web/local_store/unified_lake_reader.py")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
+    ing_lines = (
+        (repo_root / "app/research_web/local_store/ingestors.py")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
+    assert len(ulr_lines) < 1300
+    assert len(ing_lines) < 1300
+
+    for sym in (
+        "UnifiedLakeReaderMixin",
+        "LocalReadThroughPlan",
+        "MetadataTTLCache",
+        "sqlite_file_fingerprint",
+        "is_duckdb_available",
+        "_lake_dynamic_adjust_rows",
+        "_LAKE_SOURCE_TO_DATAHUB",
+        "apply_sqlite_perf_pragmas",
+    ):
+        assert hasattr(ulr_mod, sym)
+
+    for sym in (
+        "DATASET_REGISTRY",
+        "DATASET_SUPPORTED_SOURCES",
+        "IngestOutcome",
+        "get_dataset_spec",
+        "classify_failure",
+        "ingest_dataset",
+        "datahub_fetch",
+        "_check_source_readiness",
+        "MarketProvider",
+        "import_local_market_cache",
+        "import_zq_archive",
+    ):
+        assert hasattr(ingestors_mod, sym)
+
+    # Monkeypatching attributes on the `ingestors` facade must intercept calls inside `ingest_parts/*`
+    called_queries: list[str] = []
+
+    async def _fake_fetch(query: Any, **_kw: Any) -> Result:
+        called_queries.append(f"{query.capability}:{query.source}")
+        return Result(
+            rows=[{"date": "2026-12-30", "is_trading_day": True}],
+            raw=[b'{"ok":true}'],
+            source_url="fake://calendar",
+            status="complete",
+        )
+
+    monkeypatch.setattr(ingestors_mod, "_check_source_readiness", lambda _src, _conn=None: None)
+    monkeypatch.setattr(ingestors_mod, "datahub_fetch", _fake_fetch)
+
+    spec = ingestors_mod.get_dataset_spec("market_quotes_indices.trading_calendar")
+    outcome = asyncio.run(
+        ingestors_mod.ingest_dataset(
+            spec, source="akshare", start_date="2026-12-30", end_date="2026-12-30"
+        )
+    )
+    assert outcome.status == "succeeded"
+    assert len(outcome.records) == 1
+    assert called_queries == ["trading_calendar:akshare"]
+
+
+def test_wave3_metadata_ttl_cache_0byte_wal_and_single_flight_coalescing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from app.research_web.local_store.lake_reader.cache import (
+        MetadataTTLCache,
+        sqlite_file_fingerprint,
+    )
+    from app.research_web.local_store.lake_reader.duckdb_accel import fresh_parquet_source
+    from app.research_web.local_store.routes import router as local_store_router
+
+    lake_root = tmp_path / "lake_w3_cache"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+    # Checkpoint schema into main DB file so synthetic WAL mutation tests do not drop schema frames
+    with connect_research(db_path=db_path, readonly=False) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    # 1. 0-byte WAL lesson: bumping a 0-byte -wal mtime MUST NOT change fingerprint or stale Parquet
+    bronze_dir = lake_root / "lake" / "bronze"
+    bronze_dir.mkdir(parents=True, exist_ok=True)
+    pq_file = bronze_dir / "bars_daily_raw.parquet"
+    pq_file.write_bytes(b"PAR1")
+    db_mtime_ns = os.stat(db_path).st_mtime_ns
+    os.utime(pq_file, ns=(db_mtime_ns + 1_000_000, db_mtime_ns + 1_000_000))
+
+    wal_path = Path(f"{db_path}-wal")
+    wal_path.write_bytes(b"")
+    os.utime(wal_path, ns=(db_mtime_ns + 5_000_000_000, db_mtime_ns + 5_000_000_000))
+
+    fp_zero_wal = sqlite_file_fingerprint(db_path)
+    assert fp_zero_wal[3] == 0 and fp_zero_wal[4] == 0
+    assert fresh_parquet_source(db_path, "bars_daily_raw", layer="bronze") is not None
+
+    # Non-empty WAL with newer mtime MUST change fingerprint AND invalidate Parquet freshness
+    wal_path.write_bytes(b"non-empty-wal-frame")
+    os.utime(wal_path, ns=(db_mtime_ns + 9_000_000_000, db_mtime_ns + 9_000_000_000))
+    fp_live_wal = sqlite_file_fingerprint(db_path)
+    assert fp_live_wal[3] > 0 and fp_live_wal[4] == len(b"non-empty-wal-frame")
+    assert fp_live_wal != fp_zero_wal
+    assert fresh_parquet_source(db_path, "bars_daily_raw", layer="bronze") is None
+    wal_path.unlink()
+
+    # 2. Single-flight coalescing on MetadataTTLCache: 8 concurrent callers -> 1 compute pass
+    cache = MetadataTTLCache(default_ttl_seconds=10.0)
+    compute_calls = 0
+    compute_lock = threading.Lock()
+    started = threading.Event()
+    release = threading.Event()
+
+    def _slow_compute() -> dict[str, Any]:
+        nonlocal compute_calls
+        with compute_lock:
+            compute_calls += 1
+        started.set()
+        release.wait(timeout=2.0)
+        return {"ok": True, "calls": compute_calls, "nested": [1, 2, 3]}
+
+    results: list[dict[str, Any]] = []
+    errors: list[BaseException] = []
+
+    def _worker() -> None:
+        try:
+            res = cache.get_or_compute(("k", fp_zero_wal), _slow_compute, now_ts=100.0)
+            results.append(res)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    assert started.wait(timeout=2.0)
+    time.sleep(0.03)
+    release.set()
+    for t in threads:
+        t.join(timeout=5.0)
+
+    assert errors == []
+    assert compute_calls == 1
+    assert len(results) == 8
+    assert all(r["ok"] is True for r in results)
+    # Mutating a returned copy must not corrupt cached snapshot
+    results[0]["nested"].append(999)
+    cached_again = cache.get_or_compute(("k", fp_zero_wal), _slow_compute, now_ts=105.0)
+    assert cached_again["nested"] == [1, 2, 3]
+    assert compute_calls == 1
+
+    # 3. Single-flight + TTL coalescing on `/api/research/data/local-store/status`
+    now = [datetime(2026, 12, 30, 12, 0, 0, tzinfo=UTC)]
+    reader = LocalDataReader(
+        root=tmp_path / "unused_legacy",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+        clock=lambda: now[0],
+    )
+    status_sql_calls = 0
+    orig_get_ro = reader._get_lake_ro
+    barrier_started = threading.Event()
+    barrier_release = threading.Event()
+
+    def _slow_get_ro() -> Any:
+        nonlocal status_sql_calls
+        status_sql_calls += 1
+        barrier_started.set()
+        barrier_release.wait(timeout=2.0)
+        return orig_get_ro()
+
+    monkeypatch.setattr(reader, "_get_lake_ro", _slow_get_ro)
+    app = FastAPI()
+    app.include_router(local_store_router)
+    app.state.research = SimpleNamespace(local_reader=reader, local_sync=None)
+    client = TestClient(app)
+
+    http_bodies: list[dict[str, Any]] = []
+    http_errors: list[BaseException] = []
+
+    def _http_worker() -> None:
+        try:
+            resp = client.get("/api/research/data/local-store/status")
+            assert resp.status_code == 200
+            http_bodies.append(resp.json())
+        except BaseException as exc:  # noqa: BLE001
+            http_errors.append(exc)
+
+    try:
+        http_threads = [threading.Thread(target=_http_worker) for _ in range(6)]
+        for t in http_threads:
+            t.start()
+        assert barrier_started.wait(timeout=2.0)
+        time.sleep(0.03)
+        barrier_release.set()
+        for t in http_threads:
+            t.join(timeout=5.0)
+
+        assert http_errors == []
+        assert len(http_bodies) == 6
+        assert status_sql_calls == 1  # All 6 concurrent HTTP requests coalesced into 1 pass!
+
+        # Another call within 10s TTL hits cache with 0 SQLite calls
+        now[0] = datetime(2026, 12, 30, 12, 0, 5, tzinfo=UTC)
+        r_hit = client.get("/api/research/data/local-store/status")
+        assert r_hit.status_code == 200
+        assert status_sql_calls == 1
+
+        # After TTL expires (>10s), recomputes once
+        now[0] = datetime(2026, 12, 30, 12, 0, 15, tzinfo=UTC)
+        r_exp = client.get("/api/research/data/local-store/status")
+        assert r_exp.status_code == 200
+        assert status_sql_calls == 2
+    finally:
+        reader.close()
+
+
+def test_wave3_valuation_cross_section_and_sqlite_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.research_web.local_store.lake_reader import duckdb_accel
+
+    lake_root = tmp_path / "lake_val_xsec"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+
+    rows = [
+        # 600519.SH: PE rises from 20 -> 25 -> 30 (latest 30 => 100% hist pct)
+        ("600519.SH", "2026-12-01", "stock", 1500.0, 20.0, 6.0, 10.0),
+        ("600519.SH", "2026-12-02", "stock", 1520.0, 25.0, 6.5, 10.5),
+        ("600519.SH", "2026-12-03", "stock", 1550.0, 30.0, 7.0, 11.0),
+        # 000001.SZ: PE falls from 8 -> 6 -> 5 (latest 5 => 33.33% hist pct, lowest xsec)
+        ("000001.SZ", "2026-12-01", "stock", 12.0, 8.0, 0.8, 1.5),
+        ("000001.SZ", "2026-12-02", "stock", 11.5, 6.0, 0.7, 1.4),
+        ("000001.SZ", "2026-12-03", "stock", 11.0, 5.0, 0.6, 1.3),
+        # 300750.SZ: middle PE=18
+        ("300750.SZ", "2026-12-01", "stock", 200.0, 16.0, 4.0, 3.0),
+        ("300750.SZ", "2026-12-02", "stock", 205.0, 17.0, 4.1, 3.1),
+        ("300750.SZ", "2026-12-03", "stock", 210.0, 18.0, 4.2, 3.2),
+    ]
+    with connect_research(db_path=db_path, readonly=False) as conn:
+        conn.executemany(
+            """
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, pe_ttm, pb_mrq, ps_ttm,
+             available_at, pit_basis, source)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'vendor_native', 'baostock')
+            """,
+            [(s, d, t, c, c, c, c, pe, pb, ps, d) for s, d, t, c, pe, pb, ps in rows],
+        )
+
+    monkeypatch.setattr(duckdb_accel, "_import_duckdb", lambda: None)
+    reader = LocalDataReader(
+        root=tmp_path / "unused_legacy",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+    )
+    try:
+        xsec = reader.query_valuation_cross_section(
+            symbols=["600519.SH", "000001.SZ", "300750.SZ"],
+            as_of="2026-12-03",
+            lookback_bars=100,
+        )
+        assert set(xsec.keys()) == {"600519.SH", "000001.SZ", "300750.SZ"}
+        assert xsec["600519.SH"]["engine"] == "sqlite_fallback"
+        assert xsec["600519.SH"]["pe_ttm"] == pytest.approx(30.0)
+        assert xsec["600519.SH"]["pe_ttm_hist_pct"] == pytest.approx(100.0)
+        assert xsec["600519.SH"]["pe_ttm_xsec_pct"] == pytest.approx(100.0)
+        assert xsec["300750.SZ"]["pe_ttm_xsec_pct"] == pytest.approx(50.0)
+        assert xsec["000001.SZ"]["pe_ttm_xsec_pct"] == pytest.approx(0.0)
+        assert xsec["000001.SZ"]["pe_ttm_hist_pct"] == pytest.approx(33.33, abs=0.02)
+
+        # Strict PIT as_of excludes 2026-12-03
+        xsec_pit = reader.query_valuation_cross_section(
+            symbols=["600519.SH"],
+            as_of="2026-12-02",
+        )
+        assert xsec_pit["600519.SH"]["latest_date"] == "2026-12-02"
+        assert xsec_pit["600519.SH"]["pe_ttm"] == pytest.approx(25.0)
+        assert xsec_pit["600519.SH"]["obs_count"] == 2
     finally:
         reader.close()
 

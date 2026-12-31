@@ -15,15 +15,15 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from core.observability import get_logger
-from data_layer.crawlers.zq.zhiqiu.exceptions import ZhiQiuError
-from data_layer.crawlers.zq.zhiqiu.pool import (
-    ZhiQiuAccountPool,
-    default_client_factory,
-)
 
 from .connections import CredentialStoreError
 from .contracts import BusinessQuery
 from .providers import MAX_QUERY_BYTES, ProviderError, Result
+from .zhiqiu_client.exceptions import ZhiQiuError
+from .zhiqiu_client.pool import (
+    ZhiQiuAccountPool,
+    default_client_factory,
+)
 
 log = get_logger(__name__)
 

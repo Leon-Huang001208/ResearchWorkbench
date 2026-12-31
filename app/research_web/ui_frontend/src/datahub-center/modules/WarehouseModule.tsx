@@ -4,12 +4,16 @@ import { ShellIcon } from '../../icons';
 import { formatBytesCompact } from '../model';
 import type { LocalStoreStatusData, WarehouseStatusData } from '../types';
 
+export type PreviewColumnType = 'number' | 'date' | 'text';
+
 export interface WarehouseDatasetPreviewData {
   dataset_id: string;
   columns: string[];
   rows: Record<string, unknown>[];
   total_count: number;
   sampled_count: number;
+  column_types?: Record<string, PreviewColumnType | string>;
+  parquet_synced_at?: string | null;
 }
 
 export interface WarehouseModuleProps {
@@ -19,6 +23,91 @@ export interface WarehouseModuleProps {
 }
 
 const PREVIEW_ROW_LIMIT = 10;
+const DATE_VALUE_RE =
+  /^\d{4}[-/]\d{2}[-/]\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+const COMPACT_DATE_RE = /^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/;
+const DATE_COL_HINT_RE = /(?:date|time|day|period|month|quarter|year|_at$|_ts$|_dt$)/i;
+
+function normalizePreviewColumnType(raw: unknown): PreviewColumnType | null {
+  if (typeof raw !== 'string') return null;
+  const low = raw.trim().toLowerCase();
+  if (low === 'number' || low === 'numeric' || low === 'int' || low === 'integer' || low === 'float' || low === 'real' || low === 'double' || low === 'decimal') {
+    return 'number';
+  }
+  if (low === 'date' || low === 'datetime' || low === 'timestamp' || low === 'time') {
+    return 'date';
+  }
+  if (low === 'text' || low === 'string' || low === 'varchar' || low === 'char' || low === 'bool' || low === 'boolean') {
+    return 'text';
+  }
+  return null;
+}
+
+export function inferPreviewColumnType(
+  col: string,
+  rows: Record<string, unknown>[],
+  declaredTypes?: Record<string, string>,
+): PreviewColumnType {
+  const declared = normalizePreviewColumnType(declaredTypes?.[col]);
+  if (declared) return declared;
+  let seen = 0;
+  let allNum = true;
+  let allDate = true;
+  const dateColHint = DATE_COL_HINT_RE.test(col);
+  for (const row of rows) {
+    const val = row?.[col];
+    if (val === null || val === undefined || val === '') continue;
+    seen += 1;
+    if (typeof val === 'number') {
+      if (!Number.isFinite(val)) allNum = false;
+      const str = String(val);
+      if (!(dateColHint && COMPACT_DATE_RE.test(str))) allDate = false;
+    } else if (typeof val === 'string') {
+      allNum = false;
+      const trimmed = val.trim();
+      const isDateStr = DATE_VALUE_RE.test(trimmed) || (dateColHint && COMPACT_DATE_RE.test(trimmed));
+      if (!isDateStr) allDate = false;
+    } else {
+      allNum = false;
+      allDate = false;
+    }
+    if (!allNum && !allDate) break;
+  }
+  if (seen === 0) return 'text';
+  if (allDate && (!allNum || dateColHint)) return 'date';
+  if (allNum) return 'number';
+  return 'text';
+}
+
+function sanitizeTsvCell(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  const raw =
+    typeof val === 'object'
+      ? (() => {
+          try {
+            return JSON.stringify(val);
+          } catch {
+            return String(val);
+          }
+        })()
+      : String(val);
+  return raw.replace(/[\t\r\n]+/g, ' ');
+}
+
+export function buildPreviewTsv(columns: string[], rows: Record<string, unknown>[]): string {
+  const header = columns.map((c) => sanitizeTsvCell(c)).join('\t');
+  const body = rows.map((row) => columns.map((col) => sanitizeTsvCell(row?.[col])).join('\t'));
+  return [header, ...body].join('\n');
+}
+
+function formatFreshnessStamp(iso: string): string {
+  const trimmed = iso.trim();
+  if (!trimmed) return '--';
+  const match = /^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/.exec(trimmed);
+  if (match) return `${match[1]} ${match[2]}`;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  return trimmed.slice(0, 19);
+}
 
 function formatPreviewCellValue(val: unknown): { text: string; isNum: boolean } {
   if (val === null || val === undefined || val === '') {
@@ -39,17 +128,6 @@ function formatPreviewCellValue(val: unknown): { text: string; isNum: boolean } 
     }
   }
   return { text: String(val), isNum: false };
-}
-
-function isPreviewColumnNumeric(col: string, rows: Record<string, unknown>[]): boolean {
-  let seen = 0;
-  for (const row of rows) {
-    const val = row?.[col];
-    if (val === null || val === undefined || val === '') continue;
-    seen += 1;
-    if (typeof val !== 'number') return false;
-  }
-  return seen > 0;
 }
 
 const COMPACT_CATEGORY_LABELS: Record<string, string> = {
@@ -119,7 +197,17 @@ function WarehouseModuleImpl({ warehouse, localStore, fetcher }: WarehouseModule
   const [previewData, setPreviewData] = useState<WarehouseDatasetPreviewData | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [copiedTsv, setCopiedTsv] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const resetCopiedTsv = useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopiedTsv(false);
+  }, []);
 
   const loadPreview = useCallback(
     async (datasetId: string) => {
@@ -174,12 +262,24 @@ function WarehouseModuleImpl({ warehouse, localStore, fetcher }: WarehouseModule
           : [];
         const totalCount = typeof body?.total_count === 'number' ? body.total_count : rows.length;
         const sampledCount = typeof body?.sampled_count === 'number' ? body.sampled_count : rows.length;
+        const rawColTypes =
+          body && typeof body.column_types === 'object' && body.column_types && !Array.isArray(body.column_types)
+            ? (body.column_types as Record<string, string>)
+            : undefined;
+        const parquetSyncedAt =
+          body && 'parquet_synced_at' in body
+            ? (typeof body.parquet_synced_at === 'string' && body.parquet_synced_at.trim()
+                ? body.parquet_synced_at.trim()
+                : null)
+            : undefined;
         setPreviewData({
           dataset_id: typeof body?.dataset_id === 'string' ? body.dataset_id : datasetId,
           columns,
           rows,
           total_count: totalCount,
           sampled_count: sampledCount,
+          column_types: rawColTypes,
+          parquet_synced_at: parquetSyncedAt,
         });
       } catch (err) {
         if (controller?.signal.aborted) return;
@@ -198,11 +298,16 @@ function WarehouseModuleImpl({ warehouse, localStore, fetcher }: WarehouseModule
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     };
   }, []);
 
   const handleToggleDatasetPreview = useCallback(
     (datasetId: string) => {
+      resetCopiedTsv();
       if (selectedDatasetId === datasetId) {
         abortRef.current?.abort();
         setSelectedDatasetId(null);
@@ -215,20 +320,59 @@ function WarehouseModuleImpl({ warehouse, localStore, fetcher }: WarehouseModule
       setPreviewData(null);
       void loadPreview(datasetId);
     },
-    [loadPreview, selectedDatasetId],
+    [loadPreview, resetCopiedTsv, selectedDatasetId],
   );
 
   const handleClosePreview = useCallback(() => {
+    resetCopiedTsv();
     abortRef.current?.abort();
     setSelectedDatasetId(null);
     setPreviewData(null);
     setPreviewError(null);
     setPreviewLoading(false);
-  }, []);
+  }, [resetCopiedTsv]);
+
+  const handleCopyPreviewTsv = useCallback(async () => {
+    if (!previewData || previewData.columns.length === 0 || previewData.rows.length === 0) return;
+    const tsv = buildPreviewTsv(previewData.columns, previewData.rows);
+    let ok = false;
+    try {
+      const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+      if (clipboard && typeof clipboard.writeText === 'function') {
+        await clipboard.writeText(tsv);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = tsv;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body?.appendChild?.(ta);
+        ta.select?.();
+        ok = typeof document.execCommand === 'function' ? Boolean(document.execCommand('copy')) : false;
+        ta.remove?.();
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+      setCopiedTsv(true);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedTsv(false);
+        copyTimerRef.current = null;
+      }, 1600);
+    }
+  }, [previewData]);
 
   const watermarkMap = new Map<
     string,
-    { count: number; hasWildcard: boolean; start: string; end: string; status: string }
+    { count: number; hasWildcard: boolean; start: string; end: string; status: string; lastSyncedAt: string | null }
   >();
   for (const wm of watermarks) {
     const prev = watermarkMap.get(wm.dataset_id);
@@ -252,8 +396,41 @@ function WarehouseModuleImpl({ warehouse, localStore, fetcher }: WarehouseModule
           : wm.coverage_end || wm.watermark_date || prev.end
         : wm.coverage_end || wm.watermark_date || prev?.end || '--';
     const status = wm.last_status === 'failed' ? 'failed' : prev?.status === 'failed' ? 'failed' : wm.last_status;
-    watermarkMap.set(wm.dataset_id, { count, hasWildcard, start, end, status });
+    const candidateSynced = wm.last_success_at || wm.updated_at || null;
+    const lastSyncedAt =
+      prev?.lastSyncedAt && candidateSynced
+        ? prev.lastSyncedAt > candidateSynced
+          ? prev.lastSyncedAt
+          : candidateSynced
+        : candidateSynced || prev?.lastSyncedAt || null;
+    watermarkMap.set(wm.dataset_id, { count, hasWildcard, start, end, status, lastSyncedAt });
   }
+
+  const selectedWatermark = selectedDatasetId ? watermarkMap.get(selectedDatasetId) : undefined;
+  const fallbackParquetAt =
+    (localStore as { parquet_synced_at?: string | null } | null)?.parquet_synced_at ??
+    (warehouse as { parquet_synced_at?: string | null } | null)?.parquet_synced_at ??
+    undefined;
+  const effectiveParquetSyncedAt =
+    previewData && previewData.parquet_synced_at !== undefined
+      ? previewData.parquet_synced_at
+      : fallbackParquetAt !== undefined
+        ? fallbackParquetAt
+        : selectedWatermark?.lastSyncedAt ?? null;
+  const parquetFreshnessLabel =
+    previewData && previewData.parquet_synced_at === null
+      ? 'Parquet · 未镜像'
+      : effectiveParquetSyncedAt
+        ? `Parquet · ${formatFreshnessStamp(effectiveParquetSyncedAt)}`
+        : isUnifiedLake
+          ? 'Parquet · 待同步'
+          : null;
+  const parquetFreshnessTooltip =
+    previewData && previewData.parquet_synced_at === null
+      ? '该数据集当前尚未生成 Parquet 镜像'
+      : effectiveParquetSyncedAt
+        ? `Parquet / 仓内最近同步时间：${effectiveParquetSyncedAt}`
+        : '暂未检测到 Parquet 镜像时间戳';
 
   return (
     <div className="rwb-dhc-section" data-datahub-module="warehouse">
@@ -568,8 +745,31 @@ function WarehouseModuleImpl({ warehouse, localStore, fetcher }: WarehouseModule
                     抽样 {previewData.sampled_count} / 总计 {previewData.total_count.toLocaleString()} 行
                   </span>
                 ) : null}
+                {parquetFreshnessLabel ? (
+                  <span
+                    className={`rwb-dhc-wh-freshness-pill${effectiveParquetSyncedAt ? ' is-synced' : ''}`}
+                    data-warehouse-parquet-freshness=""
+                    data-parquet-synced-at={effectiveParquetSyncedAt || ''}
+                    data-tooltip={parquetFreshnessTooltip}
+                  >
+                    {parquetFreshnessLabel}
+                  </span>
+                ) : null}
               </div>
               <div className="rwb-dhc-wh-preview-actions">
+                {previewData && previewData.rows.length > 0 && previewData.columns.length > 0 ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={`rwb-dhc-wh-copy-btn${copiedTsv ? ' is-copied' : ''}`}
+                    data-warehouse-preview-copy=""
+                    data-copied={copiedTsv ? 'true' : 'false'}
+                    onClick={() => void handleCopyPreviewTsv()}
+                  >
+                    <ShellIcon name={copiedTsv ? 'check' : 'copy'} />
+                    <span>{copiedTsv ? '已复制' : '复制 TSV'}</span>
+                  </Button>
+                ) : null}
                 <Button
                   variant="ghost"
                   size="sm"
@@ -601,15 +801,21 @@ function WarehouseModuleImpl({ warehouse, localStore, fetcher }: WarehouseModule
                   <thead>
                     <tr>
                       {previewData.columns.map((col) => {
-                        const isNumCol = isPreviewColumnNumeric(col, previewData.rows);
+                        const colType = inferPreviewColumnType(col, previewData.rows, previewData.column_types);
+                        const isNumCol = colType === 'number';
                         return (
                           <th
                             key={col}
                             scope="col"
                             className={isNumCol ? 'is-num' : undefined}
-                            data-tooltip={col}
+                            data-warehouse-col={col}
+                            data-warehouse-col-type={colType}
+                            data-tooltip={`${col} (${colType})`}
                           >
-                            {col}
+                            <span className={`rwb-dhc-wh-th-inner${isNumCol ? ' is-num' : ''}`}>
+                              <span className="rwb-dhc-ellipsis">{col}</span>
+                              <span className={`rwb-dhc-wh-col-type is-${colType}`}>{colType}</span>
+                            </span>
                           </th>
                         );
                       })}

@@ -48,6 +48,7 @@ ALL_GF_8_FIELDS = (
     "mfi_14",
 )
 ALL_GF_9_FIELDS = (*ALL_GF_8_FIELDS, "index_return")
+ALL_GF_12_FIELDS = (*ALL_GF_9_FIELDS, "rsi_14", "macd_hist", "ma_spread")
 
 
 def _periods(start_year: int, start_month: int, count: int) -> list[str]:
@@ -897,11 +898,11 @@ def test_ingest_workdisk_gf_full_offline_fixture_all_9_fields_mfi_and_provenance
         "volatility",
         "price_volume",
     }
-    assert set(dry_report["fields"]) == set(ALL_GF_9_FIELDS)
+    assert set(dry_report["fields"]) == set(ALL_GF_12_FIELDS)
     assert dry_report["fields"]["mfi_14"]["end_month"] == "2024-12"  # incomplete 2025-01 skipped!
     assert not (store_root / "rsi_monthly_facts.sqlite3").exists()
 
-    # 2. Real ingest writes all 9 fields cleanly and leaves source CSVs 100% unmodified.
+    # 2. Real ingest writes all 12 fields cleanly and leaves source CSVs 100% unmodified.
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         rc = rsi_monthly_ingest.main(
@@ -917,7 +918,7 @@ def test_ingest_workdisk_gf_full_offline_fixture_all_9_fields_mfi_and_provenance
     assert rc == 0
     report = json.loads(buf.getvalue())
     assert report["ok"] is True
-    assert set(report["ingested_fields"]) == set(ALL_GF_9_FIELDS)
+    assert set(report["ingested_fields"]) == set(ALL_GF_12_FIELDS)
     assert (
         hashlib.sha256((src_dir / "csi_dividend_monthly.csv").read_bytes()).hexdigest()
         == monthly_before

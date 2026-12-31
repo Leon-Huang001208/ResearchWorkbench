@@ -1862,6 +1862,330 @@ async def test_phase2_and_global_indices_use_provider_http_retry_and_sanitize() 
 
 
 @pytest.mark.asyncio
+async def test_provider_http_pool_streaming_and_sync_httpx_helpers() -> None:
+    import asyncio
+
+    from app.research_web.datahub.provider_http import (
+        RetryPolicy,
+        SharedAsyncClientPool,
+        TimeoutBudget,
+        acquire_async_client,
+        async_stream_bytes_with_retry,
+        close_shared_async_clients,
+        get_shared_async_client,
+        log_provider_http_failure,
+        sync_httpx_bytes_with_retry,
+    )
+    from app.research_web.datahub.providers import ProviderError
+
+    # 1. SharedAsyncClientPool reuses per-loop clients, isolates custom transports, and closes cleanly
+    c1 = get_shared_async_client("wave3_test_pool")
+    c2 = get_shared_async_client("wave3_test_pool")
+    assert c1 is c2
+    assert not c1.is_closed
+
+    async with acquire_async_client(
+        "wave3_test_pool",
+        transport=httpx.MockTransport(lambda _req: httpx.Response(200, text="ok")),
+    ) as isolated:
+        assert isolated is not c1
+        resp = await isolated.get("https://example.test/ping")
+        assert resp.text == "ok"
+    assert isolated.is_closed
+    assert not c1.is_closed
+
+    closed_count = await close_shared_async_clients()
+    assert closed_count >= 1
+    assert c1.is_closed
+
+    # Isolated loop test: a new pool on another event loop never collides with a closed loop
+    pool = SharedAsyncClientPool()
+
+    def _run_on_fresh_loop() -> bool:
+        async def _inner() -> bool:
+            client = pool.get("loop_iso")
+            assert not client.is_closed
+            closed = await pool.aclose_current_loop()
+            return closed == 1 and client.is_closed
+
+        return asyncio.run(_inner())
+
+    assert await asyncio.to_thread(_run_on_fresh_loop)
+
+    # 2. async_stream_bytes_with_retry retries 503 and enforces max_bytes & redirect denial
+    stream_calls = 0
+
+    def stream_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal stream_calls
+        stream_calls += 1
+        if stream_calls == 1:
+            return httpx.Response(503, text="busy")
+        return httpx.Response(
+            200, content=b'{"ok":true}', headers={"Content-Type": "application/json"}
+        )
+
+    async with acquire_async_client(
+        "wave3_stream",
+        transport=httpx.MockTransport(stream_handler),
+    ) as client:
+        raw, headers, encoding = await async_stream_bytes_with_retry(
+            client,
+            "GET",
+            "https://example.test/stream",
+            policy=RetryPolicy(max_attempts=2, base_delay=0.0),
+            budget=TimeoutBudget(5.0),
+            max_bytes=128,
+            provider="wave3_test",
+        )
+        assert raw == b'{"ok":true}'
+        assert headers["content-type"] == "application/json"
+        assert encoding
+        assert stream_calls == 2
+
+    async with acquire_async_client(
+        "wave3_limit",
+        transport=httpx.MockTransport(lambda _req: httpx.Response(200, content=b"x" * 64)),
+    ) as client:
+        with pytest.raises(ProviderError, match="response_size_limit"):
+            await async_stream_bytes_with_retry(
+                client,
+                "GET",
+                "https://example.test/big",
+                policy=RetryPolicy(max_attempts=1),
+                max_bytes=16,
+                provider="wave3_test",
+            )
+
+    # 3. sync_httpx_bytes_with_retry retries transient 503 and denies 302 redirect
+    sync_calls = 0
+
+    def sync_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal sync_calls
+        sync_calls += 1
+        if sync_calls == 1:
+            return httpx.Response(503, text="retry")
+        return httpx.Response(200, content=b"hello")
+
+    raw_sync, _, _ = sync_httpx_bytes_with_retry(
+        "GET",
+        "https://example.test/sync",
+        transport=httpx.MockTransport(sync_handler),
+        policy=RetryPolicy(max_attempts=2, base_delay=0.0),
+        budget=TimeoutBudget(5.0),
+        max_bytes=64,
+        provider="wave3_sync",
+    )
+    assert raw_sync == b"hello"
+    assert sync_calls == 2
+
+    with pytest.raises(ProviderError, match="redirect_denied"):
+        sync_httpx_bytes_with_retry(
+            "GET",
+            "https://example.test/redir",
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(302, headers={"Location": "https://evil.test/"})
+            ),
+            policy=RetryPolicy(max_attempts=1),
+            provider="wave3_sync",
+        )
+
+    # 4. log_provider_http_failure emits structured provider + duration_ms + sanitized error_code
+    logged: list[tuple[str, dict]] = []
+
+    class _FakeLog:
+        def warning(self, event: str, **kwargs) -> None:
+            logged.append((event, kwargs))
+
+    sanitized = log_provider_http_failure(
+        _FakeLog(),
+        "test_http_failure",
+        provider="demo_provider",
+        exc=httpx.ConnectError("Bearer super_secret_token_999 failed"),
+        started_at=0.0,
+    )
+    assert str(sanitized) == "vendor_unreachable"
+    assert len(logged) == 1
+    ev, fields = logged[0]
+    assert ev == "test_http_failure"
+    assert fields["provider"] == "demo_provider"
+    assert fields["error_code"] == "vendor_unreachable"
+    assert isinstance(fields["duration_ms"], float)
+    assert "super_secret_token_999" not in json.dumps(fields)
+
+
+@pytest.mark.asyncio
+async def test_wave3_top5_providers_retry_sanitize_and_bridge_protocol_wiring(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import patch
+
+    from app.research_web.datahub import (
+        bridge_client,
+        bridge_protocol,
+        providers_akshare,
+        providers_external,
+        providers_gsdatabase,
+        providers_market,
+    )
+    from app.research_web.datahub.contracts import BusinessQuery
+    from app.research_web.datahub.providers import ProviderError
+
+    # 1. providers_akshare: _direct_connection strips proxy env and restores it; _fetch_probe_payload retries 503
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:7890")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+    with providers_akshare._direct_connection():
+        assert "HTTP_PROXY" not in os.environ
+        assert "HTTPS_PROXY" not in os.environ
+        assert os.environ.get("NO_PROXY") == "*"
+    assert os.environ["HTTP_PROXY"] == "http://127.0.0.1:7890"
+
+    ak_probe_calls = 0
+
+    def ak_probe_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal ak_probe_calls
+        ak_probe_calls += 1
+        if ak_probe_calls == 1:
+            return httpx.Response(503, text="busy")
+        return httpx.Response(200, content=b'var datelist="abc";var KLC_TD_SH=datelist;')
+
+    probe_bytes = await providers_akshare._fetch_probe_payload(
+        transport=httpx.MockTransport(ak_probe_handler)
+    )
+    assert ak_probe_calls == 2
+    assert probe_bytes.startswith(b'var datelist="')
+
+    # 2. providers_external: retries transient 503 on GET while preserving http_403 & redirect_denied
+    ext_calls = 0
+
+    def ext_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal ext_calls
+        ext_calls += 1
+        if ext_calls == 1:
+            return httpx.Response(503, text="temporary")
+        return httpx.Response(
+            200,
+            text="observation_date,DFF\n2026-12-18,4.33\n",
+            headers={"Content-Type": "text/csv"},
+        )
+
+    ext_res = await providers_external.fetch(
+        BusinessQuery(
+            capability="external_data",
+            source="ext_fred",
+            parameters={"dataset": "series", "arguments_json": '{"params": {"series": "DFF"}}'},
+        ),
+        transport=httpx.MockTransport(ext_handler),
+    )
+    assert ext_calls == 2
+    assert ext_res.status == "snapshot"
+    assert ext_res.rows[0]["DFF"] == "4.33"
+
+    # 3. providers_market: retries transient 503 via provider_http
+    mkt_calls = 0
+
+    def mkt_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal mkt_calls
+        mkt_calls += 1
+        if mkt_calls == 1:
+            return httpx.Response(503, text="busy")
+        return httpx.Response(200, content=b'var datelist="ok";var KLC_TD_SH=datelist;')
+
+    async with providers_market.MarketProvider(
+        transport=httpx.MockTransport(mkt_handler)
+    ) as market_provider:
+        reader = providers_market._Reader(market_provider._client, market_provider._semaphore)
+        raw_cal = await reader.raw(providers_market.CALENDAR_URL)
+        assert mkt_calls == 2
+        assert b"datelist" in raw_cal
+
+    # 4. providers_gsdatabase: strips proxy env (trust_env=False) and retries transient 503
+    providers_gsdatabase.clear_token_cache()
+    monkeypatch.setenv("GSDATABASE_TOKEN", "synthetic-static-token")
+    gs_calls = 0
+
+    def gs_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal gs_calls
+        gs_calls += 1
+        if gs_calls == 1:
+            return httpx.Response(503, text="upstream busy")
+        return httpx.Response(
+            200, json={"modules": [{"module_key": "six_cycle", "title": "六周期"}]}
+        )
+
+    gs_res = await providers_gsdatabase.fetch(
+        BusinessQuery(
+            capability="quant_factor_data",
+            source="gsdatabase",
+            parameters={"dataset": "gs_macro", "view": "modules"},
+        ),
+        transport=httpx.MockTransport(gs_handler),
+    )
+    assert gs_calls == 2
+    assert gs_res.status == "complete"
+    assert gs_res.rows[0]["module_key"] == "six_cycle"
+
+    # 5. bridge_client wired to bridge_protocol: rejects non-loopback & sends canonical protocol envelope
+    key_file = tmp_path / "gw.key"
+    key_file.write_text("k" * 40, encoding="ascii")
+    os.chmod(key_file, 0o600)
+    monkeypatch.setenv("RWB_TENANT_GATEWAY_KEY_FILE", str(key_file))
+    monkeypatch.setenv("RWB_TENANT_USER", "user-wave3")
+    monkeypatch.setenv("RWB_DATA_BRIDGE_HOST", "localhost")
+    monkeypatch.setenv("RWB_DATA_BRIDGE_URL", "http://127.0.0.1:8089/unexpected-path")
+    assert bridge_client.bridge_configured() is False
+
+    monkeypatch.setenv("RWB_DATA_BRIDGE_URL", "http://127.0.0.1:8089")
+    assert bridge_client.bridge_configured() is True
+
+    captured_envelopes: list[dict] = []
+
+    def bridge_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/server/internal/data-bridge/query":
+            body = json.loads(request.content)
+            captured_envelopes.append(body)
+            if body["query"]["source"] == "cls":
+                return httpx.Response(
+                    502,
+                    json={"error": {"code": "raw secret leak / invalid!"}},
+                )
+            return httpx.Response(
+                200,
+                json=bridge_protocol.build_result_envelope(
+                    rows=[{"symbol": "600519.SH", "close": 1500.0}],
+                    provider_id="akshare",
+                ),
+            )
+        return httpx.Response(404)
+
+    real_async_client = httpx.AsyncClient
+
+    def _patched_bridge_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(bridge_handler)
+        return real_async_client(*args, **kwargs)
+
+    with patch(
+        "app.research_web.datahub.bridge_client.httpx.AsyncClient",
+        side_effect=_patched_bridge_client,
+    ):
+        res = await bridge_client.bridge_execute(
+            BusinessQuery(
+                capability="market_bars", source="akshare", parameters={"asset": "600519.SH"}
+            )
+        )
+        assert res.status == "complete"
+        assert res.metadata["via_local_data_bridge"] is True
+        assert captured_envelopes[0]["protocol"] == bridge_protocol.BRIDGE_PROTOCOL_VERSION
+
+        with pytest.raises(ProviderError) as err:
+            await bridge_client.bridge_execute(
+                BusinessQuery(capability="search_news", source="cls", parameters={"query": "test"})
+            )
+        # Non-snake-case raw error string is sanitized to canonical fallback code
+        assert str(err.value) == "local_data_bridge_error"
+
+
+@pytest.mark.asyncio
 async def test_akshare_index_kline_sh_csi_and_sz_cni_fallback_on_stale_or_empty_slice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

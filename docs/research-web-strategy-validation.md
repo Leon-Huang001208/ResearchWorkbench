@@ -36,3 +36,5 @@
 - `POST /runs` 冻结配置并执行，需要同一动作头和 `Idempotency-Key`。
 - `GET /runs/{id}` 读取规则摘要和覆盖。
 - `GET /runs/{id}/events?rule=...&offset=0&limit=50` 读取逐笔触发。
+
+> **2026-12-31 Swarm Wave 3 模块拆分**：将 `strategy_experiments.py` 内部拆分为 `app/research_web/strategy_parts/`（模型、鉴权、存储、评测与公共辅助），保持原有策略实验接口与安全边界不变。

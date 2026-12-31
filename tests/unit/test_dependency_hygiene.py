@@ -14,22 +14,19 @@ def test_repo_dependency_hygiene_audit_surfaces_known_findings() -> None:
     assert report["schemaVersion"] == 1
     assert report["declaredCounts"]["pyprojectBase"] >= 20
     assert report["declaredCounts"]["webIn"] >= 10
-    # Only retired-legacy base dependencies awaiting authorized pyproject.toml cleanup
-    # may appear in zeroImportDeclared; no active dependency may regress here.
-    retired_pending_dep_cleanup = {"backtrader", "langgraph", "vectorbt"}
-    assert set(report["zeroImportDeclared"]).issubset(retired_pending_dep_cleanup)
-    assert retired_pending_dep_cleanup.issubset(set(report["zeroImportDeclared"]))
+    # Zero-import declared dependencies must stay strictly empty after legacy dep cleanup.
+    assert report["zeroImportDeclared"] == []
     # Implicit runtime/build dependencies are explicitly classified rather than misreported
     for implicit_dep in ("appscript", "hatchling", "python-multipart", "urllib3"):
         assert implicit_dep in report["implicitRuntimeOrBuildDeps"]
     # Active packages must NOT be false-flagged
     assert "pillow" not in report["zeroImportDeclared"]
     assert "anthropic" not in report["zeroImportDeclared"]
-    # Logging overlap eliminated after removing python-json-logger
+    # Logging & backtesting overlaps eliminated after removing python-json-logger, vectorbt, backtrader
     assert "logging" not in report["overlappingCategories"]
+    assert "backtesting" not in report["overlappingCategories"]
     # Remaining overlapping categories still surfaced
     assert "http_clients" in report["overlappingCategories"]
-    assert "backtesting" in report["overlappingCategories"]
 
 
 def test_dependency_hygiene_synthetic_repo(tmp_path: Path) -> None:

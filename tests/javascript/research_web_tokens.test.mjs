@@ -23,16 +23,22 @@ test('token scale is defined and reachable from the shell', () => {
 test('bare px stays inside the recorded budget', async () => {
   const debt = JSON.parse(readFileSync(join(UI, '.token-debt.json'), 'utf8'));
   const allowed = new Set(['0px', '1px', '2px', '3px']);
+  let total = 0;
   for (const name of readdirSync(UI).filter(n => n.endsWith('.css') && n !== 'tokens.css')) {
     const css = readFileSync(join(UI, name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     let count = 0;
     for (const m of css.matchAll(/(?<![-\w.#])(\d*\.?\d+)px\b/g)) {
       if (!allowed.has(m[0])) count++;
     }
+    total += count;
     const budget = debt.barePx[name];
     assert.notEqual(budget, undefined, `${name} is new; use var(--space-*) instead of bare px`);
     assert.ok(count <= budget, `${name}: ${count} bare px exceeds budget ${budget}`);
   }
+  assert.ok(total < 500, `global bare px total ${total} must remain under 500`);
+  assert.equal(debt.barePx['aihot.css'], 0);
+  assert.equal(debt.barePx['discovery.css'], 0);
+  assert.equal(debt.barePx['market.css'], 0);
 });
 
 test('semantic colour roles are defined for status and direction', () => {

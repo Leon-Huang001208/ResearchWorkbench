@@ -29,12 +29,21 @@ from core.observability import get_logger
 
 from .connections import CredentialStoreError
 from .contracts import BusinessQuery
+from .provider_http import (
+    RetryPolicy,
+    TimeoutBudget,
+    async_request_with_retry,
+    build_httpx_client_kwargs,
+    log_provider_http_failure,
+    sanitize_http_error,
+)
 from .providers import MAX_QUERY_BYTES, MAX_ROWS, ProviderError, Result
 
 log = get_logger(__name__)
 
 BASE_URL = "https://gsdatabase.net:21985/api"
 TIMEOUT_SECONDS = 25.0
+_GS_RETRY_POLICY = RetryPolicy(max_attempts=2, base_delay=0.1, max_delay=0.5)
 TOKEN_TTL_SECONDS = 6 * 3600
 DEFAULT_LIMIT = 100
 MAX_GS_ROWS = min(2000, MAX_ROWS)
@@ -162,7 +171,13 @@ def _resolve_auth_credentials(connections: Any) -> tuple[str | None, str | None,
     if connections is not None:
         try:
             accounts = connections.read_gsdatabase_accounts()
-        except CredentialStoreError:
+        except CredentialStoreError as exc:
+            log.warning(
+                "gsdatabase_credential_store_unavailable",
+                provider="gsdatabase",
+                error_code=str(sanitize_http_error(exc)),
+                error_type=type(exc).__name__,
+            )
             accounts = []
         if accounts:
             first = accounts[0]
@@ -183,17 +198,17 @@ def _resolve_auth_credentials(connections: Any) -> tuple[str | None, str | None,
 
 
 def _client(transport: Any = None) -> httpx.AsyncClient:
-    kwargs: dict[str, Any] = {
-        "base_url": BASE_URL,
-        "timeout": httpx.Timeout(TIMEOUT_SECONDS),
-        "follow_redirects": False,
-        "headers": {"Accept": "application/json"},
-    }
-    if transport is not None:
-        kwargs["transport"] = transport
-    else:
-        kwargs["verify"] = True
-    return httpx.AsyncClient(**kwargs)
+    return httpx.AsyncClient(
+        **build_httpx_client_kwargs(
+            timeout=TIMEOUT_SECONDS,
+            transport=transport,
+            base_url=BASE_URL,
+            headers={"Accept": "application/json"},
+            follow_redirects=False,
+            strip_proxy=True,
+            verify=True,
+        )
+    )
 
 
 async def _obtain_token(
@@ -214,13 +229,39 @@ async def _obtain_token(
             cached = _TOKEN_CACHE.get(username)
             if cached and cached[1] > now:
                 return cached[0]
+    started = time.perf_counter()
     try:
-        resp = await client.post(
+        resp = await async_request_with_retry(
+            client,
+            "POST",
             "/auth/login",
-            json={"username": username, "password": password},
+            json_body={"username": username, "password": password},
+            policy=_GS_RETRY_POLICY,
+            budget=TimeoutBudget(TIMEOUT_SECONDS),
+            passthrough_statuses=frozenset({401, 403}),
+            status_error_mapper=lambda code: f"gsdatabase_login_http_{code}",
+            provider="gsdatabase",
         )
+    except ProviderError as exc:
+        code = str(exc)
+        if code.startswith("gsdatabase_"):
+            raise
+        log_provider_http_failure(
+            log,
+            "gsdatabase_login_network_error",
+            provider="gsdatabase",
+            exc=exc,
+            started_at=started,
+        )
+        raise ProviderError("gsdatabase_network_error") from None
     except httpx.HTTPError as exc:
-        log.warning("gsdatabase_login_network_error", error_type=type(exc).__name__)
+        log_provider_http_failure(
+            log,
+            "gsdatabase_login_network_error",
+            provider="gsdatabase",
+            exc=exc,
+            started_at=started,
+        )
         raise ProviderError("gsdatabase_network_error") from exc
     if resp.status_code in {401, 403}:
         raise ProviderError("gsdatabase_auth_failed")
@@ -247,15 +288,41 @@ async def _request_json(
 ) -> dict[str, Any]:
     token = await _obtain_token(client, connections=connections, force_refresh=False)
     for attempt in range(2):
+        started = time.perf_counter()
         try:
-            resp = await client.get(
+            resp = await async_request_with_retry(
+                client,
+                "GET",
                 path,
                 params={k: v for k, v in (params or {}).items() if v is not None},
                 headers={"Authorization": f"Bearer {token}"},
+                policy=_GS_RETRY_POLICY,
+                budget=TimeoutBudget(TIMEOUT_SECONDS),
+                passthrough_statuses=frozenset({401, 403, 404, 422}),
+                status_error_mapper=lambda code: f"gsdatabase_http_{code}",
+                provider="gsdatabase",
             )
+        except ProviderError as exc:
+            code = str(exc)
+            if code.startswith("gsdatabase_"):
+                raise
+            log_provider_http_failure(
+                log,
+                "gsdatabase_request_network_error",
+                provider="gsdatabase",
+                exc=exc,
+                started_at=started,
+                path=path,
+            )
+            raise ProviderError("gsdatabase_network_error") from None
         except httpx.HTTPError as exc:
-            log.warning(
-                "gsdatabase_request_network_error", path=path, error_type=type(exc).__name__
+            log_provider_http_failure(
+                log,
+                "gsdatabase_request_network_error",
+                provider="gsdatabase",
+                exc=exc,
+                started_at=started,
+                path=path,
             )
             raise ProviderError("gsdatabase_network_error") from exc
         if resp.status_code == 401 and attempt == 0:
@@ -304,6 +371,7 @@ async def _fetch_dataset_dates(
     extra_params: dict[str, Any] | None = None,
     connections: Any,
 ) -> list[str]:
+    started = time.perf_counter()
     try:
         payload = await _request_json(
             client,
@@ -311,7 +379,15 @@ async def _fetch_dataset_dates(
             params=extra_params,
             connections=connections,
         )
-    except ProviderError:
+    except ProviderError as exc:
+        log_provider_http_failure(
+            log,
+            "gsdatabase_dataset_dates_unavailable",
+            provider="gsdatabase",
+            exc=exc,
+            started_at=started,
+            dataset_id=dataset_id,
+        )
         return []
     dates = payload.get("dates") if isinstance(payload, dict) else None
     if not isinstance(dates, list):

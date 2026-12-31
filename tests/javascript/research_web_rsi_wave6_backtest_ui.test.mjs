@@ -44,11 +44,15 @@ test('Wave 6 M5 buildBacktestEquityChartSpec: 4-series curve, dual views (normal
   assert.ok(spec, 'Expected valid InteractiveChartSpec');
   assert.equal(spec.title, '净值走势对照');
   assert.equal(spec.default_view, 'normalized');
-  assert.equal(spec.views.length, 2);
+  assert.equal(spec.views.length, 4);
   assert.equal(spec.views[0].id, 'normalized');
-  assert.equal(spec.views[0].label, '归一化净值（基准 = 1.00）');
-  assert.equal(spec.views[1].id, 'cash');
-  assert.equal(spec.views[1].label, '账户资金（CNY）');
+  assert.equal(spec.views[0].label, '归一化净值');
+  assert.equal(spec.views[1].id, 'relative_excess');
+  assert.equal(spec.views[1].label, '相对超额');
+  assert.equal(spec.views[2].id, 'drawdown');
+  assert.equal(spec.views[2].label, '回撤水下图');
+  assert.equal(spec.views[3].id, 'cash');
+  assert.equal(spec.views[3].label, '账户净值 (CNY)');
 
   // All 4 series present in both views
   assert.deepEqual(
@@ -65,9 +69,11 @@ test('Wave 6 M5 buildBacktestEquityChartSpec: 4-series curve, dual views (normal
   assert.equal(spec.views[0].reference_lines[0].value, 1);
 
   // Cash view preserves CNY values & initial capital reference line
-  assert.deepEqual(spec.views[1].series[0].data, [100000, 106000, 101000, 110850]);
-  assert.equal(spec.views[1].y_axis.unit, 'CNY');
-  assert.equal(spec.views[1].reference_lines[0].value, 100000);
+  const cashView = spec.views.find((v) => v.id === 'cash');
+  assert.ok(cashView);
+  assert.deepEqual(cashView.series[0].data, [100000, 106000, 101000, 110850]);
+  assert.equal(cashView.y_axis.unit, 'CNY');
+  assert.equal(cashView.reference_lines[0].value, 100000);
 
   // Series with < 2 finite points MUST be excluded (never fabricated)
   const partialPreview = {
@@ -140,7 +146,9 @@ test('Wave 6 M5 buildBacktestEquityChartSpec: graceful fallback synthesis from p
     ['个人账户', 'ETF 载体 (510880.SH)', '理论策略', '指数基准'],
   );
   // Index benchmark compounded honestly from real index_return: 100000*1.04=104000, 104000*1.05=109200
-  const benchCash = spec.views[1].series.find((s) => s.name === '指数基准');
+  const persistedCashView = spec.views.find((v) => v.id === 'cash');
+  assert.ok(persistedCashView);
+  const benchCash = persistedCashView.series.find((s) => s.name === '指数基准');
   assert.deepEqual(benchCash.data, [null, 104000, 109200]);
 
   // Curve without index_nav gets enriched from real mark index_return in entries
@@ -294,7 +302,9 @@ test('Wave 6 M5 built shell-dist bundles interactive equity chart, KPI strip & c
     }
     const css = fs.readFileSync(SHELL_DIST_CSS, 'utf-8');
     assert.match(js, /净值走势对照/);
-    assert.match(js, /归一化净值（基准 = 1\.00）/);
+    assert.match(js, /归一化净值/);
+    assert.match(js, /相对超额/);
+    assert.match(js, /回撤水下图/);
     assert.match(js, /交易成本与执行口径/);
     assert.match(js, /账户 vs 理论偏离/);
     assert.match(css, /\.rsi-m5-config-bar/);

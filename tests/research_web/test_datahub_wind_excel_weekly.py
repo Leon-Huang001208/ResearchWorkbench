@@ -966,7 +966,9 @@ def test_excel_dependency_readiness_does_not_probe_sdk():
 def test_default_factory_requires_existing_app_and_owns_only_temporary_workbook(tmp_path):
     contract, source, manifest, _ = package(tmp_path)
     client = Client()
-    with patch("data_layer.adapters.wind.client.WindExcelClient", return_value=client) as factory:
+    with patch(
+        "app.research_web.datahub.wind_client.client.WindExcelClient", return_value=client
+    ) as factory:
         result = asyncio.run(
             WindExcelWeeklyProvider(
                 run_root=tmp_path, manifest=manifest, source_contract=source
@@ -1545,7 +1547,7 @@ def test_vendor_type_error_does_not_replay_issued_calendar_request(tmp_path):
 def test_real_client_unknown_book_creation_poison_survives_finally_and_new_call_id(
     tmp_path, monkeypatch
 ):
-    from data_layer.adapters.wind import client as wind_client
+    from app.research_web.datahub.wind_client import client as wind_client
 
     contract, source, manifest, _ = package(tmp_path)
     monkeypatch.setattr(shared, "_WIND_POISONED", False)

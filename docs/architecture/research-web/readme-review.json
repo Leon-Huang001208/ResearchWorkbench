@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "系统性修复全资产盘中/尾部缺口读穿返回空图、多别名双倍重复行与国内指数上游官方接口兜底：1) DataHub._local_store_read 与 _query 在当日未收盘单日缺口或上游空/失败时保全已有本地湖历史行并附带清晰说明；2) UnifiedLakeReader 对 .SH/.CSI、.SZ/.CNI、商品与债/基多候选别名按交易日严格去重（精确 symbol 优先，不交叉 H/N 全收益）并修正 global_index 的 US/HK 市场日历；3) providers_akshare 指数路径先切片后判空，全面兜底 000xxx/93xxxx.SH -> CSI 与 399xxx.SZ -> CNI 官方接口。",
-  "reason": "本次热修复仅调整 DataHub 本地湖读穿容错、别名去重与既有 AKShare 指数官方兜底逻辑，不改变对外安装入口、端口、依赖锁或用户使用方式，根 README 无需变更。"
+  "summary": "基于最新主线（含 Swarm Wave 3 与 RSI Wave 9）合入全资产本地湖盘中/尾部缺口保全、多别名按日去重与国内指数上游官方接口兜底热修复：1) DataHub._local_store_read 与 _query 在当日未收盘单日缺口或上游空/失败时保全已有本地湖历史行并附带清晰说明；2) UnifiedLakeReader / lake_reader 对 .SH/.CSI、.SZ/.CNI、商品与债/基多候选别名按交易日严格去重（精确 symbol 优先，不交叉 H/N 全收益）并修正 global_index 的 US/HK 市场日历；3) providers_akshare 指数路径先切片后判空，全面兜底 000xxx/93xxxx.SH -> CSI 与 399xxx.SZ -> CNI 官方接口。",
+  "reason": "本次热修复仅调整 DataHub 本地湖读穿容错、别名去重与既有 AKShare 指数官方兜底逻辑，完整保留 Wave 3 模块拆分与性能改进，不改变对外安装入口、端口、鉴权、依赖锁或用户使用方式，根 README 无需变更。"
 }

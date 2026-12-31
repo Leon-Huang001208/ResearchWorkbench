@@ -7,7 +7,7 @@ from unittest.mock import Mock, call, patch
 
 import pytest
 
-from data_layer.adapters.wind.wind_adapter import WindAdapter
+from app.research_web.datahub.wind_client.wind_adapter import WindAdapter
 from research_workbench_entrypoint import bootstrap, hot_manager
 from research_workbench_entrypoint.hot import HotError
 from research_workbench_entrypoint.hot_manager import HotManager
