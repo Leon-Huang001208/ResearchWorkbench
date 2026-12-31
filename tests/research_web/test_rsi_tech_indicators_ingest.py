@@ -780,13 +780,17 @@ def test_e2e_tech_indicator_template_reproduction_with_honest_performance(tmp_pa
         "data_rule": rule,
     }
     readiness_fn = partial(data_adapter.readiness, SimpleNamespace(root=store_root), "alice")
+    post_ingest_now = datetime.now(UTC) + timedelta(minutes=5)
+    post_ingest_iso = post_ingest_now.isoformat()
+    post_ingest_date = post_ingest_now.date().isoformat()
+    expires_iso = (post_ingest_now + timedelta(days=30)).isoformat()
     cov_ctx = {
         "owner": "alice",
         "actor": "alice",
         "mode": "real",
-        "draft": {"source": source, "as_of": "2026-12-31"},
+        "draft": {"source": source, "as_of": post_ingest_date},
         "records": [{"action": "verify", "mode": "real", "id": "v1", "result": verified}],
-        "now": "2026-12-31T10:00:00+00:00",
+        "now": post_ingest_iso,
         "readiness": readiness_fn,
     }
     cov = coverage.apply(
@@ -805,7 +809,7 @@ def test_e2e_tech_indicator_template_reproduction_with_honest_performance(tmp_pa
         "owner": "alice",
         "actor": "alice",
         "mode": "real",
-        "draft": {"source": source, "as_of": "2026-12-31"},
+        "draft": {"source": source, "as_of": post_ingest_date},
         "records": [
             {
                 "id": "cov1",
@@ -822,11 +826,11 @@ def test_e2e_tech_indicator_template_reproduction_with_honest_performance(tmp_pa
                 "result": {
                     "status": "complete",
                     "reviewer_id": "bob",
-                    "expires_at": "2027-12-31T00:00:00+00:00",
+                    "expires_at": expires_iso,
                 },
             },
         ],
-        "now": "2026-12-31T10:00:00+00:00",
+        "now": post_ingest_iso,
         "readiness": readiness_fn,
     }
     run = reproduction.apply(
