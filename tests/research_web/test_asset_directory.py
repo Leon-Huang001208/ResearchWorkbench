@@ -1650,3 +1650,165 @@ def test_hsi_exact_alias_merge():
 
 class TestAssetIdentity(AssetIdentityCases):
     """Resolve assets using authorized account and product evidence."""
+
+
+def test_pinyin_abbr_full_gb2312_l2_and_financial_gbk_coverage():
+    from app.research_web.asset_directory import (
+        _EXTRA_PINYIN_INITIALS,
+        INITIALS,
+        _pinyin_alias_score,
+        pinyin_abbr,
+    )
+
+    l1_chars = set()
+    l2_chars = set()
+    for b1 in range(0xB0, 0xF8):
+        for b2 in range(0xA1, 0xFF):
+            try:
+                ch = bytes([b1, b2]).decode("gb2312")
+            except UnicodeDecodeError:
+                continue
+            code = b1 * 256 + b2 - 65536
+            ini = next((initial for low, high, initial in INITIALS if low <= code <= high), "")
+            if ini:
+                l1_chars.add(ch)
+            else:
+                l2_chars.add(ch)
+
+    assert len(l1_chars) == 3755
+    assert len(l2_chars) == 3008
+    assert not (l1_chars & set(_EXTRA_PINYIN_INITIALS))
+    assert l2_chars.issubset(set(_EXTRA_PINYIN_INITIALS))
+    for ch in l2_chars:
+        got = pinyin_abbr(ch)
+        assert len(got) == 1 and "a" <= got <= "z"
+
+    expected = {
+        "天孚通信": "tftx",
+        "泸州老窖": "lzlj",
+        "深圳能源": "szny",
+        "天齐锂业": "tqly",
+        "协鑫能科": "xxnk",
+        "珀莱雅": "ply",
+        "睿创微纳": "rcwn",
+        "华友钴业": "hygy",
+        "洛阳钼业": "lymy",
+        "中证红利全收益": "zzhlqsy",
+        "东莞控股": "dgkg",
+        "中晟高科": "zsgk",
+        "瑞鹄模具": "rhmj",
+        "峰岹科技": "ftkj",
+        "峆一药业": "hyyy",
+        "芯碁微装": "xqwz",
+        "片仔癀": "pzh",
+        "中国天楹": "zgty",
+        "魅视科技": "mskj",
+        "铖昌科技": "cckj",
+        "双鹭药业": "slyy",
+        "炜冈科技": "wgkj",
+        "东方钽业": "dfty",
+        "钒钛股份": "ftgf",
+        "翔鹭钨业": "xlwy",
+    }
+    for name, abbr in expected.items():
+        assert pinyin_abbr(name) == abbr, f"{name} -> {pinyin_abbr(name)!r} != {abbr!r}"
+
+    assert _pinyin_alias_score("东莞控股", "dgkg") == 270
+    assert _pinyin_alias_score("东莞控股", "dwkg") == 270
+    assert _pinyin_alias_score("中晟高科", "zsgk") == 270
+    assert _pinyin_alias_score("中晟高科", "zcgk") == 270
+    assert _pinyin_alias_score("瑞鹄模具", "rhmj") == 270
+    assert _pinyin_alias_score("瑞鹄模具", "rgmj") == 270
+
+
+@pytest.mark.asyncio
+async def test_assets_search_route_supports_gb2312_l2_pinyin(tmp_path):
+    cn_rows = [
+        {
+            "asset": "300394.SZ",
+            "code": "300394",
+            "name": "天孚通信",
+            "exchange": "SZ",
+            "asset_type": "stock",
+        },
+        {
+            "asset": "000568.SZ",
+            "code": "000568",
+            "name": "泸州老窖",
+            "exchange": "SZ",
+            "asset_type": "stock",
+        },
+        {
+            "asset": "000027.SZ",
+            "code": "000027",
+            "name": "深圳能源",
+            "exchange": "SZ",
+            "asset_type": "stock",
+        },
+        {
+            "asset": "002466.SZ",
+            "code": "002466",
+            "name": "天齐锂业",
+            "exchange": "SZ",
+            "asset_type": "stock",
+        },
+        {
+            "asset": "002015.SZ",
+            "code": "002015",
+            "name": "协鑫能科",
+            "exchange": "SZ",
+            "asset_type": "stock",
+        },
+        {
+            "asset": "603605.SH",
+            "code": "603605",
+            "name": "珀莱雅",
+            "exchange": "SH",
+            "asset_type": "stock",
+        },
+        {
+            "asset": "688002.SH",
+            "code": "688002",
+            "name": "睿创微纳",
+            "exchange": "SH",
+            "asset_type": "stock",
+        },
+        {
+            "asset": "000828.SZ",
+            "code": "000828",
+            "name": "东莞控股",
+            "exchange": "SZ",
+            "asset_type": "stock",
+        },
+    ]
+
+    async def loader():
+        return {"items": cn_rows, "total_count": len(cn_rows), "provider": "tinysoft"}
+
+    dir_root = tmp_path / "dir"
+    dir_root.mkdir()
+    directory = AssetDirectory(dir_root, loader=loader, fingerprint=lambda: "acct-pinyin")
+    directory.search("")
+    await directory.wait()
+    try:
+        app = FastAPI()
+        app.include_router(router)
+        app.state.research = SimpleNamespace(asset_workspace=SimpleNamespace(directory=directory))
+        with TestClient(app) as client:
+            for query, expected_asset in [
+                ("tftx", "300394.SZ"),
+                ("lzlj", "000568.SZ"),
+                ("szny", "000027.SZ"),
+                ("tqly", "002466.SZ"),
+                ("xxnk", "002015.SZ"),
+                ("ply", "603605.SH"),
+                ("rcwn", "688002.SH"),
+                ("dgkg", "000828.SZ"),
+                ("dwkg", "000828.SZ"),
+            ]:
+                resp = client.get("/api/research/assets/search", params={"q": query, "limit": 5})
+                assert resp.status_code == 200
+                items = resp.json()["items"]
+                assert items and items[0]["asset"] == expected_asset, (query, items)
+    finally:
+        await directory.close()

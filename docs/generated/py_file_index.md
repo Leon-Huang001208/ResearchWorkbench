@@ -11615,6 +11615,8 @@ Functions:
 - `_synthesize_six_digit_multi_assets`
   - Synthesize direct 6-digit ETF, index, bond, CSI/CNI/Huazheng/SW index, or public fund candidates when not in catalog.
 - `_resolve_asset_directory`
+- `_resolve_local_reader`
+- `_normalize_lake_market_and_type`
 - `_resolve_multi_asset_directory`
 - `_watchlist_ticker_rows`
   - Read user's watchlist items so custom ETFs/funds/bonds/commodities also appear in mentions.
@@ -14867,6 +14869,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `asset_directory`
 - `cache`
 - `collections.abc`
 - `core`
@@ -14895,10 +14898,12 @@ Functions:
   - Project live Option-A Unified Research Lake metadata into LocalStoreStatusData shape.
 - `list_unified_lake_open_gaps`
   - Query open `sync_gaps` from Option-A Unified Lake for a registered table/dataset.
+- `_iter_pinyin_variants`
+  - Return bounded unique pinyin initial variants (base + polyphonic alternatives).
 - `load_dim_assets_search_index`
-  - Load or return the in-memory `dim_assets` prefix/code/name index.
+  - Load or return the in-memory `dim_assets` prefix/code/name/pinyin index.
 - `search_lake_assets_cached`
-  - Sub-millisecond in-memory `dim_assets` prefix/code/name search cache.
+  - Sub-millisecond in-memory `dim_assets` prefix/code/name/pinyin search cache.
 - `preview_unified_lake_table`
   - Return a bounded read-only row sample for a `data_catalog`-whitelisted table.
 

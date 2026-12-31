@@ -3746,3 +3746,133 @@ def test_mentions_and_compare_resolve_csi_total_return_and_sw1_indices():
         assert _CN_INDEX_RE.match(sym)
         assert _TICKER_TOKEN_RE.search(f"对比 {sym} 与 000300.SH")
         assert _infer_market_and_type(sym) == ("CN", "index")
+
+
+@pytest.mark.asyncio
+async def test_mentions_resolves_gb2312_l2_pinyin_via_directory_and_local_lake(
+    tmp_path: Path,
+) -> None:
+    from app.research_web.fingpt_harness.mentions import _score_ticker_row, pinyin_abbr
+
+    rows = [
+        ("300394.SZ", "300394", "天孚通信", "stock", "SZ"),
+        ("000568.SZ", "000568", "泸州老窖", "stock", "SZ"),
+        ("000027.SZ", "000027", "深圳能源", "stock", "SZ"),
+        ("002466.SZ", "002466", "天齐锂业", "stock", "SZ"),
+        ("002015.SZ", "002015", "协鑫能科", "stock", "SZ"),
+        ("603605.SH", "603605", "珀莱雅", "stock", "SH"),
+        ("688002.SH", "688002", "睿创微纳", "stock", "SH"),
+        ("000828.SZ", "000828", "东莞控股", "stock", "SZ"),
+    ]
+
+    # 1. Via live AssetDirectory-shaped search using full GB2312 L2 pinyin_abbr
+    class _PinyinDirectory:
+        def search(self, query: str, limit: int = 20) -> dict[str, Any]:
+            q_low = query.strip().lower()
+            scored = []
+            for sym, code, name, atype, exch in rows:
+                item = {
+                    "asset": sym,
+                    "code": code,
+                    "name": name,
+                    "market": "CN",
+                    "exchange": exch,
+                    "asset_type": atype,
+                    "pinyin_abbr": pinyin_abbr(name),
+                }
+                sc = _score_ticker_row({**item, "symbol": sym}, q_low)
+                if sc > 0:
+                    scored.append((sc, item))
+            scored.sort(key=lambda pair: (-pair[0], pair[1]["asset"]))
+            return {"items": [item for _, item in scored[:limit]]}
+
+    store = Store(tmp_path / "sessions_dir")
+    fake_research = SimpleNamespace(
+        store=store,
+        asset_workspace=SimpleNamespace(directory=_PinyinDirectory()),
+        service_only=False,
+    )
+    orch = FinGPTHarnessOrchestrator(
+        store,
+        harness_registry=_FakeRegistry(),
+        library_picker=_FakeLibraryPicker(),
+        research_service=fake_research,
+    )
+    app = FastAPI()
+    app.state.research = fake_research
+    app.include_router(create_router(orchestrator_resolver=lambda _req: orch))
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        for query, expected_symbol in [
+            ("tftx", "300394.SZ"),
+            ("300394", "300394.SZ"),
+            ("lzlj", "000568.SZ"),
+            ("szny", "000027.SZ"),
+            ("tqly", "002466.SZ"),
+            ("xxnk", "002015.SZ"),
+            ("ply", "603605.SH"),
+            ("rcwn", "688002.SH"),
+            ("dwkg", "000828.SZ"),
+        ]:
+            resp = await client.get(
+                "/api/research/fingpt-harness/mentions",
+                params={"q": query, "limit": 5},
+            )
+            assert resp.status_code == 200
+            tickers = resp.json()["tickers"]
+            assert tickers and tickers[0]["symbol"] == expected_symbol, (query, tickers)
+
+    # 2. Via local_reader.search_lake_assets_cached when AssetDirectory is unavailable
+    lake_rows = [*rows, ("H00922.CSI", "H00922", "中证红利全收益指数", "benchmark", "CSI")]
+
+    class _FakeLocalReader:
+        def search_lake_assets_cached(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
+            q_low = query.strip().lower()
+            scored = []
+            for sym, code, name, atype, exch in lake_rows:
+                rec = {
+                    "symbol": sym,
+                    "code": code,
+                    "name": name,
+                    "asset_type": atype,
+                    "exchange": exch,
+                    "pinyin_abbr": pinyin_abbr(name),
+                }
+                sc = _score_ticker_row(rec, q_low)
+                if sc > 0:
+                    scored.append((sc, rec))
+            scored.sort(key=lambda pair: (-pair[0], pair[1]["symbol"]))
+            return [rec for _, rec in scored[:limit]]
+
+    store2 = Store(tmp_path / "sessions_lake")
+    lake_research = SimpleNamespace(
+        store=store2,
+        local_reader=_FakeLocalReader(),
+        service_only=False,
+    )
+    orch2 = FinGPTHarnessOrchestrator(
+        store2,
+        harness_registry=_FakeRegistry(),
+        library_picker=_FakeLibraryPicker(),
+        research_service=lake_research,
+    )
+    app2 = FastAPI()
+    app2.state.research = lake_research
+    app2.include_router(create_router(orchestrator_resolver=lambda _req: orch2))
+    transport2 = httpx.ASGITransport(app=app2)
+    async with httpx.AsyncClient(transport=transport2, base_url="http://test") as client:
+        for query, expected_symbol in [
+            ("tftx", "300394.SZ"),
+            ("300394", "300394.SZ"),
+            ("lzlj", "000568.SZ"),
+            ("szny", "000027.SZ"),
+            ("zzhlqsy", "H00922.CSI"),
+        ]:
+            resp = await client.get(
+                "/api/research/fingpt-harness/mentions",
+                params={"q": query, "limit": 5},
+            )
+            assert resp.status_code == 200
+            tickers = resp.json()["tickers"]
+            assert tickers and tickers[0]["symbol"] == expected_symbol, (query, tickers)

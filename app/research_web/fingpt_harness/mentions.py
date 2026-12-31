@@ -8,7 +8,7 @@ from typing import Any
 
 from core.observability import get_logger
 
-from ..asset_directory import pinyin_abbr
+from ..asset_directory import _pinyin_alias_score, pinyin_abbr
 from ..store import StoreError
 
 log = get_logger(__name__)
@@ -1604,6 +1604,13 @@ def _score_ticker_row(row: dict[str, Any], q_low: str) -> int:
         return 400
     if py and q_low in py:
         return 350
+    alias_score = _pinyin_alias_score(str(row.get("name") or ""), q_low)
+    if alias_score >= 270:
+        return 940
+    if alias_score >= 170:
+        return 690
+    if alias_score >= 0:
+        return 340
     return 0
 
 
@@ -1820,6 +1827,45 @@ def _resolve_asset_directory(research_service: Any) -> Any:
     return None
 
 
+def _resolve_local_reader(research_service: Any) -> Any:
+    if research_service is None:
+        return None
+    for candidate in (
+        getattr(research_service, "local_reader", None),
+        getattr(getattr(research_service, "datahub", None), "local_reader", None),
+    ):
+        if candidate is not None and callable(
+            getattr(candidate, "search_lake_assets_cached", None)
+        ):
+            return candidate
+    return None
+
+
+def _normalize_lake_market_and_type(exchange: str, asset_type: str) -> tuple[str, str]:
+    exch = str(exchange or "").strip().upper()
+    atype = str(asset_type or "").strip().lower()
+    if exch in {"SH", "SZ", "BJ", "CSI", "CNI", "SI", "HUAZHENG", "SSI"}:
+        market = "CN"
+    elif exch in {"HK", "HI"}:
+        market = "HK"
+    elif exch in {"US", "GI"}:
+        market = "US"
+    elif exch == "OF":
+        market = "OF"
+    else:
+        market = exch or "CN"
+
+    if atype in {"benchmark", "sw1", "global_index"}:
+        norm_type = "index"
+    elif atype in {"hk_stock", "us_stock"}:
+        norm_type = "stock"
+    elif atype == "derivatives":
+        norm_type = "futures"
+    else:
+        norm_type = atype or "stock"
+    return market, norm_type
+
+
 def _resolve_multi_asset_directory(research_service: Any, orch: Any = None) -> Any:
     if research_service is not None:
         asset_workspace = getattr(research_service, "asset_workspace", None)
@@ -1959,6 +2005,51 @@ def search_tickers_for_mentions(
         except Exception as exc:  # noqa: BLE001 - mentions search must degrade gracefully
             log.debug(
                 "fingpt_mentions_directory_fallback",
+                error_type=type(exc).__name__,
+            )
+
+    # 1b. Query local WorkDisk unified lake dim_assets cache (<1ms, 51K+ A/HK/US/ETF/Index/Fund/Bond)
+    local_reader = _resolve_local_reader(research_service)
+    if local_reader is not None and q_clean:
+        try:
+            lake_rows = local_reader.search_lake_assets_cached(q_clean, limit=max(bounded, 16))
+            for idx, row in enumerate(lake_rows or []):
+                if not isinstance(row, dict):
+                    continue
+                symbol = str(row.get("symbol") or "").strip()
+                if not symbol:
+                    continue
+                name = str(row.get("name") or symbol)
+                code = str(row.get("code") or symbol.split(".")[0])
+                market, asset_type = _normalize_lake_market_and_type(
+                    str(row.get("exchange") or ""),
+                    str(row.get("asset_type") or ""),
+                )
+                row_score = _score_ticker_row(
+                    {
+                        "symbol": symbol,
+                        "code": code,
+                        "name": name,
+                        "pinyin_abbr": row.get("pinyin_abbr"),
+                    },
+                    q_low,
+                )
+                effective_score = max(row_score, max(500, 740 - idx * 15))
+                _upsert(
+                    effective_score,
+                    3,
+                    idx,
+                    _format_ticker_item(
+                        symbol=symbol,
+                        code=code,
+                        name=name,
+                        market=market,
+                        asset_type=asset_type,
+                    ),
+                )
+        except Exception as exc:  # noqa: BLE001 - mentions search must degrade gracefully
+            log.debug(
+                "fingpt_mentions_local_lake_fallback",
                 error_type=type(exc).__name__,
             )
 
