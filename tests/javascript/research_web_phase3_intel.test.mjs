@@ -18,15 +18,27 @@ import { parseRoute } from '../../app/research_web/ui/core.mjs';
 
 const root = new URL('../../', import.meta.url);
 const read = (relPath) => fs.readFileSync(new URL(relPath, root), 'utf8');
+const listTsUnder = (relDir) => {
+  const out = [];
+  const walk = (dirUrl, prefix) => {
+    const entries = fs.readdirSync(dirUrl, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const rel = `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) walk(new URL(`${rel}/`, root), rel);
+      else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) out.push(rel);
+    }
+  };
+  const baseUrl = new URL(`${relDir}/`, root);
+  if (fs.existsSync(baseUrl)) walk(baseUrl, relDir);
+  return out;
+};
 const INTEL_SPLIT_FILES = [
   'app/research_web/ui_frontend/src/IntelWorkspace.tsx',
   'app/research_web/ui_frontend/src/IntelNewsWorkspace.tsx',
   'app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx',
   'app/research_web/ui_frontend/src/IntelCalendarWorkspace.tsx',
   'app/research_web/ui_frontend/src/IntelLegacyViews.tsx',
-  'app/research_web/ui_frontend/src/intel/IntelSearchBox.tsx',
-  'app/research_web/ui_frontend/src/intel/intel-handoffs.ts',
-  'app/research_web/ui_frontend/src/intel/intel-shared.tsx',
+  ...listTsUnder('app/research_web/ui_frontend/src/intel'),
 ];
 const readAllIntelTsx = () => INTEL_SPLIT_FILES.map((rel) => read(rel)).join('\n');
 
@@ -1198,7 +1210,10 @@ test('Intel Hub UI_STANDARDS alignment: compositor-only motion, dual reduced-mot
   assert.ok(alphaTsx.includes('data-tooltip={formatDateTime(event.ts)}'), 'Non-interactive clock in AlphaDeskNewsCenter must use data-tooltip');
 
   // Research Insights (SearchWorkspaceView) global components, keyboard nav, zero dead CSS & zero native title
-  const searchSrc = read('app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx');
+  const searchSrc = [
+    read('app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx'),
+    ...listTsUnder('app/research_web/ui_frontend/src/intel/research').map((rel) => read(rel)),
+  ].join('\n');
   assert.ok(searchSrc.includes('function SearchWorkspaceView('), 'IntelResearchWorkspace.tsx must define SearchWorkspaceView');
   assert.ok(searchSrc.includes('<SegmentedControl'), 'SearchWorkspaceView must use global SegmentedControl for date range');
   assert.ok(searchSrc.includes('<ToggleSwitch'), 'SearchWorkspaceView must use global ToggleSwitch for deepOnly filter');

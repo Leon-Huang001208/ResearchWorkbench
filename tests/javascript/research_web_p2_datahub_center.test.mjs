@@ -1460,3 +1460,166 @@ test('WarehouseModule 10-row sample preview drawer fetches preview API, renders 
     }
   }
 });
+
+test('WarehouseModule preview drawer renders inferred & backend column type badges, copies TSV inline, and displays Parquet freshness pill', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in clean-checkout pre-build lane');
+    return;
+  }
+
+  const REACT_ELEMENT_TYPE = Symbol.for('react.transitional.element');
+  const h = (type, props, ...children) => {
+    const normalizedProps = props ? { ...props } : {};
+    if (children.length === 1) normalizedProps.children = children[0];
+    else if (children.length > 1) normalizedProps.children = children;
+    return { $$typeof: REACT_ELEMENT_TYPE, type, key: normalizedProps.key ?? null, props: normalizedProps };
+  };
+
+  const { documentObj, windowObj } = createDomShim();
+  const keys = [
+    'window', 'document', 'Node', 'Element', 'HTMLElement', 'HTMLDialogElement',
+    'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLIFrameElement',
+    'Text', 'Comment', 'Event', 'MouseEvent', 'requestAnimationFrame', 'cancelAnimationFrame',
+  ];
+  const prev = new Map(keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  for (const k of keys) {
+    Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: windowObj[k] });
+  }
+
+  const copiedPayloads = [];
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    writable: true,
+    value: {
+      clipboard: {
+        writeText: async (text) => {
+          copiedPayloads.push(String(text));
+        },
+      },
+    },
+  });
+
+  const flush = async () => {
+    for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  const mockPreviewFetch = async (url) => {
+    const href = String(url);
+    if (href.includes('/datasets/bars_daily_raw/preview')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          dataset_id: 'bars_daily_raw',
+          columns: ['trade_date', 'symbol', 'close'],
+          rows: [
+            { trade_date: '2026-12-30', symbol: '600519.SH', close: 1528.5 },
+            { trade_date: '2026-12-29', symbol: '000001.SZ', close: 12.4 },
+          ],
+          total_count: 1000,
+          sampled_count: 2,
+          parquet_synced_at: '2026-12-30T15:30:00Z',
+        }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        dataset_id: 'financials_pit',
+        columns: ['ann_date', 'symbol', 'roe'],
+        rows: [{ ann_date: '20261031', symbol: '600519.SH', roe: '18.42' }],
+        column_types: { ann_date: 'date', symbol: 'text', roe: 'number' },
+        parquet_synced_at: null,
+        total_count: 50,
+        sampled_count: 1,
+      }),
+    };
+  };
+  Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: mockPreviewFetch });
+
+  let handle = null;
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?wh_preview_enh=${Date.now()}`);
+    const container = documentObj.createElement('div');
+    documentObj.body.appendChild(container);
+    handle = shell.mountResearchShell(container, { marker: 'p2-warehouse-preview-enh' });
+    await flush();
+
+    const localStore = {
+      initialized: true,
+      storage_backend: 'option_a_unified_lake',
+      datasets: [
+        { dataset_id: 'bars_daily_raw', category: 'stock_data', frequency: 'daily', adjustment: 'dynamic_qfq', default_source: 'unified_lake/bronze' },
+        { dataset_id: 'financials_pit', category: 'financial_data', frequency: 'quarterly', adjustment: 'none', default_source: 'unified_lake/silver' },
+      ],
+      watermarks: [],
+    };
+
+    handle.render({
+      children: h(shell.DataHubCenterWorkspace, {
+        initialModule: 'warehouse',
+        initialData: { catalog: { sources: [], capabilities: [], bindings: [] }, localStore },
+        disableAutoFetch: true,
+      }),
+    });
+    await flush();
+
+    // 1. Row-inferred column types + Parquet synced timestamp pill + Copy TSV
+    const barsRow = container.querySelector('tr[data-warehouse-dataset="bars_daily_raw"]');
+    assert.ok(barsRow);
+    barsRow.dispatchEvent(new windowObj.MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const drawer = container.querySelector('[data-warehouse-preview-drawer]');
+    assert.ok(drawer);
+    assert.equal(drawer.querySelector('th[data-warehouse-col="trade_date"]')?.getAttribute('data-warehouse-col-type'), 'date');
+    assert.equal(drawer.querySelector('th[data-warehouse-col="symbol"]')?.getAttribute('data-warehouse-col-type'), 'text');
+    assert.equal(drawer.querySelector('th[data-warehouse-col="close"]')?.getAttribute('data-warehouse-col-type'), 'number');
+
+    const freshnessPill = drawer.querySelector('[data-warehouse-parquet-freshness]');
+    assert.ok(freshnessPill, 'Parquet freshness pill must render');
+    assert.match(freshnessPill.textContent, /Parquet · 2026-12-30 15:30/);
+
+    const copyBtn = drawer.querySelector('[data-warehouse-preview-copy]');
+    assert.ok(copyBtn, 'Copy TSV button must render');
+    assert.match(copyBtn.textContent, /复制 TSV/);
+    copyBtn.dispatchEvent(new windowObj.MouseEvent('click', { bubbles: true }));
+    await flush();
+    assert.equal(copiedPayloads.length, 1);
+    assert.equal(
+      copiedPayloads[0],
+      'trade_date\tsymbol\tclose\n2026-12-30\t600519.SH\t1528.5\n2026-12-29\t000001.SZ\t12.4',
+    );
+    assert.equal(copyBtn.getAttribute('data-copied'), 'true');
+    assert.match(copyBtn.textContent, /已复制/);
+
+    // 2. Backend-provided column_types override + null parquet_synced_at pill
+    const finRow = container.querySelector('tr[data-warehouse-dataset="financials_pit"]');
+    assert.ok(finRow);
+    finRow.dispatchEvent(new windowObj.MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const drawer2 = container.querySelector('[data-warehouse-preview-drawer]');
+    assert.equal(drawer2.querySelector('th[data-warehouse-col="ann_date"]')?.getAttribute('data-warehouse-col-type'), 'date');
+    assert.equal(drawer2.querySelector('th[data-warehouse-col="symbol"]')?.getAttribute('data-warehouse-col-type'), 'text');
+    assert.equal(drawer2.querySelector('th[data-warehouse-col="roe"]')?.getAttribute('data-warehouse-col-type'), 'number');
+    assert.match(drawer2.querySelector('[data-warehouse-parquet-freshness]')?.textContent || '', /Parquet · 未镜像/);
+  } finally {
+    handle?.dispose?.();
+    await flush();
+    if (prevFetch) Object.defineProperty(globalThis, 'fetch', prevFetch);
+    else delete globalThis.fetch;
+    if (prevNavigator) Object.defineProperty(globalThis, 'navigator', prevNavigator);
+    else delete globalThis.navigator;
+    for (const [k, desc] of prev) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
+  }
+});

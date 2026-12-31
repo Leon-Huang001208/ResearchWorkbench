@@ -18,6 +18,20 @@ const readSkillsBundle = () => {
     : [];
   return [read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx'), ...subFiles].join('\n');
 };
+const readTsTree = (relDir) => {
+  const out = [];
+  const walk = (dirUrl) => {
+    if (!fs.existsSync(dirUrl)) return;
+    for (const entry of fs.readdirSync(dirUrl, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isDirectory()) walk(new URL(`${entry.name}/`, dirUrl));
+      else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) {
+        out.push(fs.readFileSync(new URL(entry.name, dirUrl), 'utf8'));
+      }
+    }
+  };
+  walk(abs(relDir.endsWith('/') ? relDir : `${relDir}/`));
+  return out.join('\n');
+};
 const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
 function escapeRegExp(str) {
@@ -499,12 +513,16 @@ test('shared .rwb-sticky-page-head contract is defined in shell.css, resets nest
   const resetDecls = parseDeclarations(nestedResetRules.map((r) => r.body).join(';'));
   assert.equal(resetDecls.get('position'), 'static', 'nested subnav/tabs inside .rwb-sticky-page-head must reset to position: static');
 
+  const intelLegacyBundle = [
+    read('app/research_web/ui_frontend/src/IntelLegacyViews.tsx'),
+    readTsTree('app/research_web/ui_frontend/src/intel/legacy'),
+  ].join('\n');
+
   const workspaceFiles = [
     'app/research_web/ui_frontend/src/SkillsWorkspace.tsx',
     'app/research_web/ui_frontend/src/ReportsWorkspace.tsx',
     'app/research_web/ui_frontend/src/MarketWorkspace.tsx',
     'app/research_web/ui_frontend/src/AssetWorkspace.tsx',
-    'app/research_web/ui_frontend/src/IntelLegacyViews.tsx',
     'app/research_web/ui_frontend/src/SimulationWorkspace.tsx',
     'app/research_web/ui_frontend/src/EventLabSection.tsx',
     'app/research_web/ui_frontend/src/OperationsWorkspace.tsx',
@@ -515,13 +533,16 @@ test('shared .rwb-sticky-page-head contract is defined in shell.css, resets nest
     const src = read(rel);
     assert.ok(src.includes('rwb-sticky-page-head'), `${rel} must apply .rwb-sticky-page-head to pinned top header/toolbar`);
   }
+  assert.ok(
+    intelLegacyBundle.includes('rwb-sticky-page-head'),
+    'IntelLegacyViews.tsx / intel/legacy/* must apply .rwb-sticky-page-head to pinned top header/toolbar',
+  );
 
   // Preserve .discovery-page > .intel-page-header / .intel-page > .intel-page-header direct-child selector contract.
-  const intelSrc = read('app/research_web/ui_frontend/src/IntelLegacyViews.tsx');
   assert.match(
-    intelSrc,
+    intelLegacyBundle,
     /<div className="intel-page hot-reader">\s*<header className="intel-page-header\b[^"]*">/,
-    'IntelLegacyViews.tsx must keep <header className="intel-page-header ..."> as a direct child of .intel-page',
+    'IntelLegacyViews.tsx / intel/legacy/* must keep <header className="intel-page-header ..."> as a direct child of .intel-page',
   );
 });
 
@@ -720,14 +741,12 @@ test('skills source and institute group filters round-trip cleanly via URL hash 
 
 test('IntelWorkspace search bars share persistent IntelSearchBox history across discovery, hot, research, and calendar', () => {
   const intelSrc = [
-    'app/research_web/ui_frontend/src/intel/IntelSearchBox.tsx',
-    'app/research_web/ui_frontend/src/IntelNewsWorkspace.tsx',
-    'app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx',
-    'app/research_web/ui_frontend/src/IntelCalendarWorkspace.tsx',
-    'app/research_web/ui_frontend/src/IntelLegacyViews.tsx',
-  ]
-    .map((rel) => read(rel))
-    .join('\n');
+    read('app/research_web/ui_frontend/src/IntelNewsWorkspace.tsx'),
+    read('app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx'),
+    read('app/research_web/ui_frontend/src/IntelCalendarWorkspace.tsx'),
+    read('app/research_web/ui_frontend/src/IntelLegacyViews.tsx'),
+    readTsTree('app/research_web/ui_frontend/src/intel'),
+  ].join('\n');
   const intelCss = read('app/research_web/ui_frontend/src/styles/phase3-intel.css');
 
   assert.match(intelSrc, /INTEL_SEARCH_HISTORY_STORAGE_KEY\s*=\s*'rwb\.intel\.searchHistory\.v1'/);

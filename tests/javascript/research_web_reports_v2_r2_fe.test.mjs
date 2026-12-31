@@ -21,9 +21,22 @@ import {
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const SRC = path.join(ROOT, 'app/research_web/ui_frontend/src');
 
+function readReaderCanvasBundle() {
+  const parts = [fs.readFileSync(path.join(SRC, 'reports/editor/ReportReaderCanvas.tsx'), 'utf8')];
+  const dir = path.join(SRC, 'reports/editor/reader');
+  if (fs.existsSync(dir)) {
+    for (const f of fs.readdirSync(dir).sort()) {
+      if (f.endsWith('.ts') || f.endsWith('.tsx')) {
+        parts.push(fs.readFileSync(path.join(dir, f), 'utf8'));
+      }
+    }
+  }
+  return parts.join('\n');
+}
+
 test('Phase R-2 Frontend retires Office.js Add-in entry and keeps file-level Open in Office with save-back hint', () => {
   const editor = fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8');
-  const canvas = fs.readFileSync(path.join(SRC, 'reports/editor/ReportReaderCanvas.tsx'), 'utf8');
+  const canvas = readReaderCanvasBundle();
 
   for (const [name, src] of [
     ['ReportEditor.tsx', editor],
@@ -43,7 +56,7 @@ test('Phase R-2 Frontend retires Office.js Add-in entry and keeps file-level Ope
 test('Phase R-2 Frontend wires Placeholder JSON Rule Panel, outline integration, and single-slot rerun with inline diff', () => {
   const panel = fs.readFileSync(path.join(SRC, 'reports/PlaceholderRulePanel.tsx'), 'utf8');
   const editor = fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8');
-  const canvas = fs.readFileSync(path.join(SRC, 'reports/editor/ReportReaderCanvas.tsx'), 'utf8');
+  const canvas = readReaderCanvasBundle();
 
   assert.match(editor, /PlaceholderRulePanel/);
   assert.match(editor, /fetchRunPlaceholders/);
@@ -75,7 +88,7 @@ test('Phase R-2 Frontend wires Placeholder JSON Rule Panel, outline integration,
 });
 
 test('Phase R-2 Frontend provides graceful Preview Fallback with zero blank screen and single retry action', () => {
-  const canvas = fs.readFileSync(path.join(SRC, 'reports/editor/ReportReaderCanvas.tsx'), 'utf8');
+  const canvas = readReaderCanvasBundle();
   assert.match(canvas, /data-preview-fallback-banner/);
   assert.match(canvas, /data-preview-fallback-canvas/);
   assert.match(canvas, /data-retry-hi-fi-preview/);
@@ -86,7 +99,7 @@ test('Phase R-2 Frontend provides graceful Preview Fallback with zero blank scre
 
 test('Phase R-2 Frontend wires Modern MD Export menu (PDF + Reference-DOCX) with honest engine notice', () => {
   const editor = fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8');
-  const canvas = fs.readFileSync(path.join(SRC, 'reports/editor/ReportReaderCanvas.tsx'), 'utf8');
+  const canvas = readReaderCanvasBundle();
 
   assert.match(canvas, /data-modern-export-trigger/);
   assert.match(canvas, /data-modern-export-menu/);
@@ -124,9 +137,17 @@ test('Phase R-2 Frontend integrates AI-Assisted Template Package Studio (Word/PP
 });
 
 test('Phase R-2 Frontend obeys UI_STANDARDS.md purity (zero #hex, zero inline styles, zero bare px>3 in new CSS)', () => {
+  const readerFiles = fs.existsSync(path.join(SRC, 'reports/editor/reader'))
+    ? fs
+        .readdirSync(path.join(SRC, 'reports/editor/reader'))
+        .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))
+        .sort()
+        .map((f) => `reports/editor/reader/${f}`)
+    : [];
   const tsxFiles = [
     'ReportEditor.tsx',
     'reports/editor/ReportReaderCanvas.tsx',
+    ...readerFiles,
     'ReportTemplateLibrary.tsx',
     'reports/PlaceholderRulePanel.tsx',
     'reports/TemplatePackageStudio.tsx',

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 
 const root = new URL('../../', import.meta.url);
 
@@ -38,9 +38,12 @@ test('Phase 2C style rules panel and editor smart-update review integrate proper
     new URL('app/research_web/ui_frontend/src/ReportsWorkspace.tsx', root),
     'utf8',
   );
+  const readerDir = new URL('app/research_web/ui_frontend/src/reports/editor/reader/', root);
+  const readerEntries = (await readdir(readerDir)).filter((f) => f.endsWith('.ts') || f.endsWith('.tsx')).sort();
   const editorSrc = [
     await readFile(new URL('app/research_web/ui_frontend/src/ReportEditor.tsx', root), 'utf8'),
     await readFile(new URL('app/research_web/ui_frontend/src/reports/editor/ReportReaderCanvas.tsx', root), 'utf8'),
+    ...(await Promise.all(readerEntries.map((f) => readFile(new URL(f, readerDir), 'utf8')))),
     await readFile(new URL('app/research_web/ui_frontend/src/reports/editor/ReportClaudeSidebar.tsx', root), 'utf8'),
   ].join('\n');
 

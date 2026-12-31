@@ -939,6 +939,124 @@ test('AssetSearchBox mounts in React 19 with pinyin Enter selection, Arrow navig
   });
 });
 
+test('AssetSearchBox supports 180ms default debounce, clean 指数/ETF/A股/债券 category badges, ArrowDown recents, and 8-item localStorage cap with safe try/catch', async (t) => {
+  await withDomHarness(t, async ({ shell, container, handle }) => {
+    const store = new Map();
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    // Seed 9 existing items to verify storage write caps strictly at 8
+    const seed = Array.from({ length: 9 }, (_, i) => ({
+      symbol: `60000${i}.SH`,
+      name: `测试股${i}`,
+      assetType: 'stock',
+    }));
+    storage.setItem('rwb.asset.recent.v1:user-cap', JSON.stringify(seed));
+
+    const searchCalls = [];
+    const searchAssets = async (q) => {
+      searchCalls.push({ q, at: Date.now() });
+      return {
+        status: 'ready',
+        items: [
+          { asset: '000300.SH', name: '沪深300', asset_type: 'index' },
+          { asset: '510300.SH', name: '沪深300ETF', asset_type: 'etf' },
+          { asset: '600519.SH', name: '贵州茅台', asset_type: 'stock' },
+          { asset: '113050.SH', name: '南银转债', asset_type: 'bond' },
+        ],
+        total_count: 4,
+      };
+    };
+
+    const selected = [];
+    handle.render({
+      children: h(shell.AssetSearchBox, {
+        accountNamespace: 'user-cap',
+        multiAsset: true,
+        storage,
+        searchAssets,
+        onSelect: (item) => selected.push(item),
+      }),
+    });
+    await flush();
+
+    const slot = container.querySelector('[data-asset-search-slot][data-rwb-react-asset-search="true"]');
+    const input = slot.querySelector('#asset-search-input');
+
+    // ArrowDown on closed empty input opens recent history (capped at 8)
+    getReactProps(input).onKeyDown({ key: 'ArrowDown', nativeEvent: { isComposing: false }, preventDefault() {} });
+    await flush();
+    const recentOpts = slot.querySelectorAll('[data-asset-search-result]');
+    assert.equal(recentOpts.length, 8, 'recent history popup must show at most 8 items');
+
+    // Default 180ms debounce: rapid typing should not fire within 60ms, and should fire after ~210ms
+    const t0 = Date.now();
+    input.value = '300';
+    getReactProps(input).onChange({ currentTarget: input });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(searchCalls.length, 0, '180ms debounce must hold request at 60ms');
+    await new Promise((r) => setTimeout(r, 170));
+    await flush();
+    assert.equal(searchCalls.length, 1, '180ms debounce must fire after ~230ms');
+    assert.ok(searchCalls[0].at - t0 >= 150, `expected >=150ms debounce, got ${searchCalls[0].at - t0}ms`);
+
+    // Verify clean category badges: 指数 / ETF / A股 / 债券
+    const badges = Array.from(slot.querySelectorAll('.asset-search-tag')).map((el) => ({
+      text: el.textContent,
+      cat: el.getAttribute('data-asset-category'),
+    }));
+    assert.deepEqual(
+      badges.map((b) => b.text),
+      ['指数', 'ETF', 'A股', '债券'],
+    );
+    assert.deepEqual(
+      badges.map((b) => b.cat),
+      ['指数', 'ETF', 'A股', '债券'],
+    );
+
+    // ArrowUp wraps to last item (债券), Enter selects it, and localStorage persists at most 8 items
+    getReactProps(input).onKeyDown({ key: 'ArrowUp', nativeEvent: { isComposing: false }, preventDefault() {} });
+    await flush();
+    getReactProps(input).onKeyDown({ key: 'Enter', nativeEvent: { isComposing: false }, preventDefault() {} });
+    await flush();
+    assert.equal(selected.length, 1);
+    assert.equal(selected[0].asset, '113050.SH');
+    const persisted = JSON.parse(storage.getItem('rwb.asset.recent.v1:user-cap'));
+    assert.equal(persisted.length, 8, 'localStorage recent persistence must be capped at 8 items');
+    assert.equal(persisted[0].symbol, '113050.SH');
+
+    // Throwing storage never breaks render or selection
+    const brokenStorage = {
+      getItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+      removeItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    };
+    handle.render({
+      children: h(shell.AssetSearchBox, {
+        accountNamespace: 'user-broken',
+        multiAsset: true,
+        debounceMs: 5,
+        storage: brokenStorage,
+        searchAssets,
+        onSelect: (item) => selected.push(item),
+      }),
+    });
+    await flush();
+    const input2 = container.querySelector('#asset-search-input');
+    getReactProps(input2).onFocus();
+    await flush();
+    assert.ok(container.textContent.includes('暂无最近浏览记录'));
+  });
+});
+
 test('AssetWorkspace integrates React AssetWindRail on stock detail and AssetSearchBox on watchlist & search landings', async (t) => {
   await withDomHarness(t, async ({ shell, container, handle }) => {
     const dh = makeSampleDh();
