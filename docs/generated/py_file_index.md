@@ -6840,6 +6840,24 @@ Functions:
 - `fetch_harness`
 
 
+## `app/research_web/datahub/host_protocol.py`
+
+Module docstring:
+> Structural Protocol defining the DataHub host contract expected by extracted DataHub mixins.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `threading`
+- `typing`
+
+Classes:
+- `DataHubHostProtocol`
+  - Structural contract for attributes and methods supplied by `DataHub` to its mixins.
+  - methods: catalog, admission_catalog, list, detail, rows, short, source_configuration_digest, _latest_probes, _authorize_query, _local_authorization_query, _execute_business
+
+
 ## `app/research_web/datahub/intraday_contract.py`
 
 Module docstring:
@@ -6937,6 +6955,7 @@ Imports:
 - `json`
 - `math`
 - `os`
+- `pathlib`
 - `re`
 - `store`
 - `sys`
@@ -7373,6 +7392,7 @@ Imports:
 - `asyncio`
 - `broker`
 - `catalog`
+- `collections.abc`
 - `connection_center`
 - `connections`
 - `contracts`
@@ -7425,6 +7445,55 @@ Functions:
 - `_probe_ifind_http`
 - `probe_source`
   - Probe installed integrations without retaining vendor sessions or secrets.
+
+
+## `app/research_web/datahub/provider_http.py`
+
+Module docstring:
+> Reusable pure-stdlib & httpx-compatible HTTP retry, timeout budget, proxy-strip, and error mapping helpers.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `httpx`
+- `os`
+- `providers`
+- `time`
+- `typing`
+- `urllib.error`
+- `urllib.request`
+
+Classes:
+- `TimeoutBudget`
+  - Monotonic wall-clock timeout budget shared across HTTP retry attempts.
+  - methods: __post_init__, deadline, remaining, expired, per_attempt_timeout
+- `RetryPolicy`
+  - Bounded exponential backoff retry policy for transient provider HTTP faults.
+  - methods: __post_init__, delay_for_attempt
+- `_NoRedirectHandler`
+  - methods: redirect_request
+
+Functions:
+- `strip_proxy_env`
+  - Return a shallow copy of `env` (or `os.environ`) with proxy variables removed.
+- `no_proxy_env`
+  - Temporarily clear proxy environment variables for the duration of a sync vendor call.
+- `build_httpx_client_kwargs`
+  - Build safe `httpx.AsyncClient` / `httpx.Client` keyword arguments.
+- `classify_http_status`
+  - Map an HTTP status code to a fixed, non-sensitive DataHub error code.
+- `sanitize_http_error`
+  - Convert any HTTP/transport/timeout exception into a fixed safe `ProviderError`.
+- `is_retryable_error`
+  - Return True only for transient transport, timeout, rate-limit, or 5xx faults.
+- `async_request_with_retry`
+  - Execute an async httpx request with bounded retries, shared deadline, and sanitized errors.
+- `sync_urlopen_with_retry`
+  - Pure-stdlib synchronous HTTP fetch with proxy stripping, retry backoff, and sanitized errors.
 
 
 ## `app/research_web/datahub/providers.py`
@@ -9852,12 +9921,15 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
+- `collections.abc`
 - `core.observability`
 - `hashlib`
 - `json`
 - `os`
+- `pathlib`
 - `re`
 - `store`
+- `typing`
 
 Classes:
 - `DataHubWeeklyReportMixin`
@@ -15759,6 +15831,7 @@ Imports:
 - `json`
 - `math`
 - `models`
+- `os`
 - `pathlib`
 - `re`
 - `sqlite3`
@@ -15772,7 +15845,7 @@ Classes:
   - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
 - `UnifiedLakeReaderMixin`
   - Thread-local RO connection pool and Option-A unified lake read-through methods.
-  - methods: _lake_db_path, _apply_lake_ro_pragmas, _open_lake_ro, _invalidate_lake_ro, _get_lake_ro, close, __del__, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, _detect_external_pit_scheduler, _safe_dir_bytes, unified_lake_status_summary, unified_lake_list_open_gaps
+  - methods: _lake_db_path, _apply_lake_ro_pragmas, _open_lake_ro, _invalidate_lake_ro, _get_lake_ro, close, __del__, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, _normalize_batch_symbol_candidates, read_bars_batch, _detect_external_pit_scheduler, _safe_dir_bytes, _disk_usage_cache_key, _compute_disk_usage_cached, _classify_dim_asset_group, _bars_date_bounds_for_types, _compute_asset_coverage_summary, unified_lake_status_summary, unified_lake_list_open_gaps
 
 Functions:
 - `_utc_now`
@@ -19902,6 +19975,108 @@ Functions:
 - `_iso_utc`
 
 
+## `app/research_web/pit_cockpit_backtest.py`
+
+Module docstring:
+> Pure-stdlib PIT ETF universe classification and backtest computation engine.
+
+Imports:
+- `__future__`
+- `analytics_drawdown`
+- `bisect`
+- `collections.abc`
+- `core.observability`
+- `datetime`
+- `math`
+- `pathlib`
+- `pit_cockpit_queries`
+- `sqlite3`
+- `statistics`
+- `typing`
+
+Functions:
+- `_classify_etf_category`
+- `_etf_universe_warnings`
+- `_normalize_regime_label`
+- `_normalize_etf_symbol`
+- `_build_etf_tr_series`
+  - Build deterministic 3-tier Total Return NAV series for one ETF or virtual CASH_CN.
+- `_compute_series_drawdown_core`
+  - Return `(dd_series_pct, max_dd_pct, peak_date, trough_date, recovery_days, peak_idx, trough_idx)`.
+- `_simulate_portfolio`
+  - Run deterministic daily portfolio simulation with rebalance turnover & fee drag.
+- `_build_benchmark_nav`
+- `_downsample_curve`
+- `_compute_nav_core_stats`
+  - Compute core return/vol/Sharpe/Calmar/drawdown metrics for a NAV curve.
+- `_bucket_weights_to_symbol_vector`
+  - Map 4-bucket percentage weights to normalized per-symbol target weights.
+- `_simulate_regime_dynamic_portfolio`
+  - Strictly causal 5-state regime-switching ETF portfolio simulation (zero look-ahead).
+- `query_pit_cockpit_etf_universe`
+  - Query in-lake ETF universe (plus virtual CASH_CN), presets, and GS mapping rules.
+- `execute_pit_cockpit_etf_backtest`
+  - Run pure read-only PIT ETF portfolio backtest (static or 5-state regime-dynamic).
+
+
+## `app/research_web/pit_cockpit_queries.py`
+
+Module docstring:
+> Pure-stdlib SQLite read-only query helpers for PIT Alpha Cockpit routes.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `json`
+- `math`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Functions:
+- `_normalize_symbol`
+- `_validate_iso_date`
+- `_safe_json_loads`
+- `_safe_json_dict`
+- `_num_sort_key`
+- `_table_exists`
+- `_table_columns`
+- `_to_float`
+- `_round_float`
+- `_fmt_num`
+- `_compound_return_pct`
+- `_read_macro_pit_pulse`
+  - Read local PIT macro pulse series (latest value, deltas, 60D/250D series).
+- `_read_cne6_style_pulse`
+  - Read Barra CNE6 core style factor 5D / 20D / 60D compounded returns.
+- `_compute_pattern_status`
+- `_extract_regime_win_rate`
+- `_compute_industry_quadrant`
+- `_resolve_stock_sw1_industry`
+- `_empty_portfolio_summary`
+- `_read_target_equity_budget_pct`
+- `_compute_portfolio_summary`
+- `_compute_decay_light`
+- `_derive_asset_allocation`
+- `_evaluate_journal_entries`
+- `_lookup_entry_context`
+  - Pure-stdlib PIT context enrichment (veto status, framework kill-switch status, market regime era).
+- `_build_alerts_markdown`
+- `query_pit_cockpit_overview`
+  - Query market regime soil, weekly allocation brief, decay lights, and pulses.
+- `query_pit_cockpit_patterns`
+  - Query PIT pattern probability cards with conditional regime win rates.
+- `query_pit_cockpit_factors`
+  - Query PIT quant factor shelf metrics with audit badges and filtering.
+- `query_pit_cockpit_industries`
+  - Query Shenwan Level-1 31-industry return & drawdown cycle matrix and pulses.
+- `query_pit_cockpit_vetoes`
+  - Query latest-date hard-veto radar with search, reason counts, and pagination.
+- `query_pit_cockpit_veto_check`
+  - Query single-symbol hard-veto status, latest close, and SW1 industry.
+
+
 ## `app/research_web/pit_cockpit_routes.py`
 
 Module docstring:
@@ -19909,8 +20084,6 @@ Module docstring:
 
 Imports:
 - `__future__`
-- `analytics_drawdown`
-- `bisect`
 - `collections.abc`
 - `contextlib`
 - `core.observability`
@@ -19919,13 +20092,13 @@ Imports:
 - `errno`
 - `fastapi`
 - `json`
-- `math`
 - `os`
 - `pathlib`
+- `pit_cockpit_backtest`
+- `pit_cockpit_queries`
 - `plistlib`
 - `pydantic`
 - `sqlite3`
-- `statistics`
 - `subprocess`
 - `time`
 - `typing`
@@ -19964,29 +20137,6 @@ Functions:
 - `_open_ro`
 - `_open_rw`
 - `_require_user_action`
-- `_normalize_symbol`
-- `_validate_iso_date`
-- `_safe_json_loads`
-- `_safe_json_dict`
-- `_num_sort_key`
-- `_table_exists`
-- `_table_columns`
-- `_to_float`
-- `_round_float`
-- `_compound_return_pct`
-- `_read_macro_pit_pulse`
-  - Read local PIT macro pulse series (latest value, deltas, 60D/250D series).
-- `_read_cne6_style_pulse`
-  - Read Barra CNE6 core style factor 5D / 20D / 60D compounded returns.
-- `_compute_pattern_status`
-- `_extract_regime_win_rate`
-- `_compute_industry_quadrant`
-- `_resolve_stock_sw1_industry`
-- `_empty_portfolio_summary`
-- `_read_target_equity_budget_pct`
-- `_compute_portfolio_summary`
-- `_compute_decay_light`
-- `_derive_asset_allocation`
 - `_read_intake_summary`
 - `get_pit_cockpit_overview`
   - Return market regime soil, weekly allocation brief, decay lights, Kill-Switch ablation, and veto summary.
@@ -20000,37 +20150,18 @@ Functions:
   - Return full latest-date hard-veto radar with search, reason counts, pagination, and open journal overlap.
 - `check_pit_cockpit_veto`
   - Check single-symbol hard-veto status, latest close, and SW1 industry for pre-trade gating.
-- `_evaluate_journal_entries`
 - `list_pit_cockpit_journal`
   - Return personal trade decision & intraday stop-loss journal entries plus post-mortem KPIs and portfolio risk summary.
-- `_lookup_entry_context`
-  - Pure-stdlib PIT context enrichment (veto status, framework kill-switch status, market regime era).
 - `create_pit_cockpit_journal_entry`
   - Create a trade decision / stop-loss journal entry under POSIX flock and explicit user action.
 - `update_pit_cockpit_journal_entry`
   - Update stop-loss, target price, close status, or post-mortem lesson on an existing journal entry.
 - `delete_pit_cockpit_journal_entry`
   - Delete a journal entry under POSIX flock and explicit user action.
-- `_classify_etf_category`
-- `_etf_universe_warnings`
 - `get_pit_cockpit_etf_universe`
   - Return in-lake ETF universe (plus virtual CASH_CN), presets, and GS multi-asset mapping rules.
-- `_normalize_regime_label`
-- `_normalize_etf_symbol`
-- `_build_etf_tr_series`
-  - Build deterministic 3-tier Total Return NAV series for one ETF or virtual CASH_CN.
 - `_compute_series_drawdown`
   - Return `(dd_series_pct, max_dd_pct, peak_date, trough_date, recovery_days, peak_idx, trough_idx)`.
-- `_simulate_portfolio`
-  - Run deterministic daily portfolio simulation with rebalance turnover & fee drag.
-- `_build_benchmark_nav`
-- `_downsample_curve`
-- `_compute_nav_core_stats`
-  - Compute core return/vol/Sharpe/Calmar/drawdown metrics for a NAV curve.
-- `_bucket_weights_to_symbol_vector`
-  - Map 4-bucket percentage weights to normalized per-symbol target weights.
-- `_simulate_regime_dynamic_portfolio`
-  - Strictly causal 5-state regime-switching ETF portfolio simulation (zero look-ahead).
 - `run_pit_cockpit_etf_backtest`
   - Run pure read-only PIT ETF portfolio backtest (static or causal 5-state regime-dynamic) with 3-tier TR and stress tests.
 - `_resolve_delivery_channel_store`
@@ -20038,12 +20169,10 @@ Functions:
   - Return read-only delivery channel metadata (`id`, `name`, `kind`, `enabled`) without secrets.
 - `_collect_pit_cockpit_alerts`
   - Run deterministic read-only strategy risk alert scan (PIT lake + Logic OS + delivery metadata).
-- `_build_alerts_markdown`
 - `get_pit_cockpit_alerts`
   - Return deterministic read-only strategy risk alerts (stop-loss, veto, Logic OS, regime shift) and delivery channel metadata.
 - `push_pit_cockpit_alerts`
   - Preview (dry_run=true) or dispatch (dry_run=false) a Strategy risk alert brief to a configured delivery channel.
-- `_fmt_num`
 - `handoff_pit_cockpit_report_draft`
   - Synthesize a structured Chinese Markdown weekly allocation report draft from live PIT Strategy state.
 
@@ -30222,29 +30351,7 @@ Functions:
 ## `core/services/__init__.py`
 
 Module docstring:
-> Deprecated: import from services/ instead.
-
-Imports:
-- `services.asset_analysis_service`
-- `services.crawler_ingestion_bridge`
-- `services.data_tier_service`
-- `services.document_chunker`
-- `services.document_classifier`
-- `services.document_enrichment`
-- `services.entity_extractor`
-- `services.event_extractor`
-- `services.historical_replay_service`
-- `services.ingest_service`
-- `services.news_feature_service`
-- `services.outcome_service`
-- `services.rag_retrieval`
-- `services.review_service`
-- `services.scenario_service`
-- `services.signal_service`
-- `services.signal_validator_impl`
-- `services.summary_generator`
-- `services.system_event_bus`
-- `services.taxonomy_service`
+> Core services package.
 
 
 ## `core/services/source_grader.py`
@@ -31842,20 +31949,6 @@ Module docstring:
 > Cls utils
 
 
-## `data_layer/crawlers/cls/utils/caching.py`
-
-Module docstring:
-> 缓存工具模块
-
-Imports:
-- `functools`
-- `typing`
-
-Functions:
-- `cached_property`
-  - 缓存属性装饰器
-
-
 ## `data_layer/crawlers/cls/utils/date_utils.py`
 
 Module docstring:
@@ -32790,30 +32883,6 @@ Functions:
   - 清理无关内容
 
 
-## `data_layer/crawlers/zq/zq.py`
-
-Module docstring:
-> zq.py - 知丘爬取统一入口
-
-Imports:
-- `argparse`
-- `concurrent.futures`
-- `importlib`
-- `sys`
-- `typing`
-
-Functions:
-- `_get_module_handler`
-  - 获取文档类型对应的模块处理器信息
-- `_merge_results`
-  - 合并多个模块的执行结果
-- `_filter_kwargs_for_module`
-- `_run_single_module`
-- `parse_args`
-- `args_to_kwargs`
-- `main_cli`
-
-
 ## `data_layer/normalizers/__init__.py`
 
 Module docstring:
@@ -32915,35 +32984,6 @@ Classes:
   - methods: __init__, normalize, _remove_invisible_chars, _normalize_whitespace, normalize_fullwidth, extract_clean_sentences
 
 
-## `data_layer/parsers/__init__.py`
-
-Module docstring:
-> 数据解析器
-
-Imports:
-- `data_layer.parsers.html_parser`
-
-
-## `data_layer/parsers/html_parser.py`
-
-Module docstring:
-> HTML 解析器
-
-Imports:
-- `core.observability`
-- `dataclasses`
-- `pathlib`
-- `re`
-- `typing`
-
-Classes:
-- `HTMLParseResult`
-  - HTML 解析结果
-- `HTMLParser`
-  - HTML 文档解析器
-  - methods: __init__, parse, _extract_title, _extract_text, _find_main_content, _extract_metadata, _clean_text
-
-
 ## `data_layer/repositories/__init__.py`
 
 Imports:
@@ -32958,24 +32998,6 @@ Imports:
 - `pdf_artifact_repository`
 - `processed_item_repository`
 - `trace_repository`
-
-
-## `data_layer/repositories/agent_view_repository.py`
-
-Module docstring:
-> Agent 观点仓储实现
-
-Imports:
-- `core.contracts.agent_types`
-- `core.observability`
-- `data_layer.repositories.base`
-- `data_layer.repositories.models`
-- `typing`
-
-Classes:
-- `AgentViewRepositoryImpl`
-  - Agent 观点仓储实现
-  - methods: save, list, save_conflict, list_conflicts, _to_domain_view, _pack_metadata, _unpack_metadata, _to_domain_conflict
 
 
 ## `data_layer/repositories/assertion_repository.py`
@@ -33489,23 +33511,6 @@ Functions:
 - `_aware`
   - Restore UTC awareness lost by SQLite while retaining PostgreSQL offsets.
 - `_number`
-
-
-## `data_layer/repositories/memory_asset_snapshot_repo.py`
-
-Module docstring:
-> 内存资产快照仓储 — 无 DB 依赖，用于测试和 API 默认
-
-Imports:
-- `core.contracts`
-- `core.interfaces`
-- `datetime`
-- `typing`
-
-Classes:
-- `InMemoryAssetSnapshotRepository`
-  - 内存资产快照仓储
-  - methods: __init__, save, get, list, delete, get_latest_by_canonical_id, get_by_canonical_id_and_time_range
 
 
 ## `data_layer/repositories/memory_repository.py`
@@ -34121,24 +34126,6 @@ Classes:
 - `TraceRepositoryImpl`
   - 推理追踪仓储实现
   - methods: _to_domain, _to_model, save, get, list, delete, get_by_request_type
-
-
-## `data_layer/repositories/wind_repository.py`
-
-Module docstring:
-> WindRepository — Wind 数据持久化层
-
-Imports:
-- `core.observability`
-- `data_layer.repositories.base`
-- `data_layer.repositories.models`
-- `sqlalchemy.dialects.postgresql`
-- `typing`
-
-Classes:
-- `WindRepository`
-  - Wind 数据仓储 —— 基于 PostgreSQL upsert 的持久化层
-  - methods: __init__, db, _upsert, save_consensus_estimates, get_consensus_estimates, save_margin_trading, get_margin_trading, save_block_trades, get_block_trades, save_daily_bars, get_daily_bars, close
 
 
 ## `data_layer/validation/__init__.py`
@@ -38110,345 +38097,6 @@ Classes:
 - `TemplateManager`
   - Closed compatibility boundary for the removed YAML template system.
   - methods: __init__, _retired, list_templates, __getattr__
-
-
-## `storage/migrations/env.py`
-
-Imports:
-- `alembic`
-- `data_layer.repositories.models`
-- `logging.config`
-- `os`
-- `sqlalchemy`
-
-Functions:
-- `run_migrations_offline`
-  - Run migrations in 'offline' mode.
-- `run_migrations_online`
-  - Run migrations in 'online' mode.
-
-
-## `storage/migrations/versions/001_initial_schema.py`
-
-Module docstring:
-> Initial schema
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `sqlalchemy.dialects.postgresql`
-
-Functions:
-- `upgrade`
-  - Enable required PostgreSQL extensions before creating the initial schema.
-- `downgrade`
-
-
-## `storage/migrations/versions/002_add_asset_snapshot.py`
-
-Module docstring:
-> Add asset snapshot table
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `sqlalchemy.dialects.postgresql`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/002_pdf_crawl_state_schema.py`
-
-Module docstring:
-> PDF and Crawl State Schema
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `sqlalchemy.dialects.postgresql`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/003_temporal_industry_graph.py`
-
-Module docstring:
-> Add temporal industry graph tables
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `sqlalchemy.dialects.postgresql`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/004_signal_tables.py`
-
-Module docstring:
-> Add signal, trade candidate, agent view, and blackboard conflict tables
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `sqlalchemy.dialects.postgresql`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/005_timing_tables.py`
-
-Module docstring:
-> Add timing_decision table for Timing Engine
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `sqlalchemy.dialects.postgresql`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/006_memory_learning_tables.py`
-
-Module docstring:
-> Add memory & learning tables
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `sqlalchemy.dialects.postgresql`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/007_add_stock_price_table.py`
-
-Module docstring:
-> Add stock price data table
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `sqlalchemy.dialects.postgresql`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/008_add_event_type_column.py`
-
-Module docstring:
-> Add event_type column to signal_outcome
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/009_add_structured_market_data_tables.py`
-
-Module docstring:
-> Add structured market data tables (RWB-AUTO-007)
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/010_add_wind_data_tables.py`
-
-Module docstring:
-> Add Wind data tables (wind_consensus_estimate, wind_margin_trading, wind_block_trade, wind_daily_bar)
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `typing`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/011_add_factor_store_tables.py`
-
-Module docstring:
-> Add factor store tables (factor_definition, factor_value, factor_evaluation, dynamic_factor_weight)
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `typing`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/012_add_index_structure_tables.py`
-
-Module docstring:
-> Add index structure and ETF metric tables
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `typing`
-
-Functions:
-- `upgrade`
-- `downgrade`
-- `_copy_legacy_index_components`
-
-
-## `storage/migrations/versions/013_add_research_run_tables.py`
-
-Module docstring:
-> Add evidence-first Research Run persistence.
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `typing`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/014_add_research_subject.py`
-
-Module docstring:
-> Add normalized ResearchSubject fields while preserving target_id.
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `typing`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/015_add_platform_fact_core.py`
-
-Module docstring:
-> Add merged-platform fact core, durable events, and scheduler coordination.
-
-Imports:
-- `alembic`
-- `collections.abc`
-- `sqlalchemy`
-
-Functions:
-- `upgrade`
-  - Create the five shared fact-kernel tables.
-- `downgrade`
-  - Drop the fact-kernel tables in dependency-safe order.
-
-
-## `storage/migrations/versions/016_add_theme_and_market_home.py`
-
-Module docstring:
-> Add Research Pack manifests and immutable market-home snapshots.
-
-Imports:
-- `alembic`
-- `collections.abc`
-- `sqlalchemy`
-
-Functions:
-- `upgrade`
-  - Create the two theme and facts-only home tables.
-- `downgrade`
-  - Drop theme and market-home tables.
-
-
-## `storage/migrations/versions/017_add_research_workspace_runtime.py`
-
-Module docstring:
-> Add research workspaces, bounded runtimes, Skills, teams, and notes.
-
-Imports:
-- `alembic`
-- `collections.abc`
-- `sqlalchemy`
-
-Functions:
-- `upgrade`
-  - Create the eight additive research-runtime tables.
-- `downgrade`
-  - Drop research-runtime tables in reverse dependency order.
-
-
-## `storage/migrations/versions/018_add_asset_observation.py`
-
-Module docstring:
-> Add watchlists, deterministic alerts, and persistent notifications.
-
-Imports:
-- `alembic`
-- `collections.abc`
-- `sqlalchemy`
-
-Functions:
-- `upgrade`
-  - Create the five personal-observation tables.
-- `downgrade`
-  - Drop personal-observation tables in reverse dependency order.
-
-
-## `storage/migrations/versions/019_add_runtime_workflow_kernel.py`
-
-Module docstring:
-> Add runtime-neutral workflow ledger and immutable artifacts.
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `typing`
-
-Functions:
-- `upgrade`
-- `downgrade`
-
-
-## `storage/migrations/versions/020_add_fingpt_shell.py`
-
-Module docstring:
-> Add FinGPT governance index without duplicating DSH conversation bodies.
-
-Imports:
-- `alembic`
-- `sqlalchemy`
-- `typing`
-
-Functions:
-- `upgrade`
-- `downgrade`
 
 
 ## `ingestion/__init__.py`

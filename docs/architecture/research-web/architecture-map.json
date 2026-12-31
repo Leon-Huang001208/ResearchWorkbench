@@ -293,6 +293,8 @@
         "app/research_web/market_portfolio.py",
         "app/research_web/market_indices.py",
         "app/research_web/pit_cockpit_routes.py",
+        "app/research_web/pit_cockpit_queries.py",
+        "app/research_web/pit_cockpit_backtest.py",
         "app/research_web/pit_lake.py",
         "app/research_web/specialists/",
         "app/research_web/maintenance.py",
