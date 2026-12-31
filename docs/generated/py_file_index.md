@@ -17501,7 +17501,7 @@ Imports:
 - `fingpt_harness.routes`
 - `frameworks.routes`
 - `harness_registry.routes`
-- ... 27 more
+- ... 31 more
 
 Functions:
 - `register_routers`
@@ -28056,6 +28056,753 @@ Functions:
   - Assemble nominated evidence and unverified analysis, preserving every gap.
 - `write_business_report_plan`
   - Stage all formats, preserve old canonical versions, publish JSON last.
+
+
+## `app/research_web/rsi_autopilot/__init__.py`
+
+Module docstring:
+> Autonomous RSI Research Orchestration Engine (Track A1 — Pillars 1 & 2).
+
+Imports:
+- `budget_guard`
+- `engine`
+- `routes`
+- `team`
+
+
+## `app/research_web/rsi_autopilot/budget_guard.py`
+
+Module docstring:
+> Tenant-isolated SQLite persistence, permission intersection, atomic budget ledger & kill-switch.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `sqlite3`
+- `stat`
+- `store`
+- `threading`
+- `typing`
+- `uuid`
+
+Functions:
+- `now_iso`
+- `current_month_bucket`
+- `require_owner`
+- `_parse_iso`
+- `_validate_positive_int`
+- `_normalize_string_list`
+- `_db_path`
+- `_store_lock`
+- `_harden_db_file`
+- `connect_db`
+  - Open the per-store WAL SQLite database with strict transaction discipline.
+- `_default_policy`
+- `_row_to_policy`
+- `_get_policy_conn`
+- `get_budget_policy`
+- `configure_budget_policy`
+- `intersect_permissions`
+  - Enforce Q585 strict permission intersection: subtasks can NEVER widen parent scope.
+- `_row_to_template`
+- `create_auth_template`
+- `revoke_auth_template`
+- `get_auth_template`
+- `list_auth_templates`
+- `_kill_switch_key`
+- `_row_to_kill_switch`
+- `_default_kill_switch`
+- `_kill_switch_status_conn`
+- `get_kill_switch_status`
+- `is_dispatch_blocked`
+- `set_kill_switch`
+  - Activate graded project/global stop or explicitly resume after human review (Q591–Q592).
+- `_row_to_reservation`
+- `_committed_cents_for_month`
+- `_committed_cents_for_mandate`
+- `reserve_budget`
+  - Atomically reserve step budget after checking kill-switch, unknown cost, and caps.
+- `settle_budget`
+  - Settle a reserved hold idempotently by `settlement_id` (Q587).
+- `release_budget`
+  - Release an unused budget reservation on cancel/reject (allowed during kill-switch).
+- `release_mandate_open_reservations`
+- `list_mandate_reservations`
+- `get_budget_ledger`
+
+
+## `app/research_web/rsi_autopilot/engine.py`
+
+Module docstring:
+> Deterministic Autonomous RSI Research Orchestration Engine (M1–M7 Autopilot).
+
+Imports:
+- `__future__`
+- `budget_guard`
+- `hashlib`
+- `json`
+- `logging`
+- `re`
+- `research_drafts`
+- `research_rsi.service`
+- `sqlite3`
+- `store`
+- `typing`
+- `uuid`
+
+Functions:
+- `_normalize_fingerprint`
+- `_default_title`
+- `_inspect_linked_draft`
+- `_row_to_task`
+- `_row_to_memo`
+- `_row_to_decision`
+- `_row_to_mandate_summary`
+- `_load_mandate_detail_conn`
+- `create_mandate`
+  - Generate an editable mandate card, check duplicates, intersect scope, and build 7-stage DAG.
+- `_build_decision_packet`
+- `_record_halt`
+- `_insert_memo`
+- `_has_ambiguity`
+- `advance_mandate`
+  - Deterministically advance permitted non-blocked stages until completion or human gate.
+- `_execute_stage`
+- `resolve_mandate_decision`
+  - Record an immutable human verdict and transition mandate state (never auto-launches live trading).
+- `get_mandate_detail`
+- `list_mandates`
+- `get_overview`
+
+
+## `app/research_web/rsi_autopilot/routes.py`
+
+Module docstring:
+> FastAPI router for Autonomous RSI Research Orchestration (`/api/research/rsi-autopilot`).
+
+Imports:
+- `__future__`
+- `fastapi`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `MandateCreateBody`
+  - methods: _reject_bool_int
+- `MandateAdvanceBody`
+  - methods: _reject_bool_int
+- `IcVoteBody`
+- `IcReviewCreateBody`
+- `HumanDecisionBody`
+- `KillSwitchBody`
+- `BudgetPolicyBody`
+  - methods: _reject_bool_int
+
+Functions:
+- `_resolve_store_and_owner`
+  - Fail-closed owner & store resolution matching `research_draft_routes._drafts`.
+- `get_autopilot_overview`
+- `create_autopilot_mandate`
+- `get_autopilot_mandate`
+- `advance_autopilot_mandate`
+- `create_mandate_ic_review`
+- `decide_autopilot_mandate`
+- `toggle_kill_switch`
+- `update_budget_policy`
+
+
+## `app/research_web/rsi_autopilot/team.py`
+
+Module docstring:
+> Canonical 9-specialist research team, independence guard & Investment Committee deliberation.
+
+Imports:
+- `__future__`
+- `budget_guard`
+- `json`
+- `logging`
+- `sqlite3`
+- `store`
+- `typing`
+- `uuid`
+
+Functions:
+- `list_specialist_roles`
+- `get_specialist_role`
+- `select_domain_analyst`
+  - Deterministically route a research question to the best-fit coverage specialist.
+- `validate_independence`
+  - Enforce Q146: authors can NEVER self-verify or self-approve as independent verifier/red-team.
+- `_row_to_ic_review`
+- `_compute_ic_consensus`
+- `convene_ic_review`
+  - Record a formal Investment Committee deliberation with verbatim minority opinions (Q149).
+- `list_ic_reviews`
+
+
+## `app/research_web/rsi_knowledge/__init__.py`
+
+Module docstring:
+> RSI Pillar 5: Knowledge Graph, Tiered Report Intake, Bidirectional Lineage & Obsidian Sync.
+
+Imports:
+- `graph_engine`
+- `intake_pipeline`
+- `lineage`
+- `obsidian_sync`
+- `routes`
+
+
+## `app/research_web/rsi_knowledge/graph_engine.py`
+
+Module docstring:
+> Unified financial knowledge graph & multi-hop supply-chain propagation engine.
+
+Imports:
+- `__future__`
+- `collections`
+- `intake_pipeline`
+- `json`
+- `logging`
+- `math`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Functions:
+- `_serialize_alias`
+- `_serialize_entity`
+- `_serialize_edge`
+- `_serialize_merge`
+- `_is_date_active`
+- `_load_aliases_map`
+- `create_entity`
+  - Create a stable graph entity with optional time-bounded aliases.
+- `add_entity_alias`
+  - Attach a time-bounded alias to an entity.
+- `resolve_entity_alias`
+  - Resolve an entity by canonical name or time-bounded alias active at `as_of`.
+- `merge_entities`
+  - Merge source entity into target entity with a reversible audit snapshot (Q162).
+- `revert_entity_merge`
+  - Revert a previous entity merge using its persisted audit snapshot (Q162).
+- `create_edge`
+  - Create a directed typed graph edge.
+- `get_graph`
+  - Return the tenant's full entity/edge/merge graph.
+- `_combine_direction`
+- `simulate_propagation`
+  - Simulate multi-hop supply-chain / causal shock propagation (Q165).
+
+
+## `app/research_web/rsi_knowledge/intake_pipeline.py`
+
+Module docstring:
+> Tiered research report intake pipeline & shared SQLite schema for RSI Knowledge Graph.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `hashlib`
+- `json`
+- `logging`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Functions:
+- `utc_now_iso`
+- `validate_owner`
+- `db_path_for_store`
+- `store_write_lock`
+- `open_db`
+- `_sha256_text`
+- `_normalize_text`
+- `_normalize_title`
+- `_dedup_str_list`
+- `_serialize_report`
+- `_classify_dedup`
+- `ingest_report`
+  - Ingest a research report with Q65 dedup classification and explicit full-text honesty guard.
+- `promote_report_tier`
+  - Upgrade a report tier (L0->L1->L2->L3) with extracted claims/formulas/methods & anchors.
+- `get_report`
+- `list_reports`
+
+
+## `app/research_web/rsi_knowledge/lineage.py`
+
+Module docstring:
+> Bidirectional report <-> method lineage and revision/invalidation impact propagation.
+
+Imports:
+- `__future__`
+- `collections`
+- `intake_pipeline`
+- `json`
+- `logging`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Functions:
+- `_serialize_method`
+- `_serialize_link`
+- `_resolve_node_in_conn`
+- `register_method`
+  - Register a method node inside the tenant's method library.
+- `get_method`
+- `list_methods`
+- `create_lineage_link`
+  - Create a bidirectional lineage edge between reports and/or methods.
+- `get_lineage`
+  - Return bidirectional upstream/downstream lineage and revision history for a node.
+- `record_revision_or_invalidation`
+  - Propagate revision/invalidation impact downstream via BFS with cycle guard.
+
+
+## `app/research_web/rsi_knowledge/obsidian_sync.py`
+
+Module docstring:
+> Obsidian bidirectional Markdown vault export & candidate annotation intake.
+
+Imports:
+- `__future__`
+- `intake_pipeline`
+- `json`
+- `logging`
+- `re`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Functions:
+- `_yaml_scalar`
+- `_format_frontmatter`
+- `_report_evidence_level`
+- `_parse_annotation_proposals`
+- `export_obsidian_vault_bundle`
+  - Generate deterministic Obsidian Markdown notes with YAML frontmatter & [[wikilinks]].
+- `import_obsidian_annotation`
+  - Queue Obsidian Markdown annotations/proposals into `candidate_review` (NEVER mutates formal nodes).
+- `list_obsidian_annotations`
+
+
+## `app/research_web/rsi_knowledge/routes.py`
+
+Module docstring:
+> FastAPI router for RSI Pillar 5: Knowledge Graph, Tiered Report Intake, Lineage & Obsidian Sync.
+
+Imports:
+- `__future__`
+- `fastapi`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `ReportIngestBody`
+- `ReportPromoteBody`
+- `MethodRegisterBody`
+- `LineageLinkBody`
+- `InvalidateNodeBody`
+- `AliasSpecBody`
+- `EntityCreateBody`
+- `EntityMergeBody`
+- `EdgeCreateBody`
+  - methods: _reject_bool_numeric
+- `PropagateBody`
+  - methods: _reject_bool_numeric
+- `ObsidianAnnotationBody`
+
+Functions:
+- `_resolve_store_owner`
+- `_map_domain_error`
+- `get_overview`
+- `list_reports_route`
+- `ingest_report_route`
+- `promote_report_route`
+- `list_methods_route`
+- `register_method_route`
+- `create_lineage_link_route`
+- `get_lineage_route`
+- `invalidate_node_route`
+- `get_graph_route`
+- `create_entity_route`
+- `merge_entities_route`
+- `revert_merge_route`
+- `create_edge_route`
+- `propagate_route`
+- `obsidian_export_route`
+- `list_obsidian_annotations_route`
+- `import_obsidian_annotation_route`
+
+
+## `app/research_web/rsi_strategy_studio/__init__.py`
+
+Module docstring:
+> RSI 600 Pillar 4: Strategy 5-View Studio, Factor Factory, ML Walk-Forward & Sector Rotation.
+
+Imports:
+- `factor_factory`
+- `ml_bench`
+- `routes`
+- `schema`
+- `sector_rotation`
+
+
+## `app/research_web/rsi_strategy_studio/factor_factory.py`
+
+Module docstring:
+> Persistent cross-sectional Factor Factory & pure-Python IC/quantile evaluator.
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `json`
+- `logging`
+- `math`
+- `pathlib`
+- `schema`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `FactorCatalogStore`
+  - SQLite-backed factor factory catalog with strict owner tenant isolation.
+  - methods: __init__, _connect, _init_db, ensure_owner_seeds, _row_to_dict, list_factors, create_factor, save_evaluation
+
+Functions:
+- `_utc_now`
+- `_canonical_json`
+- `_is_finite_number`
+- `_average_ranks`
+  - Compute 1-based average ranks with exact tie handling.
+- `_pearson`
+- `_spearman`
+- `_sample_std`
+- `evaluate_factor_panel`
+  - Evaluate a cross-sectional factor panel honestly with zero fabrication (Q105-Q112).
+- `build_reference_factor_panel`
+  - Deterministic multi-period cross-sectional reference demo panel (18 months x 10 assets).
+
+
+## `app/research_web/rsi_strategy_studio/ml_bench.py`
+
+Module docstring:
+> Pure-Python walk-forward grouped-by-period ML benchmark evaluator (Q75, Q113-Q120).
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `factor_factory`
+- `logging`
+- `math`
+- `typing`
+
+Functions:
+- `_is_finite`
+- `_sigmoid`
+- `_solve_linear_system`
+  - Solve Ax = b via Gaussian elimination with partial pivoting (pure stdlib).
+- `_fit_scaler`
+- `_apply_scaler`
+- `_fit_ridge_linear`
+  - Fit L2-regularized linear model with unpenalized intercept (w[0]).
+- `_fit_ridge_logistic`
+  - Fit L2-regularized logistic regression via IRLS / damped Newton-Raphson.
+- `_predict_model`
+  - Return (raw_scores, probabilities) for each test row.
+- `_predict_baseline`
+  - Simple equal-weight standardized feature score baseline.
+- `_evaluate_predictions`
+- `run_walkforward_benchmark`
+  - Run grouped-by-period walk-forward ML evaluation with isolated holdout (Q75, Q113-Q120).
+- `build_reference_ml_samples`
+  - Deterministic 30-period x 8-asset multi-feature dataset for reference_demo mode.
+
+
+## `app/research_web/rsi_strategy_studio/routes.py`
+
+Module docstring:
+> FastAPI router for RSI Strategy Studio, Factor Factory, ML Walk-Forward & Sector Rotation.
+
+Imports:
+- `__future__`
+- `factor_factory`
+- `fastapi`
+- `logging`
+- `ml_bench`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `schema`
+- `sector_rotation`
+- `store`
+- `typing`
+
+Classes:
+- `StrategyCreateBody`
+- `StrategyPatchBody`
+- `FactorCreateBody`
+  - methods: _reject_bool_int
+- `FactorEvaluateBody`
+  - methods: _reject_bool_numeric
+- `MlWalkforwardBody`
+  - methods: _reject_bool_numeric
+- `SectorRotationBody`
+  - methods: _reject_bool_numeric
+
+Functions:
+- `_resolve_owner_and_store`
+  - Resolve authenticated tenant owner matching research_draft_routes conventions.
+- `list_strategies`
+- `create_strategy`
+- `get_strategy`
+- `patch_strategy`
+- `list_factors`
+- `create_factor`
+- `evaluate_factor`
+- `run_ml_walkforward`
+- `run_sector_rotation`
+
+
+## `app/research_web/rsi_strategy_studio/schema.py`
+
+Module docstring:
+> Canonical Strategy IR, DAG validator, 5-view bidirectional projector, and SQLite store.
+
+Imports:
+- `__future__`
+- `collections`
+- `contextlib`
+- `copy`
+- `datetime`
+- `hashlib`
+- `json`
+- `logging`
+- `math`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `StrategyStudioStore`
+  - SQLite-backed (WAL mode) persistent store for canonical Strategy IRs and versions.
+  - methods: __init__, _connect, _init_db, ensure_owner_presets, list_strategies, create_strategy, get_strategy, patch_strategy, record_experiment
+
+Functions:
+- `_utc_now`
+- `_canonical_json`
+- `_sha256_hex`
+- `_is_valid_number`
+- `_ensure_int`
+- `_normalize_node`
+- `_normalize_edge`
+- `normalize_strategy_ir`
+  - Normalize raw strategy payload into canonical Strategy IR structure.
+- `validate_strategy_dag`
+  - Validate Strategy IR DAG for node types, cycles, frequency, and PIT lookahead (Q90).
+- `diff_strategy_versions`
+  - Compute deterministic structural diff between two strategy IR versions (Q96).
+- `_project_code_view`
+  - Deterministically render read-only Python strategy module projection (never eval'd).
+- `_project_natural_language_view`
+- `_project_form_view`
+- `_project_canvas_view`
+- `project_five_views`
+  - Deterministically project all 5 synchronized views from one canonical Strategy IR (Q15/Q76).
+- `apply_strategy_patch`
+  - Apply an edit from form, canvas, natural_language, or code_snippet to produce a new validated IR.
+
+
+## `app/research_web/rsi_strategy_studio/sector_rotation.py`
+
+Module docstring:
+> Zero-lookahead monthly Sector Rotation engine & Phase-2 multi-asset reuse case (Q19, Q183, Q584).
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `factor_factory`
+- `logging`
+- `math`
+- `typing`
+
+Functions:
+- `_is_finite`
+- `_normalize_weights`
+- `_compute_return_metrics`
+- `_score_cross_section`
+  - Compute cross-sectional percentile rank composite score across 4 dimensions.
+- `run_sector_rotation_backtest`
+  - Run strict T-1 zero-lookahead sector rotation backtest against equal-weight benchmark.
+- `build_reference_sector_panels`
+  - Deterministic 24-month x 10-sector reference demo dataset (explicitly labeled reference_demo).
+
+
+## `app/research_web/rsi_today/__init__.py`
+
+Module docstring:
+> Pillar 3 Today Command Deck package (`app.research_web.rsi_today`).
+
+Imports:
+- `briefing`
+- `decision_queue`
+- `routes`
+
+
+## `app/research_web/rsi_today/briefing.py`
+
+Module docstring:
+> Today Command Deck backend aggregator (Q39, Q56, Q217–Q224, Q329–Q336, Q581).
+
+Imports:
+- `__future__`
+- `datetime`
+- `logging`
+- `research_rsi`
+- `sqlite3`
+- `typing`
+
+Functions:
+- `_resolve_session_slot`
+- `_select_reading_view`
+- `_safe_read_forecasts`
+- `_safe_read_controls`
+- `_safe_read_drafts`
+- `_build_time_budget_plan`
+  - Pack highest-priority next actions inside `available_minutes` with buffer (Q331).
+- `_build_cadence_summary`
+- `build_today_command_deck`
+  - Build the 4-zone institutional Today Command Deck strictly scoped to `owner`.
+
+
+## `app/research_web/rsi_today/decision_queue.py`
+
+Module docstring:
+> Tenant-isolated Today Command Deck persistence: decisions, merged events & checkpoints.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `datetime`
+- `hashlib`
+- `json`
+- `logging`
+- `math`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `stat`
+- `typing`
+- `uuid`
+
+Functions:
+- `_is_reparse`
+- `today_db_path`
+  - Resolve the Today Command Deck SQLite database path under `store.root`.
+- `_store_write_lock`
+- `_connect`
+- `_utc_now`
+- `_utc_now_iso`
+- `_require`
+- `_require_text`
+- `_clean_optional_text`
+- `_validate_int_range`
+- `_validate_float_range`
+- `_parse_iso_datetime`
+- `_validate_optional_iso`
+- `_validate_safe_href`
+- `_validate_json_payload`
+- `_validate_impacted_links`
+- `_validate_action_items`
+- `_merge_impacted_links`
+- `_merge_action_items`
+- `compute_priority_rank`
+  - Compute Q219/Q330 deterministic priority rank.
+- `_build_reading_layers`
+  - Build Q223 3-level reading views strictly sharing identical `as_of` and `status`.
+- `_row_to_decision`
+- `_row_to_event`
+- `_row_to_checkpoint`
+- `enqueue_decision`
+  - Enqueue an independent human decision item scoped to `owner`.
+- `resolve_decision`
+  - Resolve an independent decision and append an immutable audit log entry.
+- `get_decision`
+  - Fetch a single tenant-scoped decision with its immutable audit trail.
+- `list_decisions`
+  - List tenant-scoped decisions strictly ordered by Q219/Q330 priority rank.
+- `ingest_change_event`
+  - Ingest a change alert with deterministic dedup & material revision re-surfacing (Q222/Q334).
+- `list_change_events`
+  - List tenant-scoped merged change events ordered by severity & recency.
+- `save_interrupt_checkpoint`
+  - Save an interrupt recovery checkpoint for one-click continuation (Q335).
+- `resume_checkpoint`
+  - Resume (or complete) a saved interrupt checkpoint scoped to `owner` (Q335).
+- `list_checkpoints`
+  - List tenant-scoped interrupt checkpoints ordered by most recently updated.
+
+
+## `app/research_web/rsi_today/routes.py`
+
+Module docstring:
+> FastAPI router for the Today Command Deck (`/api/research/rsi-today`).
+
+Imports:
+- `__future__`
+- `fastapi`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `ImpactedLinkBody`
+- `ActionItemBody`
+- `DecisionCreateBody`
+  - methods: _reject_bool_numeric
+- `DecisionResolveBody`
+- `EventIngestBody`
+- `CheckpointActionBody`
+  - methods: _reject_bool_minutes
+
+Functions:
+- `_tenant_context`
+- `get_command_deck`
+- `create_decision`
+- `resolve_decision_endpoint`
+- `ingest_event_endpoint`
+- `checkpoint_endpoint`
 
 
 ## `app/research_web/runtime_contract.py`

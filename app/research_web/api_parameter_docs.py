@@ -609,6 +609,84 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
         "/api/research/platform/backpressure/status",
         "可选背压限流通道名称筛选（如 export、backtest、probe）；省略时返回全部通道状态",
     ),
+    (
+        "query",
+        "cadence",
+        "/api/research/rsi-today/command-deck",
+        "今日投研指挥台节奏视图：daily（日度）、weekly（周度）或 monthly（月度）",
+    ),
+    (
+        "query",
+        "depth",
+        "/api/research/rsi-today/command-deck",
+        "今日指挥台阅读深度：1m（一分钟结论）、5m（五分钟摘要）或 deep（完整证据）",
+    ),
+    (
+        "query",
+        "session_slot",
+        "/api/research/rsi-today/command-deck",
+        "可选交易时段槽位覆盖（pre_market、intraday、post_market）",
+    ),
+    (
+        "query",
+        "available_minutes",
+        "/api/research/rsi-today/command-deck",
+        "用户当前可用决策时长预算（分钟，用于按优先级裁剪并延后低优事项）",
+    ),
+    (
+        "path",
+        "strategy_id",
+        "/api/research/rsi-studio/strategies/",
+        "策略工坊策略唯一标识",
+    ),
+    (
+        "query",
+        "library_scope",
+        "/api/research/rsi-studio/factors",
+        "可选因子库作用域筛选：draft（个人草稿库）或 shared（共享库）",
+    ),
+    (
+        "query",
+        "lifecycle_stage",
+        "/api/research/rsi-studio/factors",
+        "可选因子生命周期阶段筛选（R0–R6）",
+    ),
+    (
+        "query",
+        "status",
+        "/api/research/rsi-knowledge/reports",
+        "可选研报状态筛选（如 active、needs_revalidation、invalidated）",
+    ),
+    (
+        "query",
+        "dedup_status",
+        "/api/research/rsi-knowledge/reports",
+        "可选研报去重状态筛选（unique、exact_duplicate、layout_variant、content_revision、secondary_citation）",
+    ),
+    (
+        "query",
+        "validity_status",
+        "/api/research/rsi-knowledge/lineage/methods",
+        "可选方法有效性状态筛选（valid、needs_revalidation、invalidated）",
+    ),
+    (
+        "query",
+        "include_merged",
+        "/api/research/rsi-knowledge/graph",
+        "是否在知识图谱查询结果中包含已合并归档的历史实体节点",
+    ),
+    (
+        "query",
+        "queue_status",
+        "/api/research/rsi-knowledge/obsidian/annotations",
+        "可选 Obsidian 回流批注队列状态筛选（默认 candidate_review）",
+    ),
+    (
+        "query",
+        "target_id",
+        "/api/research/rsi-knowledge/obsidian/annotations",
+        "可选按目标研报/方法/实体标识筛选 Obsidian 批注",
+    ),
 )
 
 

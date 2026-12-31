@@ -335,7 +335,11 @@
         "app/research_web/main_parts/",
         "app/research_web/wave6_platform_routes.py",
         "app/research_web/deprecation_sunset.py",
-        "app/research_web/static_delivery.py"
+        "app/research_web/static_delivery.py",
+        "app/research_web/rsi_autopilot/",
+        "app/research_web/rsi_today/",
+        "app/research_web/rsi_strategy_studio/",
+        "app/research_web/rsi_knowledge/"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
@@ -10653,6 +10657,286 @@
       "path": "/api/server/team-notifications/dispatch",
       "declaredPath": "/api/server/team-notifications/dispatch",
       "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-autopilot/overview",
+      "source": "app/research_web/rsi_autopilot/routes.py",
+      "declaredPath": "/overview",
+      "prefix": "/api/research/rsi-autopilot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-autopilot/mandates",
+      "source": "app/research_web/rsi_autopilot/routes.py",
+      "declaredPath": "/mandates",
+      "prefix": "/api/research/rsi-autopilot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-autopilot/mandates/{mandate_id}",
+      "source": "app/research_web/rsi_autopilot/routes.py",
+      "declaredPath": "/mandates/{mandate_id}",
+      "prefix": "/api/research/rsi-autopilot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-autopilot/mandates/{mandate_id}/advance",
+      "source": "app/research_web/rsi_autopilot/routes.py",
+      "declaredPath": "/mandates/{mandate_id}/advance",
+      "prefix": "/api/research/rsi-autopilot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-autopilot/mandates/{mandate_id}/ic-review",
+      "source": "app/research_web/rsi_autopilot/routes.py",
+      "declaredPath": "/mandates/{mandate_id}/ic-review",
+      "prefix": "/api/research/rsi-autopilot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-autopilot/mandates/{mandate_id}/decision",
+      "source": "app/research_web/rsi_autopilot/routes.py",
+      "declaredPath": "/mandates/{mandate_id}/decision",
+      "prefix": "/api/research/rsi-autopilot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-autopilot/controls/kill-switch",
+      "source": "app/research_web/rsi_autopilot/routes.py",
+      "declaredPath": "/controls/kill-switch",
+      "prefix": "/api/research/rsi-autopilot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-autopilot/budget/policy",
+      "source": "app/research_web/rsi_autopilot/routes.py",
+      "declaredPath": "/budget/policy",
+      "prefix": "/api/research/rsi-autopilot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-today/command-deck",
+      "source": "app/research_web/rsi_today/routes.py",
+      "declaredPath": "/command-deck",
+      "prefix": "/api/research/rsi-today"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-today/decisions",
+      "source": "app/research_web/rsi_today/routes.py",
+      "declaredPath": "/decisions",
+      "prefix": "/api/research/rsi-today"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-today/decisions/{decision_id}/resolve",
+      "source": "app/research_web/rsi_today/routes.py",
+      "declaredPath": "/decisions/{decision_id}/resolve",
+      "prefix": "/api/research/rsi-today"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-today/events",
+      "source": "app/research_web/rsi_today/routes.py",
+      "declaredPath": "/events",
+      "prefix": "/api/research/rsi-today"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-today/checkpoints",
+      "source": "app/research_web/rsi_today/routes.py",
+      "declaredPath": "/checkpoints",
+      "prefix": "/api/research/rsi-today"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-studio/strategies",
+      "source": "app/research_web/rsi_strategy_studio/routes.py",
+      "declaredPath": "/strategies",
+      "prefix": "/api/research/rsi-studio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-studio/strategies",
+      "source": "app/research_web/rsi_strategy_studio/routes.py",
+      "declaredPath": "/strategies",
+      "prefix": "/api/research/rsi-studio"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-studio/strategies/{strategy_id}",
+      "source": "app/research_web/rsi_strategy_studio/routes.py",
+      "declaredPath": "/strategies/{strategy_id}",
+      "prefix": "/api/research/rsi-studio"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/rsi-studio/strategies/{strategy_id}",
+      "source": "app/research_web/rsi_strategy_studio/routes.py",
+      "declaredPath": "/strategies/{strategy_id}",
+      "prefix": "/api/research/rsi-studio"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-studio/factors",
+      "source": "app/research_web/rsi_strategy_studio/routes.py",
+      "declaredPath": "/factors",
+      "prefix": "/api/research/rsi-studio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-studio/factors",
+      "source": "app/research_web/rsi_strategy_studio/routes.py",
+      "declaredPath": "/factors",
+      "prefix": "/api/research/rsi-studio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-studio/factors/evaluate",
+      "source": "app/research_web/rsi_strategy_studio/routes.py",
+      "declaredPath": "/factors/evaluate",
+      "prefix": "/api/research/rsi-studio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-studio/ml/walkforward",
+      "source": "app/research_web/rsi_strategy_studio/routes.py",
+      "declaredPath": "/ml/walkforward",
+      "prefix": "/api/research/rsi-studio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-studio/sector-rotation/backtest",
+      "source": "app/research_web/rsi_strategy_studio/routes.py",
+      "declaredPath": "/sector-rotation/backtest",
+      "prefix": "/api/research/rsi-studio"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-knowledge/overview",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/overview",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-knowledge/reports",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/reports",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-knowledge/reports",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/reports",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-knowledge/reports/{report_id}/promote",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/reports/{report_id}/promote",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-knowledge/lineage/methods",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/lineage/methods",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-knowledge/lineage/methods",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/lineage/methods",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-knowledge/lineage/links",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/lineage/links",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-knowledge/lineage/{node_id}",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/lineage/{node_id}",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-knowledge/lineage/{node_id}/invalidate",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/lineage/{node_id}/invalidate",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-knowledge/graph",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/graph",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-knowledge/graph/entities",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/graph/entities",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-knowledge/graph/entities/merge",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/graph/entities/merge",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-knowledge/graph/merges/{merge_id}/revert",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/graph/merges/{merge_id}/revert",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-knowledge/graph/edges",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/graph/edges",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-knowledge/graph/propagate",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/graph/propagate",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-knowledge/obsidian/export",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/obsidian/export",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-knowledge/obsidian/annotations",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/obsidian/annotations",
+      "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-knowledge/obsidian/annotations",
+      "source": "app/research_web/rsi_knowledge/routes.py",
+      "declaredPath": "/obsidian/annotations",
+      "prefix": "/api/research/rsi-knowledge"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

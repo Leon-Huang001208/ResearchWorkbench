@@ -1204,7 +1204,44 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "app/research_web/research_rsi/",
         (
             "test_rsi_",
+            "test_rsi600_",
             "test_claw_projects.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+        ),
+    ),
+    (
+        "app/research_web/rsi_autopilot/",
+        (
+            "test_rsi600_autopilot.py",
+            "test_rsi600_batch_a_integration.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+        ),
+    ),
+    (
+        "app/research_web/rsi_today/",
+        (
+            "test_rsi600_today_command.py",
+            "test_rsi600_batch_a_integration.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+        ),
+    ),
+    (
+        "app/research_web/rsi_strategy_studio/",
+        (
+            "test_rsi600_strategy_studio.py",
+            "test_rsi600_batch_a_integration.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+        ),
+    ),
+    (
+        "app/research_web/rsi_knowledge/",
+        (
+            "test_rsi600_knowledge_graph.py",
+            "test_rsi600_batch_a_integration.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
         ),
