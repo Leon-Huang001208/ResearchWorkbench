@@ -667,6 +667,8 @@ export function buildClientRebalanceAdvisory(snapshot: Snapshot, nowIso?: string
           signalStale: Boolean(backendAdv.signal_stale),
         }
       : computeMonthEndSchedule(asOf, sigPeriod);
+    const inactiveAction =
+      backendAdv.action === 'paused_or_ended' || backendAdv.action === 'await_signal';
     return {
       has_run: backendAdv.has_run ?? true,
       start_id: typeof backendAdv.start_id === 'string' ? backendAdv.start_id : activeRun.id,
@@ -685,7 +687,7 @@ export function buildClientRebalanceAdvisory(snapshot: Snapshot, nowIso?: string
       cash: finiteNum(backendAdv.cash),
       position_value: finiteNum(backendAdv.position_value),
       max_order_value: finiteNum(backendAdv.max_order_value),
-      suggested_trade_value: finiteNum(backendAdv.suggested_trade_value),
+      suggested_trade_value: inactiveAction ? null : finiteNum(backendAdv.suggested_trade_value),
       uncapped_trade_value: finiteNum(backendAdv.uncapped_trade_value),
       action: backendAdv.action,
       action_label:
@@ -698,7 +700,7 @@ export function buildClientRebalanceAdvisory(snapshot: Snapshot, nowIso?: string
       pending_count: typeof backendAdv.pending_count === 'number' ? backendAdv.pending_count : 0,
       reconciled: Boolean(backendAdv.reconciled),
       reconcile_required: Boolean(backendAdv.reconcile_required),
-      limit_exceeded: Boolean(backendAdv.limit_exceeded),
+      limit_exceeded: inactiveAction ? false : Boolean(backendAdv.limit_exceeded),
       expires_at: typeof backendAdv.expires_at === 'string' ? backendAdv.expires_at : latestRes.expires_at ?? null,
       summary_note: backendAdv.summary_note,
       source: 'backend',
@@ -833,7 +835,10 @@ export function buildClientRebalanceAdvisory(snapshot: Snapshot, nowIso?: string
 
   let suggestedTradeValue: number | null = null;
   let limitExceeded = false;
-  if (action === 'hold' && driftWeight !== null && Math.abs(driftWeight) <= DRIFT_HOLD_TOLERANCE) {
+  if (action === 'paused_or_ended' || action === 'await_signal') {
+    suggestedTradeValue = null;
+    limitExceeded = false;
+  } else if (action === 'hold' && driftWeight !== null && Math.abs(driftWeight) <= DRIFT_HOLD_TOLERANCE) {
     suggestedTradeValue = 0;
     uncappedTradeValue = 0;
   } else if (uncappedTradeValue !== null) {
@@ -931,7 +936,13 @@ export function formatRebalanceChecklistText(advisory: RebalanceAdvisory): strin
     `目标仓位：${fmtPct(advisory.target_weight, 1)}${advisory.signal_period ? `（信号期：${advisory.signal_period}）` : ''}`,
     `当前实盘仓位：${fmtPct(advisory.actual_weight, 1)}${advisory.nav !== null ? `（账户净值：${fmtNum(advisory.nav, 2)}）` : ''}`,
     `仓位偏离：${fmtSignedPct(advisory.drift_weight, 1)}`,
-    `建议动作：${advisory.action_label}${advisory.suggested_trade_value !== null ? `（建议金额：${fmtSignedNum(advisory.suggested_trade_value, 2)}）` : ''}`,
+    `建议动作：${advisory.action_label}${
+      advisory.suggested_trade_value !== null &&
+      advisory.action !== 'paused_or_ended' &&
+      advisory.action !== 'await_signal'
+        ? `（建议金额：${fmtSignedNum(advisory.suggested_trade_value, 2)}）`
+        : ''
+    }`,
     `下次月末复核：${advisory.next_signal_date}（倒计时 ${advisory.days_to_next_signal} 天）`,
     `风险核验：在途委托 ${advisory.pending_count} 笔 · ${advisory.reconcile_required ? '待完成逐日对账' : '已完成逐日对账'}${advisory.limit_exceeded && advisory.max_order_value !== null ? ` · 已触发单笔限额 ${fmtNum(advisory.max_order_value, 2)}` : ''}${advisory.signal_stale ? ' · 信号已滞后' : ''}`,
     `执行提示：${advisory.summary_note}`,
@@ -1237,7 +1248,8 @@ export function RsiSimulationCockpit({
               data-tooltip={
                 advisory.suggested_trade_value !== null &&
                 advisory.action !== 'hold' &&
-                advisory.action !== 'await_signal'
+                advisory.action !== 'await_signal' &&
+                advisory.action !== 'paused_or_ended'
                   ? `建议调仓金额 ${fmtSignedNum(advisory.suggested_trade_value, 2)}${advisory.limit_exceeded && advisory.max_order_value !== null ? `（已按单笔限额 ${fmtNum(advisory.max_order_value, 2)} 截断）` : ''}`
                   : advisory.action === 'hold'
                     ? '偏离在容差内，维持现有仓位'
@@ -1246,7 +1258,8 @@ export function RsiSimulationCockpit({
             >
               {advisory.suggested_trade_value !== null &&
               advisory.action !== 'hold' &&
-              advisory.action !== 'await_signal'
+              advisory.action !== 'await_signal' &&
+              advisory.action !== 'paused_or_ended'
                 ? `建议 ${fmtSignedNum(advisory.suggested_trade_value, 2)}${advisory.limit_exceeded ? ' · 触发限额' : ''}`
                 : advisory.action === 'hold'
                   ? '偏离在容差内'

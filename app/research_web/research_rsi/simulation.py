@@ -1121,8 +1121,13 @@ def _advisory_from_state(
     else:
         action = "sell"
 
-    if action == "hold" and drift_weight is not None and abs(drift_weight) <= DRIFT_HOLD_TOLERANCE:
-        suggested_trade_value: float | None = 0.0
+    if action in ("paused_or_ended", "await_signal"):
+        suggested_trade_value: float | None = None
+        limit_exceeded = False
+    elif (
+        action == "hold" and drift_weight is not None and abs(drift_weight) <= DRIFT_HOLD_TOLERANCE
+    ):
+        suggested_trade_value = 0.0
         uncapped_trade_value = 0.0
         limit_exceeded = False
     elif uncapped_trade_value is not None:

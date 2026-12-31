@@ -278,6 +278,10 @@ def test_advisory_paused_ended_and_expired_states() -> None:
             "2026-03-01T00:00:00+00:00",
             _base_run_result(
                 state="paused",
+                cash=100000.0,
+                positions={},
+                nav=100000.0,
+                max_order_value=50000.0,
                 signal={"id": "sig-p", "period": "2026-02", "target": 0.8},
             ),
         ),
@@ -286,18 +290,34 @@ def test_advisory_paused_ended_and_expired_states() -> None:
     assert paused_adv["action"] == "paused_or_ended"
     assert paused_adv["action_label"] == "已暂停或结束"
     assert paused_adv["expired"] is False
+    # Drift remains visible for diagnostics, but fail-closed suppresses trade value & limit alert
+    assert paused_adv["drift_weight"] == pytest.approx(-0.8)
+    assert paused_adv["suggested_trade_value"] is None
+    assert paused_adv["limit_exceeded"] is False
+    assert "单笔限额" not in paused_adv["summary_note"]
 
     ended_records = [
         _make_record(
             "start-e",
             "start",
             "2026-03-01T00:00:00+00:00",
-            _base_run_result(state="ended"),
+            _base_run_result(
+                state="ended",
+                cash=100000.0,
+                positions={},
+                nav=100000.0,
+                max_order_value=50000.0,
+                signal={"id": "sig-e", "period": "2026-02", "target": 0.8},
+            ),
         ),
     ]
     ended_adv = simulation.build_rebalance_advisory(ended_records, as_of="2026-03-15")
     assert ended_adv["action"] == "paused_or_ended"
     assert ended_adv["action_label"] == "已暂停或结束"
+    assert ended_adv["drift_weight"] == pytest.approx(-0.8)
+    assert ended_adv["suggested_trade_value"] is None
+    assert ended_adv["limit_exceeded"] is False
+    assert "单笔限额" not in ended_adv["summary_note"]
 
     expired_records = [
         _make_record(
@@ -306,6 +326,10 @@ def test_advisory_paused_ended_and_expired_states() -> None:
             "2026-03-01T00:00:00+00:00",
             _base_run_result(
                 state="running",
+                cash=100000.0,
+                positions={},
+                nav=100000.0,
+                max_order_value=50000.0,
                 expires_at="2026-03-10T00:00:00+00:00",
                 signal={"id": "sig-x", "period": "2026-02", "target": 0.8},
             ),
@@ -315,6 +339,10 @@ def test_advisory_paused_ended_and_expired_states() -> None:
     assert expired_adv["expired"] is True
     assert expired_adv["action"] == "paused_or_ended"
     assert expired_adv["action_label"] == "已暂停或结束"
+    assert expired_adv["drift_weight"] == pytest.approx(-0.8)
+    assert expired_adv["suggested_trade_value"] is None
+    assert expired_adv["limit_exceeded"] is False
+    assert "单笔限额" not in expired_adv["summary_note"]
 
 
 def test_advisory_calendar_month_end_schedule_leap_year_rollover_and_stale() -> None:

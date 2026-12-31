@@ -245,9 +245,15 @@ test('Wave 10 M6 buildClientRebalanceAdvisory handles empty snapshot, backend pr
   const pausedAdv = mod.buildClientRebalanceAdvisory(stalePausedSnap, '2026-04-10T00:00:00Z');
   assert.equal(pausedAdv.action, 'paused_or_ended');
   assert.equal(pausedAdv.action_label, '已暂停或结束');
+  assert.ok(Math.abs(pausedAdv.drift_weight - -0.8) < 1e-6);
+  assert.equal(pausedAdv.suggested_trade_value, null);
+  assert.equal(pausedAdv.limit_exceeded, false);
+  assert.doesNotMatch(pausedAdv.summary_note, /单笔限额/);
   assert.equal(pausedAdv.signal_stale, true);
   assert.equal(pausedAdv.next_signal_date, '2026-04-30');
   assert.equal(pausedAdv.days_to_next_signal, 20);
+  const pausedChecklist = mod.formatRebalanceChecklistText(pausedAdv);
+  assert.doesNotMatch(pausedChecklist, /建议金额/);
 
   const checklistText = mod.formatRebalanceChecklistText(beAdv);
   assert.match(checklistText, /月度调仓提醒与仓位偏离清单/);
