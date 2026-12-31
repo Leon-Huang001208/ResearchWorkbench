@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
@@ -15,6 +16,13 @@ from core.observability import get_logger
 
 from .. import qa_acceptance
 from .contracts import BusinessQuery
+from .provider_http import (
+    RetryPolicy,
+    TimeoutBudget,
+    async_stream_bytes_with_retry,
+    build_httpx_client_kwargs,
+    log_provider_http_failure,
+)
 from .providers import MAX_ROWS, ProviderError, Result
 
 log = get_logger(__name__)
@@ -111,6 +119,7 @@ async def fetch(
     """Bounded read of Golddata Intel API preserving /radar cache_stale semantics."""
     dataset = str(query.parameters.get("dataset", "overview"))
     result = Result(provider_id=SOURCE, source_url=UPSTREAM)
+    started = time.perf_counter()
     try:
         if qa_acceptance.acceptance_enabled():
             log.warning("datahub_intel_acceptance_blocked")
@@ -118,31 +127,50 @@ async def fetch(
         args = _parse_arguments(query)
         path, params = _build_request(dataset, args)
         result.source_url = UPSTREAM + path
+        budget = TimeoutBudget(float(DEADLINE))
         async with asyncio.timeout(DEADLINE):
-            async with (
-                httpx.AsyncClient(
+            async with httpx.AsyncClient(
+                **build_httpx_client_kwargs(
+                    timeout=float(DEADLINE),
                     transport=transport,
-                    timeout=DEADLINE,
                     follow_redirects=False,
-                    trust_env=False,
-                ) as client,
-                client.stream("GET", UPSTREAM + path, params=params) as response,
-            ):
-                if response.is_redirect:
-                    raise ProviderError("redirect_denied")
-                if response.status_code == 404:
-                    raise ProviderError("intel_not_found")
-                if response.status_code != 200:
-                    raise ProviderError("intel_upstream_unavailable")
-                mime = response.headers.get("content-type", "").split(";", 1)[0].strip()
+                    strip_proxy=True,
+                )
+            ) as client:
+                try:
+                    raw, resp_headers, _encoding = await async_stream_bytes_with_retry(
+                        client,
+                        "GET",
+                        UPSTREAM + path,
+                        params=params,
+                        policy=RetryPolicy(max_attempts=2, base_delay=0.05, max_delay=0.2),
+                        budget=budget,
+                        per_attempt_cap=float(DEADLINE),
+                        max_bytes=RESPONSE_LIMIT,
+                        status_error_mapper=lambda code: (
+                            "intel_not_found" if code == 404 else "intel_upstream_unavailable"
+                        ),
+                        provider=SOURCE,
+                    )
+                except ProviderError as exc:
+                    code = str(exc)
+                    if code == "response_size_limit":
+                        raise ProviderError("intel_response_too_large") from None
+                    if code in {"provider_timeout", "deadline"}:
+                        raise ProviderError("intel_upstream_timeout") from None
+                    if code in {
+                        "vendor_unreachable",
+                        "vendor_rate_limited",
+                        "vendor_auth_failed",
+                        "vendor_permission_denied",
+                        "provider_error",
+                        "invalid_content_length",
+                    }:
+                        raise ProviderError("intel_upstream_unavailable") from None
+                    raise
+                mime = resp_headers.get("content-type", "").split(";", 1)[0].strip()
                 if mime != "application/json" and not mime.endswith("+json"):
                     raise ProviderError("intel_invalid_response")
-                chunks = bytearray()
-                async for chunk in response.aiter_bytes():
-                    chunks.extend(chunk)
-                    if len(chunks) > RESPONSE_LIMIT:
-                        raise ProviderError("intel_response_too_large")
-        raw = bytes(chunks)
         payload = json.loads(raw)
         data = payload.get("data", payload) if isinstance(payload, dict) else payload
         if not isinstance(data, (dict, list)):
@@ -199,15 +227,37 @@ async def fetch(
     except (TimeoutError, httpx.TimeoutException) as exc:
         result.status = "failed"
         result.limitations = ["intel_upstream_timeout"]
-        log.warning("datahub_intel_timeout", dataset=dataset, error_type=type(exc).__name__)
+        log_provider_http_failure(
+            log,
+            "datahub_intel_timeout",
+            provider=SOURCE,
+            exc=exc,
+            started_at=started,
+            dataset=dataset,
+        )
     except httpx.HTTPError as exc:
         result.status = "failed"
         result.limitations = ["intel_upstream_unavailable"]
-        log.warning("datahub_intel_http_error", dataset=dataset, error_type=type(exc).__name__)
+        log_provider_http_failure(
+            log,
+            "datahub_intel_http_error",
+            provider=SOURCE,
+            exc=exc,
+            started_at=started,
+            dataset=dataset,
+        )
     except ProviderError as exc:
         result.status = "failed"
         result.limitations = [str(exc)]
-        log.warning("datahub_intel_rejected", dataset=dataset, code=str(exc))
+        log_provider_http_failure(
+            log,
+            "datahub_intel_rejected",
+            provider=SOURCE,
+            exc=exc,
+            started_at=started,
+            dataset=dataset,
+            code=str(exc),
+        )
     except (ValueError, UnicodeError, TypeError) as exc:
         result.status = "failed"
         result.limitations = ["intel_invalid_response"]

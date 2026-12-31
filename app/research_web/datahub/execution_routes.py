@@ -64,8 +64,16 @@ _DOMAIN_ERRORS = (
     QuerySchedulerError,
 )
 
+_DomainError = (
+    TierPolicyError
+    | RoutingLifecycleError
+    | ToolVersioningError
+    | VersionManifestError
+    | QuerySchedulerError
+)
 
-def _to_store_error(exc: _DOMAIN_ERRORS) -> StoreError:
+
+def _to_store_error(exc: _DomainError) -> StoreError:
     return StoreError(str(exc), exc.code, exc.status_code)
 
 

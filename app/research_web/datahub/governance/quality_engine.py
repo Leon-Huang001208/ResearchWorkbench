@@ -224,7 +224,9 @@ class ScenarioQualityScorer:
         breakdown = {
             dim: {
                 "weight": preset.weights[dim],
-                "score": round(normalized[dim] * 100.0, 2) if normalized[dim] is not None else None,
+                "score": (
+                    round(dim_val * 100.0, 2) if (dim_val := normalized[dim]) is not None else None
+                ),
                 "raw": normalized[dim],
                 "hard_gate": preset.hard_gates.get(dim),
                 "verified": normalized[dim] is not None,

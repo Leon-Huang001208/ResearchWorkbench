@@ -915,7 +915,8 @@ def fetch_midday_pulse_via_datahub(
             lu_rows = lu_env.get("rows") or []
             if lu_rows:
                 pulse["limit_up_count"] = len(lu_rows)
-            b_data = lu_env.get("data") if isinstance(lu_env.get("data"), dict) else {}
+            raw_b_data = lu_env.get("data")
+            b_data: dict[str, Any] = raw_b_data if isinstance(raw_b_data, dict) else {}
             for k in (
                 "up_count",
                 "down_count",
@@ -942,12 +943,16 @@ def fetch_midday_pulse_via_datahub(
             )
 
     # Estimate turnover from SSE + SZSE index quote rows if both returned by DataHub
+    sse_item = by_id.get("SSE")
+    szse_item = by_id.get("SZSE")
     if (
         pulse.get("amount_bn") is None
-        and by_id.get("SSE", {}).get("amount")
-        and by_id.get("SZSE", {}).get("amount")
+        and isinstance(sse_item, dict)
+        and isinstance(szse_item, dict)
+        and sse_item.get("amount")
+        and szse_item.get("amount")
     ):
-        amt_sum = float(by_id["SSE"]["amount"]) + float(by_id["SZSE"]["amount"])
+        amt_sum = float(sse_item["amount"]) + float(szse_item["amount"])
         if amt_sum > 0:
             amt_bn = round(amt_sum / 1e8, 1) if amt_sum > 1e7 else round(amt_sum, 1)
             bj = _beijing_now()

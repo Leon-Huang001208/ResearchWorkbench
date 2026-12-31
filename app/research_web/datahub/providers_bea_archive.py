@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import math
 import re
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from html.parser import HTMLParser
@@ -16,6 +17,13 @@ import httpx
 from core.observability import get_logger
 
 from .contracts import BusinessQuery
+from .provider_http import (
+    RetryPolicy,
+    TimeoutBudget,
+    async_stream_bytes_with_retry,
+    build_httpx_client_kwargs,
+    log_provider_http_failure,
+)
 from .providers import MAX_RESPONSE_BYTES, ProviderError, Result
 
 log = get_logger(__name__)
@@ -173,28 +181,53 @@ async def fetch(query: BusinessQuery, *, transport=None):
     validate_supported_query(query)
     originals = []
     rows = []
+    started = time.perf_counter()
+    budget = TimeoutBudget(15.0)
     try:
         async with asyncio.timeout(15):
             async with httpx.AsyncClient(
-                transport=transport,
-                trust_env=False,
-                follow_redirects=False,
-                timeout=6,
+                **build_httpx_client_kwargs(
+                    timeout=6.0,
+                    transport=transport,
+                    follow_redirects=False,
+                    strip_proxy=True,
+                )
             ) as client:
                 for release in CATALOG:
-                    async with client.stream("GET", release.url) as response:
-                        if response.status_code != 200:
-                            raise ProviderError("vendor_unreachable")
-                        raw = bytearray()
-                        async for chunk in response.aiter_bytes():
-                            raw.extend(chunk)
-                            if len(raw) > MAX_RESPONSE_BYTES:
-                                raise ProviderError("response_limit")
-                    original = bytes(raw)
+                    try:
+                        original, _headers, _encoding = await async_stream_bytes_with_retry(
+                            client,
+                            "GET",
+                            release.url,
+                            policy=RetryPolicy(max_attempts=2, base_delay=0.05, max_delay=0.2),
+                            budget=budget,
+                            per_attempt_cap=6.0,
+                            max_bytes=MAX_RESPONSE_BYTES,
+                            status_error_mapper=lambda _code: "vendor_unreachable",
+                            provider="bea_archive",
+                        )
+                    except ProviderError as exc:
+                        if str(exc) == "response_size_limit":
+                            raise ProviderError("response_limit") from None
+                        log_provider_http_failure(
+                            log,
+                            "datahub_bea_release_fetch_failed",
+                            provider="bea_archive",
+                            exc=exc,
+                            started_at=started,
+                            release=release.identifier,
+                        )
+                        raise ProviderError("vendor_unreachable") from None
                     rows.append(parse_release(original, release))
                     originals.append(original)
-    except (httpx.HTTPError, TimeoutError):
-        log.warning("datahub_bea_release_fetch_failed")
+    except (httpx.HTTPError, TimeoutError) as exc:
+        log_provider_http_failure(
+            log,
+            "datahub_bea_release_fetch_failed",
+            provider="bea_archive",
+            exc=exc,
+            started_at=started,
+        )
         raise ProviderError("vendor_unreachable") from None
     log.info("datahub_bea_release_fetched", releases=len(rows))
     return Result(

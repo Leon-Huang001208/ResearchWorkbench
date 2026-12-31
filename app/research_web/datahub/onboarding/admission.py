@@ -125,6 +125,7 @@ def plan_implementation_tier(
     """Select the lowest-maintenance implementation tier satisfying protocol constraints."""
     proto = (protocol or "https_rest").strip().lower()
     rejected: list[dict[str, str]] = []
+    blueprint: dict[str, Any]
 
     if existing_provider_registered and not (
         requires_custom_session or requires_async_multistage or requires_local_terminal

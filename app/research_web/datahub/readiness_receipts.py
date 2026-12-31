@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from threading import Lock
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from core.observability import get_logger
 
@@ -42,7 +42,7 @@ def _utc(value: datetime) -> datetime:
 def _select(entries: tuple[RecordedValidation, ...], key: EvidenceKey, cutoff: datetime):
     if not isinstance(entries, tuple):
         raise MarketStoreError("invalid_receipt_history")
-    visible = {}
+    visible: dict[datetime, tuple[tuple[Any, ...], ReadinessEvidence]] = {}
     for entry in entries:
         checkpoint()
         if not isinstance(entry, RecordedValidation):
@@ -53,9 +53,13 @@ def _select(entries: tuple[RecordedValidation, ...], key: EvidenceKey, cutoff: d
         proof = entry.evidence
         if proof.key != key or type(proof.accepted) is not bool:
             raise MarketStoreError("receipt_mismatch")
+        if proof.validated_at is None:
+            raise MarketStoreError("timezone_required")
         captured, validated = _utc(proof.captured_at), _utc(proof.validated_at)
         if not captured <= validated <= recorded:
             raise MarketStoreError("invalid_receipt_time")
+        if proof.validation_ref is None or proof.ruleset is None:
+            raise MarketStoreError("invalid_identity")
         for value in (proof.capture_ref, proof.validation_ref, proof.ruleset):
             identifier(value)
         # Normalize instants before comparing: equal local wall times can span a DST fold.
@@ -73,13 +77,14 @@ def _select(entries: tuple[RecordedValidation, ...], key: EvidenceKey, cutoff: d
     if not visible:
         return None
     previous = None
-    refs = {}
+    refs: dict[str, tuple[Any, ...]] = {}
     for recorded in sorted(visible):
         identity, proof = visible[recorded]
         if previous and (
             identity[:2] != previous[:2] or identity[2] <= previous[2] and identity != previous
         ):
             raise MarketStoreError("conflicting_receipt_history")
+        assert proof.validation_ref is not None
         if refs.setdefault(proof.validation_ref, identity) != identity:
             raise MarketStoreError("reused_verdict_reference")
         previous = identity
@@ -145,7 +150,7 @@ class BoundReadiness:
         raise MarketStoreError("warehouse_access_denied")
 
     @property
-    def service(self):
+    def service(self) -> BoundReadiness:
         # Keep reads and policy rechecks behind the same Host binding.
         return self
 
@@ -161,7 +166,16 @@ class BoundReadiness:
         self.store.require_read_access(actor, scope)
         self._check()
 
-    def read_range(self, actor, scope, dataset, start, end, *, as_of):
+    def read_range(
+        self,
+        actor: str,
+        scope: StoreScope,
+        dataset: DatasetIdentity,
+        start: date,
+        end: date,
+        *,
+        as_of: datetime,
+    ) -> Any:
         if (actor, scope, dataset) != (self.actor, self.scope, self.dataset) or start != end:
             raise MarketStoreError("warehouse_access_denied")
         day(start)

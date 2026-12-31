@@ -7,7 +7,7 @@ Never deserialize either from a request or infer validation from a schedule.
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
-from typing import Literal
+from typing import Any, Literal, Protocol
 
 from core.observability import get_logger
 
@@ -55,6 +55,28 @@ class ReadinessEvidence:
     validation_ref: str | None
     ruleset: str | None
     accepted: bool | None
+
+
+class _ReadinessStoreProtocol(Protocol):
+    def require_read_access(self, actor: str, scope: StoreScope) -> None: ...
+
+    def read_range(
+        self,
+        actor: str,
+        scope: StoreScope,
+        dataset: DatasetIdentity,
+        start: date,
+        end: date,
+        *,
+        as_of: datetime,
+    ) -> Any: ...
+
+
+class ReadinessReaderProtocol(Protocol):
+    @property
+    def service(self) -> _ReadinessStoreProtocol: ...
+
+    def lookup(self, key: EvidenceKey, cutoff: datetime) -> ReadinessEvidence | None: ...
 
 
 @dataclass(frozen=True)
@@ -108,6 +130,8 @@ def _matches_daily_receipt(
         return True  # Other trusted Host issuers have their own reference formats.
     if dataset.frequency != "daily" or any(type(f.value) not in (int, float) for f in facts):
         return False
+    if proof.validation_ref is None:
+        return False
     try:
         hash_value(proof.capture_ref)
         hash_value(proof.validation_ref)
@@ -150,7 +174,7 @@ def query_readiness(
     dataset: DatasetIdentity,
     target_period: date,
     as_of: datetime,
-    reader: ReadinessReader,
+    reader: ReadinessReaderProtocol,
 ) -> ReadinessResult:
     """Read one scalar per declared metric. Never fetch, refresh or fall back."""
     try:
