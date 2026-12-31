@@ -98,6 +98,25 @@ class EtfBacktestPlanBody(BaseModel):
         return value
 
 
+class EtfBacktestCompareBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    decision_id: str = Field(min_length=1, max_length=128)
+    symbols: list[str] = Field(max_length=50)
+    account_id: str = Field(default="paper-etf", min_length=1, max_length=128)
+    initial_cash: float = Field(default=100000.0, gt=0, le=1e14)
+    fee_bps: float = Field(default=1.0, ge=0, le=500)
+    slippage_bps: float = Field(default=2.0, ge=0, le=500)
+    fill_price_basis: Literal["open", "close"] = "open"
+    include_dividends: bool = True
+
+    @field_validator("initial_cash", "fee_bps", "slippage_bps", mode="before")
+    @classmethod
+    def _reject_bool_numeric(cls, value):
+        if type(value) is bool:
+            raise ValueError("数值字段不能为布尔值")
+        return value
+
+
 def _drafts(request: Request, response: Response) -> ResearchDrafts:
     response.headers["Cache-Control"] = "private, no-store"
     try:
@@ -824,6 +843,30 @@ def backtest_plan(
         include_dividends=body.include_dividends,
         bind_pit_replay_receipt=body.bind_pit_replay_receipt,
         periods_filter=body.periods,
+    )
+
+
+@router.post("/{draft_id}/rsi/backtest/compare")
+def backtest_compare(
+    request: Request,
+    response: Response,
+    draft_id: DraftId,
+    body: EtfBacktestCompareBody,
+):
+    drafts = _authenticated_upload_drafts(request, response)
+    drafts.get(draft_id)
+    return etf_backtest_builder.compare_etf_vehicles(
+        drafts.store,
+        draft_id,
+        owner=drafts.owner,
+        decision_id=body.decision_id,
+        symbols=body.symbols,
+        account_id=body.account_id,
+        initial_cash=body.initial_cash,
+        fee_bps=body.fee_bps,
+        slippage_bps=body.slippage_bps,
+        fill_price_basis=body.fill_price_basis,
+        include_dividends=body.include_dividends,
     )
 
 

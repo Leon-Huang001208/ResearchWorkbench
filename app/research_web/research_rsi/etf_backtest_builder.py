@@ -60,6 +60,8 @@ _DEFAULT_LOT = 100
 _DEFAULT_CURRENCY = "CNY"
 _MAX_EVENTS = 1500
 _MAX_VEHICLE_LIMIT = 200
+_MAX_COMPARE_SYMBOLS = 5
+_MIN_CAGR_DAYS = 30
 _LIMIT_LOCK_PCT = 9.9
 
 
@@ -1130,4 +1132,386 @@ def build_etf_backtest_plan(
         },
         "pit_evidence_refs": deduped_refs,
         "receipt_bound": receipt_bound,
+    }
+
+
+# ----------------------------------------------------------------------
+# Multi-ETF horizontal comparison (POST /{draft_id}/rsi/backtest/compare)
+# ----------------------------------------------------------------------
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _normalize_compare_symbols(symbols: Any) -> list[str]:
+    if not isinstance(symbols, (list, tuple)):
+        raise StoreError(
+            "横向对比标的列表须包含 1 至 5 个有效的非空代码",
+            "invalid_compare_symbols",
+            422,
+        )
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for raw in symbols:
+        if not isinstance(raw, str):
+            raise StoreError(
+                "横向对比标的列表须包含 1 至 5 个有效的非空代码",
+                "invalid_compare_symbols",
+                422,
+            )
+        cleaned = raw.strip().upper()
+        if not cleaned:
+            raise StoreError(
+                "横向对比标的代码不能为空",
+                "invalid_compare_symbols",
+                422,
+            )
+        if cleaned not in seen:
+            seen.add(cleaned)
+            deduped.append(cleaned)
+    if not deduped or len(deduped) > _MAX_COMPARE_SYMBOLS:
+        raise StoreError(
+            f"横向对比标的去重后须为 1 至 {_MAX_COMPARE_SYMBOLS} 个（当前 {len(deduped)} 个）",
+            "invalid_compare_symbols",
+            422,
+        )
+    return deduped
+
+
+def _resolve_draft_owner(store: Any, draft_id: str, owner: str | None) -> str:
+    if owner is not None:
+        if (
+            not isinstance(owner, str)
+            or not owner.strip()
+            or owner in ("local_primary", "__unidentified_tenant__")
+        ):
+            raise StoreError(
+                "执行多标的横向对比需要已核实的独立账号", "upload_identity_required", 403
+            )
+        return owner.strip()
+
+    with store.write_lock:
+        buckets = (store.data or {}).get("research_drafts") or {}
+        matches = [
+            acct
+            for acct, bucket in buckets.items()
+            if isinstance(acct, str)
+            and acct.strip()
+            and acct not in ("local_primary", "__unidentified_tenant__")
+            and isinstance(bucket, dict)
+            and isinstance(bucket.get("items"), dict)
+            and draft_id in bucket["items"]
+        ]
+    if len(matches) == 1:
+        return matches[0]
+    raise StoreError("执行多标的横向对比需要已核实的独立账号", "upload_identity_required", 403)
+
+
+def _compute_compare_item_metrics(
+    symbol: str,
+    plan: dict[str, Any],
+    initial_cash_f: float,
+) -> dict[str, Any]:
+    vehicle = plan.get("vehicle") or {}
+    preview = plan.get("preview") or {}
+    entries = preview.get("entries") or []
+    curve = preview.get("curve") or []
+    gaps = preview.get("gaps") or []
+    ledger_book = preview.get("ledger") or {}
+    differences = preview.get("differences") or {}
+    theory = preview.get("theory") or {}
+
+    trade_count = 0
+    restricted_count = 0
+    mark_navs: list[float] = []
+    for entry in entries:
+        ev = entry.get("event") or {}
+        kind = ev.get("kind")
+        reason = str(entry.get("reason") or "").strip()
+        posted = bool(entry.get("posted"))
+        if kind == "fill":
+            if posted and not reason:
+                trade_count += 1
+            else:
+                restricted_count += 1
+        elif kind == "mark" and posted:
+            lb = entry.get("ledger") or {}
+            nav_val = lb.get("nav")
+            if _is_finite_number(nav_val) and float(nav_val) > 0:
+                mark_navs.append(float(nav_val))
+
+    total_fees = (
+        round(float(ledger_book["fees"]), 2) if _is_finite_number(ledger_book.get("fees")) else None
+    )
+    total_dividends = (
+        round(float(ledger_book["dividends"]), 2)
+        if _is_finite_number(ledger_book.get("dividends"))
+        else None
+    )
+    vehicle_nav = (preview.get("vehicle") or {}).get("nav")
+
+    # If the ETF had zero qualified fills and restricted events (e.g., unlisted/suspended throughout),
+    # report it honestly as ineligible rather than fabricating a 0% flat return.
+    if trade_count == 0 and vehicle_nav is None and restricted_count > 0:
+        return {
+            "symbol": symbol,
+            "name": str(vehicle.get("name") or symbol),
+            "listed_at": vehicle.get("listed_at"),
+            "eligible": False,
+            "cumulative_return_pct": None,
+            "cagr_pct": None,
+            "max_drawdown_pct": None,
+            "sharpe_zero_rf": None,
+            "tracking_diff_pct": None,
+            "total_fees": total_fees,
+            "total_dividends": total_dividends,
+            "trade_count": trade_count,
+            "restricted_count": restricted_count,
+            "gap_count": len(gaps),
+            "error": "回测区间内无合格成交（标的尚未上市或全期受限）",
+        }
+
+    account_nav = ledger_book.get("nav")
+    if not _is_finite_number(account_nav):
+        account_nav = (preview.get("account") or {}).get("nav")
+
+    cumulative_return_pct: float | None = None
+    if _is_finite_number(account_nav) and initial_cash_f > 0:
+        cumulative_return_pct = round(
+            ((float(account_nav) - initial_cash_f) / initial_cash_f) * 100.0, 4
+        )
+
+    # Deduplicate curve by date (keeping last positive observation per date) for span & drawdown.
+    date_nav_map: dict[str, float] = {}
+    for pt in curve:
+        dt = str(pt.get("date") or "").strip()
+        nav_val = pt.get("account_nav")
+        if dt and _is_finite_number(nav_val) and float(nav_val) > 0:
+            date_nav_map[dt] = float(nav_val)
+    ordered_date_navs = sorted(date_nav_map.items(), key=lambda pair: pair[0])
+
+    cagr_pct: float | None = None
+    if (
+        len(ordered_date_navs) >= 2
+        and _is_finite_number(account_nav)
+        and float(account_nav) > 0
+        and initial_cash_f > 0
+    ):
+        span_days = (
+            date.fromisoformat(ordered_date_navs[-1][0])
+            - date.fromisoformat(ordered_date_navs[0][0])
+        ).days
+        if span_days >= _MIN_CAGR_DAYS:
+            total_ratio = float(account_nav) / initial_cash_f
+            cagr_pct = round(((total_ratio ** (365.0 / span_days)) - 1.0) * 100.0, 4)
+
+    max_drawdown_pct: float | None = None
+    if len(ordered_date_navs) >= 2:
+        peak = ordered_date_navs[0][1]
+        min_dd = 0.0
+        for _, val in ordered_date_navs[1:]:
+            if val > peak:
+                peak = val
+            elif peak > 0:
+                dd = ((val - peak) / peak) * 100.0
+                min_dd = min(min_dd, dd)
+        max_drawdown_pct = round(min_dd, 4)
+
+    sharpe_zero_rf: float | None = None
+    if len(mark_navs) >= 3:
+        period_returns = [
+            (mark_navs[idx] / mark_navs[idx - 1]) - 1.0 for idx in range(1, len(mark_navs))
+        ]
+        n = len(period_returns)
+        if n >= 2:
+            mean_r = sum(period_returns) / n
+            var_r = sum((r - mean_r) ** 2 for r in period_returns) / (n - 1)
+            stdev_r = math.sqrt(max(0.0, var_r))
+            if stdev_r > 1e-12:
+                sharpe_zero_rf = round((mean_r / stdev_r) * math.sqrt(12.0), 4)
+
+    tracking_diff_pct: float | None = None
+    raw_acct_vs_theory = differences.get("account_vs_theory")
+    theory_nav = theory.get("nav")
+    if _is_finite_number(raw_acct_vs_theory) and initial_cash_f > 0:
+        tracking_diff_pct = round((float(raw_acct_vs_theory) / initial_cash_f) * 100.0, 4)
+    elif _is_finite_number(account_nav) and _is_finite_number(theory_nav) and initial_cash_f > 0:
+        tracking_diff_pct = round(
+            ((float(account_nav) - float(theory_nav)) / initial_cash_f) * 100.0, 4
+        )
+
+    return {
+        "symbol": symbol,
+        "name": str(vehicle.get("name") or symbol),
+        "listed_at": vehicle.get("listed_at"),
+        "eligible": True,
+        "cumulative_return_pct": cumulative_return_pct,
+        "cagr_pct": cagr_pct,
+        "max_drawdown_pct": max_drawdown_pct,
+        "sharpe_zero_rf": sharpe_zero_rf,
+        "tracking_diff_pct": tracking_diff_pct,
+        "total_fees": total_fees,
+        "total_dividends": total_dividends,
+        "trade_count": trade_count,
+        "restricted_count": restricted_count,
+        "gap_count": len(gaps),
+        "error": None,
+    }
+
+
+def compare_etf_vehicles(
+    store: Any,
+    draft_id: str,
+    *,
+    decision_id: str,
+    symbols: list[str] | tuple[str, ...],
+    account_id: str,
+    initial_cash: float = 100000.0,
+    fee_bps: float = 1.0,
+    slippage_bps: float = 2.0,
+    fill_price_basis: str = "open",
+    include_dividends: bool = True,
+    owner: str | None = None,
+    periods_filter: list[str] | None = None,
+    as_of_now: str | None = None,
+    verifier: WorkDiskAccountVerifier | None = None,
+) -> dict[str, Any]:
+    """Read-only horizontal comparison of 1–5 ETF vehicles on an approved strategy decision."""
+    clean_symbols = _normalize_compare_symbols(symbols)
+    resolved_owner = _resolve_draft_owner(store, draft_id, owner)
+
+    clean_account = _safe_segment(account_id)
+    if not clean_account:
+        raise StoreError("账户编号格式无效", "rsi_account_invalid", 422)
+    if fill_price_basis not in ("open", "close"):
+        raise StoreError("成交价基准仅支持 open 或 close", "rsi_account_invalid", 422)
+
+    cash_dec = ledger.amount(initial_cash, positive=True)
+    fee_bps_dec = ledger.amount(fee_bps)
+    slip_bps_dec = ledger.amount(slippage_bps)
+    if fee_bps_dec > Decimal(500) or slip_bps_dec > Decimal(500):
+        raise StoreError("费率或滑点超出合理范围（0~500 bps）", "rsi_account_invalid", 422)
+    initial_cash_f = float(ledger.money(cash_dec))
+
+    # Validate draft access and approved decision upfront before looping over symbols.
+    from ..research_drafts import ResearchDrafts
+    from .service import Research
+
+    drafts = ResearchDrafts(store, resolved_owner)
+    research = Research(drafts)
+    with store.write_lock:
+        snapshot = research._snapshot(resolved_owner, draft_id)
+    if "reason" in snapshot.draft:
+        raise StoreError("材料不可读", snapshot.draft["reason"], 403)
+
+    current_now = as_of_now or now()
+    review_ctx = {
+        "owner": resolved_owner,
+        "actor": resolved_owner,
+        "mode": snapshot.mode,
+        "now": current_now,
+        "records": snapshot.records,
+    }
+    backtest._review({"decision_id": decision_id}, review_ctx)
+
+    resolved_verifier = _resolve_verifier(store, verifier)
+    probe_conn = resolved_verifier._open_lake_ro()
+    if probe_conn is None:
+        raise StoreError("WorkDisk PIT 湖当前不可用或未通过卷校验", "pit_lake_unavailable", 503)
+    probe_conn.close()
+
+    items: list[dict[str, Any]] = []
+    benchmark_return_pct: float | None = None
+    theory_return_pct: float | None = None
+
+    for sym in clean_symbols:
+        try:
+            plan = build_etf_backtest_plan(
+                store,
+                resolved_owner,
+                draft_id,
+                decision_id=decision_id,
+                symbol=sym,
+                account_id=clean_account,
+                initial_cash=initial_cash,
+                fee_bps=fee_bps,
+                slippage_bps=slippage_bps,
+                fill_price_basis=fill_price_basis,
+                include_dividends=include_dividends,
+                bind_pit_replay_receipt=False,
+                periods_filter=periods_filter,
+                as_of_now=current_now,
+                verifier=resolved_verifier,
+            )
+        except StoreError as exc:
+            if (
+                exc.code in ("upload_identity_required", "pit_lake_unavailable")
+                or exc.status == 403
+            ):
+                raise
+            log.info(
+                "rsi_etf_compare_symbol_ineligible",
+                draft_id=draft_id,
+                symbol=sym,
+                error_code=exc.code,
+            )
+            items.append(
+                {
+                    "symbol": sym,
+                    "name": sym,
+                    "listed_at": None,
+                    "eligible": False,
+                    "cumulative_return_pct": None,
+                    "cagr_pct": None,
+                    "max_drawdown_pct": None,
+                    "sharpe_zero_rf": None,
+                    "tracking_diff_pct": None,
+                    "total_fees": None,
+                    "total_dividends": None,
+                    "trade_count": 0,
+                    "restricted_count": 0,
+                    "gap_count": 0,
+                    "error": str(exc),
+                }
+            )
+            continue
+
+        theory = (plan.get("preview") or {}).get("theory") or {}
+        if benchmark_return_pct is None and _is_finite_number(theory.get("index_nav")):
+            benchmark_return_pct = round(
+                ((float(theory["index_nav"]) - initial_cash_f) / initial_cash_f) * 100.0, 4
+            )
+        if theory_return_pct is None and _is_finite_number(theory.get("nav")):
+            theory_return_pct = round(
+                ((float(theory["nav"]) - initial_cash_f) / initial_cash_f) * 100.0, 4
+            )
+
+        items.append(_compute_compare_item_metrics(sym, plan, initial_cash_f))
+
+    best_symbol: str | None = None
+    best_return: float | None = None
+    for item in items:
+        if item["eligible"] and _is_finite_number(item["cumulative_return_pct"]):
+            ret = float(item["cumulative_return_pct"])
+            if best_return is None or ret > best_return:
+                best_return = ret
+                best_symbol = item["symbol"]
+
+    log.info(
+        "rsi_etf_vehicles_compared",
+        owner=resolved_owner,
+        draft_id=draft_id,
+        symbols=len(clean_symbols),
+        eligible=sum(1 for item in items if item["eligible"]),
+        best_symbol=best_symbol,
+    )
+    return {
+        "decision_id": decision_id,
+        "account_id": clean_account,
+        "initial_cash": initial_cash_f,
+        "benchmark_return_pct": benchmark_return_pct,
+        "theory_return_pct": theory_return_pct,
+        "best_symbol": best_symbol,
+        "items": items,
     }

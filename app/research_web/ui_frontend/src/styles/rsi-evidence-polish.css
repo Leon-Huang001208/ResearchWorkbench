@@ -240,6 +240,187 @@
   min-inline-size: 0;
 }
 
+/* ── Wave 9 M2-A High-Speed Triage Toolbar (Quiet Hairline, Zero Pills) ────── */
+
+.rwb-rsi .rsi-triage-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  min-inline-size: 0;
+}
+
+.rwb-rsi .rsi-triage-search {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1 1 10.5rem;
+  min-inline-size: 0;
+  border: 0;
+  border-block-end: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  transition: border-color var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-rsi .rsi-triage-search:focus-within {
+  border-block-end-color: var(--accent);
+}
+
+.rwb-rsi .rsi-triage-search-input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding: var(--space-1) 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  outline: none;
+}
+
+.rwb-rsi .rsi-triage-search-input::placeholder {
+  color: var(--placeholder);
+}
+
+.rwb-rsi .rsi-triage-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.rwb-rsi .rsi-triage-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-0-5);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--glass-ease), background-color var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-rsi .rsi-triage-search-clear:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-rsi .rsi-triage-search-clear:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-rsi .rsi-triage-page-toggle {
+  display: inline-flex;
+  align-items: baseline;
+  flex-shrink: 0;
+  padding: var(--space-1) 0;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--glass-ease), border-color var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-rsi .rsi-triage-page-toggle:hover {
+  color: var(--text);
+}
+
+.rwb-rsi .rsi-triage-page-toggle[data-active='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  border-block-end-color: var(--accent);
+}
+
+.rwb-rsi .rsi-triage-page-toggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-rsi .rsi-triage-batch-btn {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-rsi .rsi-shortcut-hint {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  opacity: 0.85;
+  letter-spacing: 0.01em;
+}
+
+/* ── Wave 9 M2-B Quiet Inline Template Readiness Strip (Zero Pills/Borders) ── */
+
+.rwb-rsi .rsi-template-readiness-strip {
+  flex-basis: 100%;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  min-inline-size: 0;
+}
+
+.rwb-rsi .rsi-template-readiness-prefix {
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
+
+.rwb-rsi .rsi-template-readiness-entry {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+}
+
+.rwb-rsi .rsi-template-readiness-sep {
+  color: var(--muted);
+  opacity: 0.5;
+}
+
+.rwb-rsi .rsi-template-readiness-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  color: var(--muted);
+}
+
+.rwb-rsi .rsi-template-readiness-item strong {
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-rsi .rsi-template-readiness-item[data-tone='success'] strong {
+  color: var(--color-success);
+}
+
+.rwb-rsi .rsi-template-readiness-item[data-tone='warning'] strong {
+  color: var(--color-warning);
+}
+
+.rwb-rsi .rsi-template-readiness-item[data-tone='danger'] strong {
+  color: var(--color-danger);
+}
+
+.rwb-rsi .rsi-template-readiness-item[data-tone='neutral'] strong {
+  color: var(--muted);
+}
+
 .rwb-rsi .rsi-evidence-list {
   padding-block-end: var(--space-12);
 }
@@ -260,9 +441,11 @@
   gap: var(--space-2);
   padding: var(--space-3-5) var(--space-2);
   border: 0;
+  border-inline-start: 2px solid transparent;
   border-radius: 0;
   background: transparent;
-  transition: background-color var(--duration-fast) var(--glass-ease);
+  box-shadow: none;
+  transition: background-color var(--duration-fast) var(--glass-ease), border-color var(--duration-fast) var(--glass-ease);
 }
 
 .rwb-rsi .rsi-evidence-card-compact + .rsi-evidence-card-compact {
@@ -275,6 +458,8 @@
 
 .rwb-rsi .rsi-evidence-card-compact[data-active='true'] {
   background: color-mix(in srgb, var(--accent) 5%, transparent);
+  border-inline-start-color: var(--accent);
+  box-shadow: none;
 }
 
 .rwb-rsi .rsi-evidence-card-compact .rsi-evidence-card-head {
@@ -481,6 +666,9 @@
   .rwb-rsi .rsi-workflow-step,
   .rwb-rsi .rsi-pdf-zoom-readout,
   .rwb-rsi .rsi-pdf-raw-link,
+  .rwb-rsi .rsi-triage-search,
+  .rwb-rsi .rsi-triage-search-clear,
+  .rwb-rsi .rsi-triage-page-toggle,
   .rwb-rsi .rsi-evidence-card-compact,
   .rwb-rsi .rsi-page-pill,
   .rwb-rsi .rsi-evidence-quote-toggle {
@@ -491,6 +679,9 @@
 :root[data-motion='reduced'] .rwb-rsi .rsi-workflow-step,
 :root[data-motion='reduced'] .rwb-rsi .rsi-pdf-zoom-readout,
 :root[data-motion='reduced'] .rwb-rsi .rsi-pdf-raw-link,
+:root[data-motion='reduced'] .rwb-rsi .rsi-triage-search,
+:root[data-motion='reduced'] .rwb-rsi .rsi-triage-search-clear,
+:root[data-motion='reduced'] .rwb-rsi .rsi-triage-page-toggle,
 :root[data-motion='reduced'] .rwb-rsi .rsi-evidence-card-compact,
 :root[data-motion='reduced'] .rwb-rsi .rsi-page-pill,
 :root[data-motion='reduced'] .rwb-rsi .rsi-evidence-quote-toggle {

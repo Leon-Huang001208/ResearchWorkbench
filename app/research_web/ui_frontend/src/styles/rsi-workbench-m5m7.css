@@ -315,6 +315,127 @@
   background: transparent;
 }
 
+/* Pure-text underline view tabs inside M5 interactive equity chart */
+.rsi-m5-chart-block .fg-ichart-views {
+  gap: var(--space-3-5);
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.rsi-m5-chart-block .fg-ichart-view-btn {
+  padding: var(--space-1) 0;
+  border: 0;
+  border-block-end: 1.5px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+}
+
+.rsi-m5-chart-block .fg-ichart-view-btn:hover {
+  background: transparent;
+  color: var(--text);
+}
+
+.rsi-m5-chart-block .fg-ichart-view-btn[data-active='true'] {
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  border-block-end-color: var(--text);
+}
+
+/* V3 Borderless Multi-ETF Horizontal Comparison (zero pills, zero boxes, zero dividers) */
+.rsi-m5-compare-section {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+}
+
+.rsi-m5-compare-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.rsi-m5-compare-head h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rsi-m5-compare-toggles {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.rsi-m5-compare-toggle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  padding: var(--space-1) 0;
+  border: 0;
+  border-block-end: 1.5px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.rsi-m5-compare-toggle:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.rsi-m5-compare-toggle[data-selected='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  border-block-end-color: var(--text);
+}
+
+.rsi-m5-compare-toggle:disabled {
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+
+.rsi-m5-compare-toggle-name {
+  font-weight: var(--weight-normal);
+}
+
+.rsi-m5-compare-symbol-cell {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+  max-inline-size: 16rem;
+}
+
+.rsi-m5-compare-symbol {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.rsi-m5-compare-name {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.rsi-m5-compare-flag {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
 .rsi-m5-chart-empty {
   padding-block: var(--space-3);
   border-block-end: 0;
@@ -728,11 +849,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .rsi-m5-compare-toggle,
   .rsi-m6-progress-fill {
     transition: none !important;
   }
 }
 
+:root[data-motion='reduced'] .rsi-m5-compare-toggle,
 :root[data-motion='reduced'] .rsi-m6-progress-fill {
   transition: none !important;
 }

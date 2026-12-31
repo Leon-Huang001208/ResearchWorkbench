@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 Swarm Wave 2 六轨全栈升级：1) 多分包壳层资产（React.lazy 按工作区懒加载 + `shell-dist/chunks/*.js` 校验 + 4 项 CSS Token 解析与 0 bareColor 债务）；2) 数据湖 DuckDB 加速拆分 briefs/diagnosis、`LakeIngestRun` 落库、`dim_assets` 搜索缓存与只读表预览 API；3) 后端 DataHub/FinGPT 拆解（`contract_domains/`、`compare_metrics`/`compare_targets`、统一 provider HTTP、只读 `/api/research/data/registry` 与 bridge 协议）；4) 前端四大巨石拆分（Skills/FinGPT/Asset/types）+ 面板窗口化与 Warehouse 预览抽屉；5) 迁移 iFinD 入 DataHub、清零 `core_legacy_ratchet`（0/0）并退役 ~180k 行历史遗留代码；6) 拆分 `service.py`（`service_capabilities.py`、`service_lifecycle.py`）、加速 pytest 夹具/日志、扩展 `ci_scope` 并缓存 deploy `node_modules`。不改变安装入口、端口或核心依赖锁。",
-  "reason": "本次六轨迭代均为前端分包/组件拆分、数据湖与 CI 提速、内部模块拆分、2 个无密钥只读接口及历史死代码退役，保持既有安装命令、启动器、8088 端口、依赖锁与安全边界，未变更根 README 所述对外使用方式。"
+  "summary": "合入 RSI Wave 9（M5 只读 1–5 只 ETF 横向对比 `/rsi/backtest/compare` 与四视图净值图表；纯标准库日频技术指标引擎 `tech_indicators.py` 与 WorkDisk 12 字段 `H00922.CSI`/`HSSCSOY` 入湖；M2-A 高速键盘分诊/本页批确认与 M2-B 12 字段中文标签/策略模板适配条）并合入最新主线 Swarm Wave 2 六轨全栈升级（多分包壳层、数据湖 DuckDB 加速、DataHub/FinGPT/UI 拆分、iFinD 迁入与历史死代码退役），同步 API 文档中心（871 接口）、Python 索引与 CI 分片（378→380），不改变安装入口、端口、核心依赖或账本精度不变量。",
+  "reason": "复用既有 RSI 路由前缀、只读 PIT 湖查询、月度事实仓与多分包 React 壳层，新增 1 条只读多标的对比端点与纯标准库技术指标模块并合入主线内部优化，同步文档中心与 CI 分片，未改变安装流程、端口或核心依赖。"
 }
