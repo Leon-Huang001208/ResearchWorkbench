@@ -76,6 +76,9 @@ def _make_repro_context(
     extra_records: list[dict] | None = None,
 ) -> dict:
     src = {"source_id": "upload:" + "c" * 64, "version": "c" * 64}
+    now_dt = datetime.now(UTC) + timedelta(minutes=5)
+    now_iso = now_dt.isoformat()
+    expires_iso = (now_dt + timedelta(days=30)).isoformat()
     records = [
         {
             "id": "cov1",
@@ -92,7 +95,7 @@ def _make_repro_context(
             "result": {
                 "status": "complete",
                 "reviewer_id": "bob",
-                "expires_at": "2027-12-31T00:00:00+00:00",
+                "expires_at": expires_iso,
             },
         },
         *(extra_records or []),
@@ -101,9 +104,9 @@ def _make_repro_context(
         "owner": owner,
         "actor": owner,
         "mode": "real",
-        "draft": {"source": src, "as_of": "2026-12-31"},
+        "draft": {"source": src, "as_of": now_dt.date().isoformat()},
         "records": records,
-        "now": "2026-12-31T10:00:00+00:00",
+        "now": now_iso,
     }
 
 
@@ -1119,13 +1122,14 @@ def test_ingest_workdisk_gf_full_end_to_end_5dim_replay_audit_and_backtest(tmp_p
         "items": [{"verification": {"decision": "confirmed"}}],
         "data_rule": rule,
     }
+    post_ingest_now = datetime.now(UTC) + timedelta(minutes=5)
     cov_ctx = {
         "owner": "alice",
         "actor": "alice",
         "mode": "real",
-        "draft": {"source": source, "as_of": "2026-12-31"},
+        "draft": {"source": source, "as_of": post_ingest_now.date().isoformat()},
         "records": [{"action": "verify", "mode": "real", "id": "v1", "result": verified}],
-        "now": "2026-12-31T10:00:00+00:00",
+        "now": post_ingest_now.isoformat(),
         "readiness": partial(data_adapter.readiness, SimpleNamespace(root=store_root), "alice"),
     }
     cov = coverage.apply(

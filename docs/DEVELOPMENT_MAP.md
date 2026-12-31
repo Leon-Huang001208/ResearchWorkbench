@@ -1,8 +1,8 @@
 # Research Workbench Development Map
 
-## RSI Wave 1–11 & 600Q Batch A（2026-12-31）
+## RSI Wave 1–11 & 600Q Batch A/B（2026-12-31）
 
-- W1–11：`research_rsi/{wave11_routes,forecast_ledger,evolution_center,prelive_readiness}.py`、`ResearchRsi`/`ws-rsi-wave11`；Batch A：`rsi_autopilot/`、`rsi_today/`、`rsi_strategy_studio/`、`rsi_knowledge/`（40 接口挂入 `routers.py`）、`ui_frontend/src/rsi600/`（`ws-rsi600-{autopilot,today,studio,kg}` 懒加载至 `TodayWorkspace`/`ResearchRsi`）、`test_rsi*`（398 项）；[Batch A](../.ai/reports/2026-12-31-rsi600-batch-a-integration.md)。
+- W1–11：`research_rsi/{wave11_routes,forecast_ledger,evolution_center,prelive_readiness}.py`、`ws-rsi-wave11`；600Q Batch A/B：`rsi_{autopilot,today,strategy_studio,knowledge,deep_research,portfolio,personal_exam,matrix}/`（81 接口）、`ws-rsi600-*`、`test_rsi*`（403 项）；[A](../.ai/reports/2026-12-31-rsi600-batch-a-integration.md) / [B](../.ai/reports/2026-12-31-rsi600-batch-b-integration.md)。
 
 ## P1 Public Routes：分析、交付、团队交接、策略权限与仓库血缘接线（2026-12-25）
 

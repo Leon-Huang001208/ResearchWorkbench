@@ -687,6 +687,96 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
         "/api/research/rsi-knowledge/obsidian/annotations",
         "可选按目标研报/方法/实体标识筛选 Obsidian 批注",
     ),
+    (
+        "query",
+        "template_key",
+        "/api/research/rsi-deep/industries",
+        "可选行业模板筛选（consumer、manufacturing、tech、cyclical、financial）",
+    ),
+    (
+        "query",
+        "inflection_stage",
+        "/api/research/rsi-deep/industries",
+        "可选行业景气拐点阶段筛选（early_clue、cross_verified、confirmed、invalidated）",
+    ),
+    (
+        "query",
+        "market_prices",
+        "/api/research/rsi-portfolio/accounts/",
+        "可选 JSON 编码的最新标的价格映射（用于实时重估持仓市值与未实现盈亏）",
+    ),
+    (
+        "query",
+        "security_id",
+        "/api/research/rsi-portfolio/decisions",
+        "可选按证券代码筛选机会池条目与不可变决策书",
+    ),
+    (
+        "query",
+        "memo_group_id",
+        "/api/research/rsi-portfolio/decisions",
+        "可选按决策书版本族编号筛选历史修订链",
+    ),
+    (
+        "query",
+        "layer",
+        "/api/research/rsi-personal/handbook",
+        "可选投资手册分层筛选（hard_red_line、scenario_playbook、pre_check_rule、case_lesson）",
+    ),
+    (
+        "query",
+        "status",
+        "/api/research/rsi-personal/memory",
+        "可选记忆确认状态筛选（pending_user_confirm、confirmed、rejected、revoked）",
+    ),
+    (
+        "query",
+        "origin_type",
+        "/api/research/rsi-personal/memory",
+        "可选记忆来源类型筛选（user_verbatim、ai_inference、fact、method、experiment、failure）",
+    ),
+    (
+        "query",
+        "active_only",
+        "/api/research/rsi-personal/memory",
+        "是否仅返回已确认且可注入推理上下文的现役记忆",
+    ),
+    (
+        "query",
+        "pool",
+        "/api/research/rsi-personal/exams",
+        "可选盲评题库池筛选（fixed_regression、independent_unseen、future_forecast）",
+    ),
+    (
+        "query",
+        "include_exposed",
+        "/api/research/rsi-personal/exams",
+        "是否在返回列表中包含已暴露退库的测验题（默认 false）",
+    ),
+    (
+        "query",
+        "source_cluster_id",
+        "/api/research/rsi-personal/exams",
+        "可选按同源题簇标识筛选独立盲评测验题",
+    ),
+    (
+        "query",
+        "base_id",
+        "/api/research/rsi-personal/templates/diff",
+        "参与局部对比的基准研究流程模板编号",
+    ),
+    (
+        "query",
+        "target_id",
+        "/api/research/rsi-personal/templates/diff",
+        "参与局部对比的目标研究流程模板编号",
+    ),
+    (
+        "query",
+        "sections",
+        "/api/research/rsi-personal/templates/diff",
+        "可选逗号分隔的对比区块白名单（如 steps、fixed_rules、per_run_inputs）",
+    ),
 )
 
 

@@ -742,7 +742,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-5);
+  gap: var(--space-1) var(--space-4);
   border-block-end: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
   min-inline-size: 0;
 }
@@ -759,6 +759,7 @@
   font: inherit;
   font-size: var(--text-sm);
   font-weight: var(--weight-normal);
+  white-space: nowrap;
   cursor: pointer;
   transition: color var(--duration-fast) var(--glass-ease), border-color var(--duration-fast) var(--glass-ease);
 }
