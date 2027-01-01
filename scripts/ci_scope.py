@@ -1314,6 +1314,16 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "app/research_web/rsi_evolution_lab/",
+        (
+            "test_evolution_lab_pilot_a.py",
+            "test_evolution_lab_pilot_b.py",
+            "test_evolution_lab_routes.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+        ),
+    ),
+    (
         "app/research_web/rsi_shadow/",
         (
             "test_vibe_shadow.py",

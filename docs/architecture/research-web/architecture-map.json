@@ -346,6 +346,7 @@
         "app/research_web/rsi_matrix/",
         "app/research_web/rsi_live_bridge/",
         "app/research_web/rsi_alphapurify/",
+        "app/research_web/rsi_evolution_lab/",
         "app/research_web/rsi_shadow/",
         "app/research_web/vibe_workspace/"
       ],
@@ -11438,6 +11439,20 @@
       "source": "app/research_web/rsi_shadow/routes.py",
       "declaredPath": "/cash-calendar",
       "prefix": "/api/research/rsi-shadow"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/evolution-lab/pilots",
+      "source": "app/research_web/rsi_evolution_lab/routes.py",
+      "declaredPath": "/pilots",
+      "prefix": "/api/research/evolution-lab"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/evolution-lab/pilots/{pilot_id}/run",
+      "source": "app/research_web/rsi_evolution_lab/routes.py",
+      "declaredPath": "/pilots/{pilot_id}/run",
+      "prefix": "/api/research/evolution-lab"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

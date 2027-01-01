@@ -167,7 +167,7 @@ HTTP、入站 MCP、CLI 和 DSH 共用十域 48 项规范业务工具。下段�
 
 ## Vibe Investing Batch 2 路由家族（2027-01-01）
 
-`app/research_web/main_parts/routers.py` 继续挂接两组账号隔离 FastAPI 路由（共 8 项，均复用 `resolve_request_principal` 失败关闭 403 与 `Cache-Control: private, no-store`）：`app/research_web/rsi_alphapurify/routes.py`（`/api/research/rsi-alphapurify/*`，4 项：44 种 Polars 因子提纯方法目录、多步提纯流水线、动态权漂 T-1 分层白盒回测及任意 `(date, quantile)` 成分贡献透明表、Pearson/Spearman 暴露矩阵与 Fama-MacBeth 归因，经授权在 `requirements/web.in`/`web.lock` 锁定 `polars==2.2.0`）；`app/research_web/rsi_shadow/routes.py`（`/api/research/rsi-shadow/*`，4 项：个人券商交割单 UTF-8-SIG/GBK 导入与 SHA-256 去重、租户隔离总览、首次偏离识别与单变量规则反事实重放、30/90 天现金缺口日历，SQLite 硬件约 `CHECK (live_execution_enabled = 0)` 零实盘执行权限）。全部 8 项接口同步登记至 `architecture-map.json` 与文档中心。
+`app/research_web/main_parts/routers.py` 继续挂接两组账号隔离 FastAPI 路由（共 8 项，均复用 `resolve_request_principal` 失败关闭 403 与 `Cache-Control: private, no-store`）：`app/research_web/rsi_alphapurify/routes.py`（`/api/research/rsi-alphapurify/*`，4 项：44 种 Polars 因子提纯方法目录、多步提纯流水线、动态权漂 T-1 分层白盒回测及任意 `(date, quantile)` 成分贡献透明表、Pearson/Spearman 暴露矩阵与 Fama-MacBeth 归因，经授权在 `requirements/web.in`/`web.lock` 锁定 `polars==2.2.0`）；`app/research_web/rsi_shadow/routes.py`（`/api/research/rsi-shadow/*`，4 项：个人券商交割单 UTF-8-SIG/GBK 导入与 SHA-256 去重、租户隔离总览、首次偏离识别与单变量规则反事实重放、30/90 天现金缺口日历，SQLite 硬件约 `CHECK (live_execution_enabled = 0)` 零实盘执行权限）；另挂接 `app/research_web/rsi_evolution_lab/routes.py`（`/api/research/evolution-lab/{pilots,pilots/{pilot_id}/run}`，2 项：零交易成本严格 T-1 PIT 最小自进化实证台，覆盖中证红利 H00922 与国家队宽基 ETF 净申赎双试点及 `<1s` 实时参数重跑，新增 `path:pilot_id`）。全部接口同步登记至 `architecture-map.json` 与文档中心。
 
 ## 常驻状态与网关健康解耦（2026-12-02）
 

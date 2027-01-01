@@ -189,10 +189,14 @@ test('LogicWorkspace renders default Logic views cleanly without empty knowledge
   assert.equal(src.includes('innerHTML'), false);
 });
 
-test('StrategyFrameworksWorkspace converges StrategyStudioWorkspace and strategy.alphapurify extension slot', () => {
+test('StrategyFrameworksWorkspace converges EvolutionLabPanel (default), StrategyStudioWorkspace and strategy.alphapurify extension slot', () => {
   const src = fs.readFileSync(STRATEGY_TSX, 'utf-8');
+  assert.ok(src.includes("lazy(() => import('./vibe/EvolutionLabPanel'))"));
   assert.ok(src.includes("lazy(() => import('./rsi600/StrategyStudioWorkspace'))"));
   assert.ok(src.includes('domain="strategy"'));
+  assert.ok(src.includes('defaultTabId="evolution-lab"'));
+  assert.ok(src.includes("id: 'evolution-lab'"));
+  assert.ok(src.includes("label: '自进化实证台'"));
   assert.ok(src.includes("id: 'frameworks'"));
   assert.ok(src.includes("id: 'studio'"));
   assert.ok(src.includes("label: '五视图与行业轮动'"));

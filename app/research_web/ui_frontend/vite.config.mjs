@@ -222,6 +222,12 @@ function classifyShellChunk(id) {
 
   // Vibe Investing Batch 2 isolated lazy chunks (each strictly <190 KiB, zero cycles).
   if (
+    norm.includes('/src/vibe/EvolutionLabPanel') ||
+    norm.includes('/src/styles/vibe-evolution-lab')
+  ) {
+    return 'ws-vibe-evolution-lab';
+  }
+  if (
     norm.includes('/src/vibe/AlphaPurifyPanel') ||
     norm.includes('/src/styles/vibe-alphapurify')
   ) {

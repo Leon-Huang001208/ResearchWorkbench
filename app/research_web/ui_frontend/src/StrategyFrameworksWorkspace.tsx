@@ -21,6 +21,7 @@ import {
 import { DataTable, type DataTableColumn, type DataTableRow } from './workspace-utils';
 import './styles/strategy-workspace.css';
 
+const LazyEvolutionLabPanel = lazy(() => import('./vibe/EvolutionLabPanel'));
 const LazyStrategyStudioWorkspace = lazy(() => import('./rsi600/StrategyStudioWorkspace'));
 
 type AnyRow = Record<string, any>;
@@ -1184,43 +1185,84 @@ export function StrategyFrameworksWorkspace({
 
   return (
     <div className="rwb-strat-root" data-strategy-frameworks-workspace="true">
-      <header className="rwb-strat-header rwb-sticky-page-head">
-        <div className="rwb-strat-title-group">
-          <p className="rwb-strat-eyebrow">STRATEGY · FRAMEWORKS &amp; ROTATION</p>
-          <div className="rwb-strat-title-row">
-            <ShellIcon name="layers" />
-            <h1>框架与轮动</h1>
-            {marketState.regime_label ? (
-              <Badge tone="neutral" size="sm">{marketState.regime_label}</Badge>
-            ) : null}
-          </div>
-        </div>
-        <div className="rwb-strat-header-actions">
-          <SegmentedControl
-            label="配置风险偏好"
-            hideLegend
-            size="sm"
-            value={profile}
-            options={[
-              { value: 'aggressive', label: '进攻配置' },
-              { value: 'balanced', label: '均衡配置' },
-            ]}
-            onChange={(next) => onProfileChange(next as 'aggressive' | 'balanced')}
-          />
-          <RefreshButton label="刷新" loading={loading} onClick={() => onRefresh()} />
-        </div>
-      </header>
-
       <DomainModuleShell
         domain="strategy"
         ariaLabel="策略工作区模块切换"
         hashParam="vibe_tab"
+        defaultTabId="evolution-lab"
         tabs={[
+          {
+            id: 'evolution-lab',
+            label: '自进化实证台',
+            subtitle: '中证红利 · 国家队宽基 ETF · 零成本真 PIT 四联实证',
+            render: () => (
+              <DomainLazyPane loadingTitle="加载自进化实证台">
+                <LazyEvolutionLabPanel fetchJson={domainFetchJson} />
+              </DomainLazyPane>
+            ),
+          },
+          {
+            id: 'studio',
+            label: '五视图与行业轮动',
+            subtitle: '策略五视图画布 · 因子表达式 · T-1 行业轮动工坊',
+            render: () => (
+              <DomainLazyPane loadingTitle="加载五视图与行业轮动">
+                <LazyStrategyStudioWorkspace fetchJson={domainFetchJson} />
+              </DomainLazyPane>
+            ),
+          },
+          {
+            id: 'alphapurify',
+            label: 'Polars 因子白盒',
+            subtitle: '42+ 因子清洗 · 动态权重漂移 · 分组收益白盒拆解',
+            render: () =>
+              renderAlphaPurify ? (
+                renderAlphaPurify()
+              ) : (
+                <DomainExtensionMount
+                  slot="strategy.alphapurify"
+                  title="Polars 因子白盒"
+                  description="Polars 因子清洗、分层净值与任意交易日成分权重白盒拆解"
+                  loadingTitle="加载 Polars 因子白盒"
+                  extensionProps={{
+                    domain: 'strategy',
+                    fetchJson: domainFetchJson,
+                  }}
+                />
+              ),
+          },
           {
             id: 'frameworks',
             label: '框架与轮动',
             render: () => (
               <>
+                <header className="rwb-strat-header rwb-sticky-page-head">
+                  <div className="rwb-strat-title-group">
+                    <p className="rwb-strat-eyebrow">STRATEGY · FRAMEWORKS &amp; ROTATION</p>
+                    <div className="rwb-strat-title-row">
+                      <ShellIcon name="layers" />
+                      <h1>框架与轮动</h1>
+                      {marketState.regime_label ? (
+                        <Badge tone="neutral" size="sm">{marketState.regime_label}</Badge>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="rwb-strat-header-actions">
+                    <SegmentedControl
+                      label="配置风险偏好"
+                      hideLegend
+                      size="sm"
+                      value={profile}
+                      options={[
+                        { value: 'aggressive', label: '进攻配置' },
+                        { value: 'balanced', label: '均衡配置' },
+                      ]}
+                      onChange={(next) => onProfileChange(next as 'aggressive' | 'balanced')}
+                    />
+                    <RefreshButton label="刷新" loading={loading} onClick={() => onRefresh()} />
+                  </div>
+                </header>
+
                 {error ? (
                   <StatusBanner tone="danger" title="框架与轮动数据异常">
                     {error}
@@ -1291,36 +1333,6 @@ export function StrategyFrameworksWorkspace({
                 )}
               </>
             ),
-          },
-          {
-            id: 'studio',
-            label: '五视图与行业轮动',
-            subtitle: '策略五视图画布 · 因子表达式 · T-1 行业轮动工坊',
-            render: () => (
-              <DomainLazyPane loadingTitle="加载五视图与行业轮动">
-                <LazyStrategyStudioWorkspace fetchJson={domainFetchJson} />
-              </DomainLazyPane>
-            ),
-          },
-          {
-            id: 'alphapurify',
-            label: 'Polars 因子白盒',
-            subtitle: '42+ 因子清洗 · 动态权重漂移 · 分组收益白盒拆解',
-            render: () =>
-              renderAlphaPurify ? (
-                renderAlphaPurify()
-              ) : (
-                <DomainExtensionMount
-                  slot="strategy.alphapurify"
-                  title="Polars 因子白盒"
-                  description="Polars 因子清洗、分层净值与任意交易日成分权重白盒拆解"
-                  loadingTitle="加载 Polars 因子白盒"
-                  extensionProps={{
-                    domain: 'strategy',
-                    fetchJson: domainFetchJson,
-                  }}
-                />
-              ),
           },
         ]}
       />

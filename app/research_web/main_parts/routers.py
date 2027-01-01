@@ -59,6 +59,7 @@ from ..research_draft_routes import router as research_draft_router
 from ..rsi_alphapurify.routes import router as rsi_alphapurify_router
 from ..rsi_autopilot.routes import router as rsi_autopilot_router
 from ..rsi_deep_research.routes import router as rsi_deep_research_router
+from ..rsi_evolution_lab.routes import router as rsi_evolution_lab_router
 from ..rsi_knowledge.routes import router as rsi_knowledge_router
 from ..rsi_live_bridge.routes import router as rsi_live_bridge_router
 from ..rsi_matrix.routes import router as rsi_matrix_router
@@ -129,6 +130,7 @@ def register_routers(app: FastAPI, *, service_only: bool = False) -> None:
     app.include_router(rsi_matrix_router)
     app.include_router(rsi_live_bridge_router)
     app.include_router(rsi_alphapurify_router)
+    app.include_router(rsi_evolution_lab_router)
     app.include_router(rsi_shadow_router)
     app.include_router(vibe_workspace_router)
     app.include_router(workbench_router)

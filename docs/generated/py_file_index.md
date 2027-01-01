@@ -17686,7 +17686,7 @@ Imports:
 - `fingpt_harness.mcp_bridge`
 - `fingpt_harness.routes`
 - `frameworks.routes`
-- ... 40 more
+- ... 41 more
 
 Functions:
 - `register_routers`
@@ -28745,6 +28745,202 @@ Functions:
 - `list_companies`
 - `run_company_model`
 - `reconcile_company_orders`
+
+
+## `app/research_web/rsi_evolution_lab/__init__.py`
+
+Module docstring:
+> Zero-cost strict-PIT self-evolution empirical lab (`app.research_web.rsi_evolution_lab`).
+
+Imports:
+- `pilot_a_dividend`
+- `pilot_b_national_etf`
+- `routes`
+- `schemas`
+
+
+## `app/research_web/rsi_evolution_lab/pilot_a_dividend.py`
+
+Module docstring:
+> Pilot A: CSI Dividend (H00922.CSI) zero-cost strict-PIT self-evolution proof.
+
+Imports:
+- `__future__`
+- `csv`
+- `dataclasses`
+- `logging`
+- `numpy`
+- `pathlib`
+- `schemas`
+- `time`
+- `typing`
+
+Classes:
+- `_MarketSeries`
+- `_FeatureBundle`
+
+Functions:
+- `_split_for_date`
+- `_load_csv_pair_polars`
+- `_load_csv_pair_stdlib`
+- `_validate_series`
+- `_load_market_series`
+- `_causal_sma`
+- `_causal_rolling_percentile`
+- `_causal_rolling_zscore`
+- `_causal_shift_one`
+  - Apply strict 1-day PIT execution lag (`.shift(1)`): day T uses signal <= T-1.
+- `_compute_pit_features`
+  - Compute all strictly causal (<= T) features and V1/V2/V3 0-100 scores.
+- `_run_v1_positions`
+  - V1 baseline hysteresis: at default (65, 45) uses exact (60, 40) band.
+- `_run_v2_positions`
+  - V2 hysteresis with MA60 trend confirmation gate to block falling-knife spikes.
+- `_run_v3_positions`
+  - V3 adaptive hysteresis + dual-horizon confirmation (strictly <= T inputs).
+- `_compute_split_metrics`
+- `_judge_challenger`
+  - Strict, honest Vault promotion gate (never tunes on Vault, never promotes negative Sharpe).
+- `_pit_factors_at`
+  - Build exact PIT factor breakdown at signal index `idx` (strictly <= date[idx]).
+- `_diagnose_val_redteam`
+  - Programmatically scan V1's real worst 2-3 failure waves in 2024 Validation (strictly PIT).
+- `_build_four_panel`
+  - Build 4-panel empirical proof (tier bars, return hist, yearly stability, 6 case cards).
+- `_extract_sparkline`
+- `_build_case_cards`
+  - Programmatically select 6 diverse real historical waves (wins, avoided crashes, honest losses).
+- `_build_timing_waves`
+  - Extract clickable major timing waves across Train, Val, and Vault with PIT factors.
+- `_build_downsampled_series`
+  - Compute exact daily NAV/drawdowns, then downsample cleanly to ~320-360 points (<180KB).
+- `run_pilot_a`
+  - Run Pilot A (H00922.CSI) zero-cost strict-PIT self-evolution proof and return JSON dict.
+
+
+## `app/research_web/rsi_evolution_lab/pilot_b_national_etf.py`
+
+Module docstring:
+> Pilot B: National-Team Broad-ETF Net Flow PIT Self-Evolution Proof.
+
+Imports:
+- `__future__`
+- `logging`
+- `numpy`
+- `pathlib`
+- `time`
+- `typing`
+
+Classes:
+- `PilotBDataError`
+  - Raised when required real WorkDisk parquet data is unavailable or malformed.
+
+Functions:
+- `_rolling_sum`
+  - Strictly causal trailing rolling sum over `window` observations.
+- `_rolling_mean`
+  - Strictly causal trailing rolling mean over `window` observations.
+- `_causal_percentile_rank`
+  - Strictly causal rolling percentile rank in [0, 100] using only data <= t.
+- `_apply_hysteresis_pit`
+  - Convert daily end-of-day score[t] into day-T position strictly via T-1 lag.
+- `_load_panel_arrays`
+  - Load real broad-ETF daily shares/NAV/OHLCV and PIT regime series.
+- `compute_pilot_b_signals`
+  - Compute strictly causal PIT features, V1/V2/V3 scores, and T-1 lagged positions.
+- `_compute_split_metrics`
+  - Compute zero-cost metrics matching `schemas.SplitMetrics` unit contract.
+- `_evaluate_challenger_verdict`
+  - Strict, honest anti-overfitting gate evaluated on Validation + Locked Vault.
+- `_extract_pit_factors`
+  - Build strictly T-1 PIT factor observations for date index `idx` (reads `idx - 1`).
+- `_build_redteam_critiques`
+  - Programmatically scan V1's worst real waves on 2024 Validation strictly via PIT data.
+- `_build_four_panel`
+  - Build 4-panel empirical proof (tier_bars, return_hist, yearly_stability, 6 case_cards).
+- `_build_timing_waves`
+  - Build clickable inflection & timing waves with PIT factor breakdowns.
+- `run_pilot_b`
+  - Run Pilot B (National-Team Broad-ETF Net Flow) zero-cost PIT self-evolution proof.
+
+
+## `app/research_web/rsi_evolution_lab/routes.py`
+
+Module docstring:
+> FastAPI router for Zero-Cost Strict-PIT Self-Evolution Empirical Lab (`rsi_evolution_lab`).
+
+Imports:
+- `__future__`
+- `fastapi`
+- `logging`
+- `pilot_a_dividend`
+- `pilot_b_national_etf`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `EvolutionRunBody`
+  - methods: _reject_bool_numbers
+
+Functions:
+- `_resolve_owner`
+  - Resolve authenticated tenant owner matching rsi_alphapurify conventions.
+- `get_evolution_lab_pilots`
+  - Return default real PIT self-evolution empirical results for Pilot A and Pilot B.
+- `run_evolution_lab_pilot`
+  - Re-run a single self-evolution pilot with live runtime threshold/horizon parameters.
+
+
+## `app/research_web/rsi_evolution_lab/schemas.py`
+
+Module docstring:
+> Shared Pydantic response schemas for RSI Evolution Lab (Pilot A & Pilot B).
+
+Imports:
+- `__future__`
+- `pydantic`
+- `typing`
+
+Classes:
+- `RuntimeParams`
+  - Runtime re-evaluation parameters exposed to the interactive UI bar.
+- `SplitWindow`
+  - Walk-forward chronological split descriptor.
+- `SplitMetrics`
+  - Zero-cost backtest performance metrics for one chronological split.
+- `VersionReport`
+  - Comparison row for Benchmark (BH), Champion (V1), or Challenger (V2/V3).
+- `PitFactorItem`
+  - Point-in-time factor observation strictly computed from data <= T-1.
+- `RedTeamCritique`
+  - Programmatic PIT red-team critique of a V1 failure wave on Validation.
+- `TierBarItem`
+  - Score-tier forward return & win-rate summary (4-panel panel 1).
+- `ReturnHistBin`
+  - Single histogram bucket for high-score forward returns (4-panel panel 2).
+- `ReturnHistogram`
+  - Forward return distribution & adverse tail callout (4-panel panel 2).
+- `YearlyStabilityItem`
+  - Calendar-year return comparison across Train / Val / Vault (4-panel panel 3).
+- `SparklinePoint`
+  - Single point on a case card mini sparkline.
+- `CaseCardItem`
+  - Real empirical wave case card with mini sparkline (4-panel panel 4).
+- `FourPanelProof`
+  - 4-panel empirical proof block.
+- `KlinePoint`
+  - Downsampled K-line & timing regime point.
+- `EquityCurvePoint`
+  - Downsampled multi-track equity NAV & drawdown point.
+- `TimingWaveItem`
+  - Clickable inflection/timing wave with PIT factor breakdown.
+- `HonestMeta`
+  - Transparency & auditability metadata (zero synthetic data, zero cost, locked vault).
+- `PilotEvolutionResult`
+  - Unified payload returned by Pilot A and Pilot B evolution engines.
 
 
 ## `app/research_web/rsi_knowledge/__init__.py`
