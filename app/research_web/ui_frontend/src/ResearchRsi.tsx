@@ -61,7 +61,7 @@ type Wave11SubView =
   | 'evolution'
   | 'prelive';
 
-function parseWave11SubView(raw: string, hasProject: boolean): Wave11SubView {
+function parseWave11SubView(raw: string): Wave11SubView {
   if (
     raw === 'autopilot' ||
     raw === 'studio' ||
@@ -71,11 +71,11 @@ function parseWave11SubView(raw: string, hasProject: boolean): Wave11SubView {
     raw === 'personal' ||
     raw === 'matrix' ||
     raw === 'forecasts' ||
-    raw === 'evolution'
+    raw === 'evolution' ||
+    raw === 'prelive'
   ) {
     return raw;
   }
-  if (raw === 'prelive' && hasProject) return 'prelive';
   return 'workflow';
 }
 
@@ -133,61 +133,64 @@ async function wave11FetchJson<T>(rawPath: string, init?: RequestInit): Promise<
   return request<T>(subPath, signal, body, method);
 }
 
+const CONVERGED_MODULE_LINKS: ReadonlyArray<{ id: string; label: string; href: string }> = [
+  { id: 'logic-knowledge', label: '逻辑 · 知识图谱', href: '#/frameworks?vibe_tab=knowledge' },
+  { id: 'strategy-studio', label: '策略 · 五视图与因子白盒', href: '#/simulation/cockpit?vibe_tab=studio' },
+  { id: 'portfolio-shadow', label: '组合 · 账本与影子账户', href: '#/simulation/strategies?vibe_tab=portfolio' },
+  { id: 'asset-f9', label: '资产 · F9三表估值', href: '#/assets?vibe_tab=deep-valuation' },
+];
+
 function Wave11SubNav({
   active,
-  hasProject,
   onSelect,
 }: {
   active: Wave11SubView;
-  hasProject: boolean;
   onSelect: (next: Wave11SubView) => void;
 }) {
-  const tabs: ReadonlyArray<{ id: Wave11SubView; label: string }> = hasProject
-    ? [
-        { id: 'workflow', label: '研究主流程' },
-        { id: 'autopilot', label: '自主投研' },
-        { id: 'studio', label: '策略工坊' },
-        { id: 'knowledge', label: '知识图谱' },
-        { id: 'deep', label: '深度投研' },
-        { id: 'portfolio', label: '组合决策' },
-        { id: 'personal', label: '个人考场' },
-        { id: 'matrix', label: '600问总览' },
-        { id: 'forecasts', label: '预测账本' },
-        { id: 'evolution', label: '进化中心' },
-        { id: 'prelive', label: '实盘自检' },
-      ]
-    : [
-        { id: 'workflow', label: '研究主流程' },
-        { id: 'autopilot', label: '自主投研' },
-        { id: 'studio', label: '策略工坊' },
-        { id: 'knowledge', label: '知识图谱' },
-        { id: 'deep', label: '深度投研' },
-        { id: 'portfolio', label: '组合决策' },
-        { id: 'personal', label: '个人考场' },
-        { id: 'matrix', label: '600问总览' },
-        { id: 'forecasts', label: '预测账本' },
-        { id: 'evolution', label: '进化中心' },
-      ];
+  const tabs: ReadonlyArray<{ id: Wave11SubView; label: string }> = [
+    { id: 'workflow', label: '研究主流程' },
+    { id: 'autopilot', label: '自主投研' },
+    { id: 'forecasts', label: '预测账本' },
+    { id: 'evolution', label: '进化中心' },
+    { id: 'prelive', label: '实盘自检' },
+    { id: 'matrix', label: '600问总览' },
+  ];
   return (
-    <nav className="rsi-wave11-subnav" role="tablist" aria-label="策略研究视图" data-rsi-wave11-subnav="">
-      {tabs.map(tab => {
-        const selected = active === tab.id;
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            className="rsi-wave11-subnav-tab"
-            aria-selected={selected}
-            data-active={selected ? 'true' : undefined}
-            data-rsi-wave11-tab={tab.id}
-            onClick={() => onSelect(tab.id)}
+    <div className="rsi-wave11-nav-wrap">
+      <nav className="rsi-wave11-subnav" role="tablist" aria-label="策略研究视图" data-rsi-wave11-subnav="">
+        {tabs.map(tab => {
+          const selected = active === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              className="rsi-wave11-subnav-tab"
+              aria-selected={selected}
+              data-active={selected ? 'true' : undefined}
+              data-rsi-wave11-tab={tab.id}
+              onClick={() => onSelect(tab.id)}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </nav>
+      <nav className="rsi-converged-strip" aria-label="左栏收敛模块直达" data-rsi-converged-links="">
+        <span className="rsi-converged-label">直达左栏</span>
+        {CONVERGED_MODULE_LINKS.map(link => (
+          <a
+            key={link.id}
+            className="rsi-converged-link"
+            href={link.href}
+            data-rsi-converged-link={link.id}
           >
-            {tab.label}
-          </button>
-        );
-      })}
-    </nav>
+            <span>{link.label}</span>
+            <ShellIcon name="arrowRight" className="ui-icon" />
+          </a>
+        ))}
+      </nav>
+    </div>
   );
 }
 
@@ -1436,9 +1439,9 @@ export function ResearchRsi({ hash }: { hash: string }) {
   const path = review ? `${inbox}/${encodeURIComponent(id)}` : `/${encodeURIComponent(id)}/rsi`;
   const hasProject = stage !== 'controls' && Boolean(id && !['.', '..'].includes(id));
   const rawW11 = get('w11');
-  const [subView, setSubView] = useState<Wave11SubView>(() => parseWave11SubView(rawW11, hasProject));
+  const [subView, setSubView] = useState<Wave11SubView>(() => parseWave11SubView(rawW11));
   useEffect(() => {
-    setSubView(parseWave11SubView(rawW11, hasProject));
+    setSubView(parseWave11SubView(rawW11));
   }, [rawW11, hasProject, stage, id, account]);
   const rsi600Request = useCallback(
     <T,>(reqPath: string, init?: RequestInit) => rsi600FetchJson<T>(reqPath, init, account || undefined),
@@ -1447,11 +1450,7 @@ export function ResearchRsi({ hash }: { hash: string }) {
 
   if (!Object.hasOwn(rsiStages, stage)) return <a href={projects}>返回研究项目</a>;
   const showWave11SubNav = stage !== 'controls' && !review;
-  const effectiveSubView: Wave11SubView = !showWave11SubNav
-    ? 'workflow'
-    : subView === 'prelive' && !hasProject
-      ? 'workflow'
-      : subView;
+  const effectiveSubView: Wave11SubView = !showWave11SubNav ? 'workflow' : subView;
   const layoutMode = effectiveSubView !== 'workflow'
     ? 'gallery'
     : hasProject && stage === 'evidence'
@@ -1466,7 +1465,7 @@ export function ResearchRsi({ hash }: { hash: string }) {
       </header>
     ) : null}
     {showWave11SubNav ? (
-      <Wave11SubNav active={effectiveSubView} hasProject={hasProject} onSelect={setSubView} />
+      <Wave11SubNav active={effectiveSubView} onSelect={setSubView} />
     ) : null}
     {effectiveSubView === 'autopilot' ? (
       <Suspense fallback={<StateView variant="loading" layout="table" title="加载自主投研" />}>
@@ -1522,14 +1521,28 @@ export function ResearchRsi({ hash }: { hash: string }) {
           fetchJson={wave11FetchJson}
         />
       </Suspense>
-    ) : effectiveSubView === 'prelive' && hasProject ? (
-      <Suspense fallback={<StateView variant="loading" layout="table" title="加载实盘前自检" />}>
-        <LazyRsiPreliveReadinessPanel
-          draftId={id}
-          accountId={account || undefined}
-          fetchJson={wave11FetchJson}
-        />
-      </Suspense>
+    ) : effectiveSubView === 'prelive' ? (
+      hasProject ? (
+        <Suspense fallback={<StateView variant="loading" layout="table" title="加载实盘前自检" />}>
+          <LazyRsiPreliveReadinessPanel
+            draftId={id}
+            accountId={account || undefined}
+            fetchJson={wave11FetchJson}
+          />
+        </Suspense>
+      ) : (
+        <StateView
+          variant="empty"
+          title="请先选择一个研究项目以执行实盘前自检"
+          action={
+            <Button type="button" variant="secondary" size="sm" onClick={() => setSubView('workflow')}>
+              返回研究主流程选择项目
+            </Button>
+          }
+        >
+          实盘自检（A03–A20 门禁、观察进度与月度审计包）按研究草稿逐项核验，进入任一项目后即可查看完整检查清单。
+        </StateView>
+      )
     ) : stage === 'controls' ? (
       <StopPanel scope={scope} />
     ) : hasProject ? (

@@ -232,6 +232,27 @@ function classifyShellChunk(id) {
     return 'ws-vibe-s2a';
   }
 
+  // Vibe Investing Batch 2 isolated lazy chunks (each strictly <190 KiB, zero cycles).
+  if (
+    norm.includes('/src/vibe/AlphaPurifyPanel') ||
+    norm.includes('/src/styles/vibe-alphapurify')
+  ) {
+    return 'ws-vibe-alphapurify';
+  }
+  if (
+    norm.includes('/src/vibe/ShadowAccountPanel') ||
+    norm.includes('/src/styles/vibe-shadow')
+  ) {
+    return 'ws-vibe-shadow';
+  }
+  if (
+    norm.includes('/src/vibe/DomainModuleShell') ||
+    norm.includes('/src/vibe/registerVibeExtensions') ||
+    norm.includes('/src/styles/vibe-convergence')
+  ) {
+    return 'ws-vibe-convergence';
+  }
+
   // Strict 5-layer FinGPT DAG (zero circular chunks):
   //   ws-fingpt-terminal -> ws-fingpt -> ws-fingpt-composer -> ws-fingpt-panel -> ws-fingpt-viewers
   if (

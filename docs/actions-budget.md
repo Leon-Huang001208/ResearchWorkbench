@@ -1,6 +1,6 @@
 # GitHub Actions 免费额度治理
 
-> **2027-01-01**：登记 Vibe Batch 1 四项 `test_vibe_*.py` 及总览 `test_architecture_topology.py`（403→408），不改拓扑或时限。
+> **2027-01-01**：登记 Vibe Batch 1（4 项 `test_vibe_*.py`）、Batch 2（`test_vibe_alphapurify.py`、`test_vibe_shadow.py`、`test_vibe_batch2_integration.py`）及总览 `test_architecture_topology.py`（403→411），不改拓扑或时限。
 
 > **2026-12-27~31**：登记 DataHub/RSI（364→367）及 RSI W1–11/600Q 30 项（389→403），不改拓扑或时限。
 

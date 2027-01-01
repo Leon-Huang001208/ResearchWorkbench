@@ -165,6 +165,10 @@ HTTP、入站 MCP、CLI 和 DSH 共用十域 48 项规范业务工具。下段�
 
 `app/research_web/main_parts/routers.py` 新增挂接两组账号隔离 FastAPI 路由（共 15 项，均复用 `resolve_request_principal` 失败关闭 403、`Cache-Control: private, no-store` 与纯标准库 SQLite，零新增第三方依赖）：`app/research_web/vibe_workspace/routes.py`（`/api/research/vibe-workspace/*`，11 项：持久化工作区列表/创建/详情/论点更新、路径隔离产物与只读脚本读写、并行子代理登记/状态更新/原文插话纠偏、零外链沙箱 HTML 仪表盘编译、按需 Skill 路由与预算节省估算）；`app/research_web/rsi_live_bridge/routes.py`（`/api/research/rsi-live-bridge/*`，4 项只读接口：本地 PIT 湖/月度库状态探测、三表估值真数预填、T-1 真实行业轮动面板回测与预测核销人工确认提示 `auto_settled=False`）。全部接口与新增参数 `query:kind` 同步登记至 `api_parameter_docs.py`、`architecture-map.json` 与文档中心。
 
+## Vibe Investing Batch 2 路由家族（2027-01-01）
+
+`app/research_web/main_parts/routers.py` 继续挂接两组账号隔离 FastAPI 路由（共 8 项，均复用 `resolve_request_principal` 失败关闭 403 与 `Cache-Control: private, no-store`）：`app/research_web/rsi_alphapurify/routes.py`（`/api/research/rsi-alphapurify/*`，4 项：44 种 Polars 因子提纯方法目录、多步提纯流水线、动态权漂 T-1 分层白盒回测及任意 `(date, quantile)` 成分贡献透明表、Pearson/Spearman 暴露矩阵与 Fama-MacBeth 归因，经授权在 `requirements/web.in`/`web.lock` 锁定 `polars==2.2.0`）；`app/research_web/rsi_shadow/routes.py`（`/api/research/rsi-shadow/*`，4 项：个人券商交割单 UTF-8-SIG/GBK 导入与 SHA-256 去重、租户隔离总览、首次偏离识别与单变量规则反事实重放、30/90 天现金缺口日历，SQLite 硬件约 `CHECK (live_execution_enabled = 0)` 零实盘执行权限）。全部 8 项接口同步登记至 `architecture-map.json` 与文档中心。
+
 ## 常驻状态与网关健康解耦（2026-12-02）
 
 18088 开发预览的 `GET /api/research/resident` 另提供 [报告活动诊断](../../research-web-dev-preview.md#18088-报告活动诊断)。`report_activity_witness.state` 在持久等待时为 `waiting`。执行中、证据不足或旧服务未返回此字段时，维护方须保留现场。此字段不改变全局活动判定、报告状态或发布准入。

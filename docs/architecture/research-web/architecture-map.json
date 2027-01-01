@@ -345,6 +345,8 @@
         "app/research_web/rsi_personal_exam/",
         "app/research_web/rsi_matrix/",
         "app/research_web/rsi_live_bridge/",
+        "app/research_web/rsi_alphapurify/",
+        "app/research_web/rsi_shadow/",
         "app/research_web/vibe_workspace/"
       ],
       "documents": [
@@ -11380,6 +11382,62 @@
       "source": "app/research_web/vibe_workspace/routes.py",
       "declaredPath": "/skills/route",
       "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-alphapurify/methods",
+      "source": "app/research_web/rsi_alphapurify/routes.py",
+      "declaredPath": "/methods",
+      "prefix": "/api/research/rsi-alphapurify"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-alphapurify/purify",
+      "source": "app/research_web/rsi_alphapurify/routes.py",
+      "declaredPath": "/purify",
+      "prefix": "/api/research/rsi-alphapurify"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-alphapurify/whitebox-backtest",
+      "source": "app/research_web/rsi_alphapurify/routes.py",
+      "declaredPath": "/whitebox-backtest",
+      "prefix": "/api/research/rsi-alphapurify"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-alphapurify/exposures",
+      "source": "app/research_web/rsi_alphapurify/routes.py",
+      "declaredPath": "/exposures",
+      "prefix": "/api/research/rsi-alphapurify"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-shadow/overview",
+      "source": "app/research_web/rsi_shadow/routes.py",
+      "declaredPath": "/overview",
+      "prefix": "/api/research/rsi-shadow"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-shadow/import-csv",
+      "source": "app/research_web/rsi_shadow/routes.py",
+      "declaredPath": "/import-csv",
+      "prefix": "/api/research/rsi-shadow"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-shadow/compare-replay",
+      "source": "app/research_web/rsi_shadow/routes.py",
+      "declaredPath": "/compare-replay",
+      "prefix": "/api/research/rsi-shadow"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-shadow/cash-calendar",
+      "source": "app/research_web/rsi_shadow/routes.py",
+      "declaredPath": "/cash-calendar",
+      "prefix": "/api/research/rsi-shadow"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

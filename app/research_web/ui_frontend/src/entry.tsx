@@ -11,6 +11,7 @@ import './styles/fingpt-terminal.css';
 import './styles/p2-ia-nav-prefs.css';
 
 export { createWorkbench } from './workbench';
+export { ensureVibeDomainExtensionsRegistered } from './vibe/registerVibeExtensions';
 export type { WorkbenchProps } from './workbench';
 export { PrimaryRail } from './PrimaryRail';
 export type { PrimaryRailProps, RailAccountSummary, RailLinkItem } from './PrimaryRail';

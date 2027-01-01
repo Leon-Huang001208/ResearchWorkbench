@@ -17686,7 +17686,7 @@ Imports:
 - `fingpt_harness.mcp_bridge`
 - `fingpt_harness.routes`
 - `frameworks.routes`
-- ... 38 more
+- ... 40 more
 
 Functions:
 - `register_routers`
@@ -28243,6 +28243,150 @@ Functions:
   - Stage all formats, preserve old canonical versions, publish JSON last.
 
 
+## `app/research_web/rsi_alphapurify/__init__.py`
+
+Module docstring:
+> AlphaPurify-grade Polars factor purification, white-box quantile backtesting & exposures.
+
+Imports:
+- `__future__`
+- `exposures`
+- `purifier`
+- `routes`
+- `whitebox_backtest`
+
+
+## `app/research_web/rsi_alphapurify/exposures.py`
+
+Module docstring:
+> Polars + NumPy factor correlation matrix & Fama-MacBeth return attribution engine.
+
+Imports:
+- `__future__`
+- `logging`
+- `math`
+- `numpy`
+- `polars`
+- `time`
+- `typing`
+
+Functions:
+- `_safe_corr_matrix`
+  - Compute correlation matrix robustly even when a column has zero variance.
+- `compute_factor_exposures`
+  - Compute Pearson & Spearman factor correlations and Fama-MacBeth return attribution.
+
+
+## `app/research_web/rsi_alphapurify/purifier.py`
+
+Module docstring:
+> Vectorized Polars + NumPy factor purification engine (44 distinct methods across 5 families).
+
+Imports:
+- `__future__`
+- `logging`
+- `math`
+- `numpy`
+- `polars`
+- `time`
+- `typing`
+
+Functions:
+- `list_purification_methods`
+  - Return catalog of all 44 implemented factor purification methods.
+- `_norm_ppf`
+  - Vectorized Acklam rational approximation of standard normal inverse CDF (error < 1.15e-9).
+- `_compute_distribution_stats`
+  - Compute distribution diagnostics on a Polars DataFrame column.
+- `_apply_huber_clip_group`
+  - Iterative Huber M-estimator clipping for one cross-section.
+- `_build_design_matrix`
+  - Build cross-sectional risk design matrix (without intercept) on masked finite rows.
+- `_standardize_columns`
+  - Zero-mean unit-variance column scaling with constant-column protection.
+- `_lasso_coordinate_descent`
+  - Coordinate-descent L1 Lasso returning regression coefficients.
+- `_apply_neutralize_group`
+  - Apply cross-sectional neutralization method on a single date partition.
+- `_apply_date_numpy_transform`
+  - Partition DataFrame strictly by date_col (preserving exact row order) and apply fn(sub) -> np.ndarray.
+- `_apply_single_step`
+  - Execute one validated purification step on Polars DataFrame; return (df, clipped_count).
+- `purify_factor_panel`
+  - Run a multi-step Polars factor purification pipeline without lookahead.
+
+
+## `app/research_web/rsi_alphapurify/routes.py`
+
+Module docstring:
+> FastAPI router for AlphaPurify Polars factor purification, white-box backtesting & exposures.
+
+Imports:
+- `__future__`
+- `exposures`
+- `fastapi`
+- `logging`
+- `polars`
+- `purifier`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+- `whitebox_backtest`
+
+Classes:
+- `PurifyRequestBody`
+- `WhiteboxBacktestBody`
+  - methods: _reject_bool_int
+- `ExposuresBody`
+
+Functions:
+- `_resolve_owner`
+  - Resolve authenticated tenant owner matching rsi_strategy_studio conventions.
+- `_default_side_modes`
+- `get_purification_methods`
+  - Return all 44 implemented Polars factor purification methods grouped by family.
+- `run_factor_purify`
+  - Run a custom multi-step Polars factor purification pipeline.
+- `run_whitebox_backtest`
+  - Run Polars quantile backtest with dynamic weight drift & transparent white-box snapshots.
+- `run_factor_exposures`
+  - Compute Pearson/Spearman correlation matrices & Fama-MacBeth factor return attribution.
+
+
+## `app/research_web/rsi_alphapurify/whitebox_backtest.py`
+
+Module docstring:
+> Polars white-box quantile backtesting engine with dynamic weight drift & exact attribution.
+
+Imports:
+- `__future__`
+- `datetime`
+- `logging`
+- `math`
+- `numpy`
+- `polars`
+- `time`
+- `typing`
+
+Functions:
+- `_month_end_dates`
+  - Generate deterministic ISO month-end dates.
+- `build_reference_factor_panel`
+  - Build a deterministic synthetic reference factor panel (mode='reference_demo').
+- `_pearson_corr`
+- `_average_ranks`
+  - Average tie ranks (1..n) in pure NumPy.
+- `_spearman_corr`
+- `_summarize_return_stream`
+  - Compute cumulative, annualized, Sharpe, max drawdown, turnover & fee drag metrics.
+- `run_whitebox_quantile_backtest`
+  - Run Polars quantile backtest with dynamic intra-period weight drift & white-box snapshots.
+- `inspect_whitebox_snapshot`
+  - Retrieve a single `(date, quantile_or_side)` white-box constituent snapshot.
+
+
 ## `app/research_web/rsi_autopilot/__init__.py`
 
 Module docstring:
@@ -29519,6 +29663,167 @@ Functions:
 - `upsert_opportunity`
 - `create_decision_memo`
 - `compute_attribution_route`
+
+
+## `app/research_web/rsi_shadow/__init__.py`
+
+Module docstring:
+> Vibe-Trading Shadow Account & 30/90-Day Cash Calendar package.
+
+Imports:
+- `__future__`
+- `cash_calendar`
+- `csv_importer`
+- `routes`
+- `shadow_replay`
+
+
+## `app/research_web/rsi_shadow/cash_calendar.py`
+
+Module docstring:
+> 30 / 90-Day Cash Liquidity & Settlement Calendar.
+
+Imports:
+- `__future__`
+- `csv_importer`
+- `datetime`
+- `logging`
+- `math`
+- `typing`
+
+Functions:
+- `_parse_iso_date`
+- `_add_business_days`
+- `_require_non_negative_float`
+- `_require_positive_float`
+- `_resolve_event_date`
+- `_normalize_cash_events`
+- `build_cash_calendar`
+  - Build a day-by-day 7..180 day cash liquidity calendar with shortfall alerts.
+
+
+## `app/research_web/rsi_shadow/csv_importer.py`
+
+Module docstring:
+> Persistent Shadow Account Broker CSV Importer.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `csv`
+- `datetime`
+- `hashlib`
+- `io`
+- `logging`
+- `math`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `ShadowAccountError`
+  - Domain error for shadow account operations with HTTP status and machine code.
+  - methods: __init__
+
+Functions:
+- `_utc_now_iso`
+- `_normalize_owner`
+- `resolve_shadow_db_path`
+  - Resolve `Path(store.root) / 'rsi_shadow_accounts.sqlite3'` from a Store or Path.
+- `_init_shadow_schema`
+- `connect_shadow_db`
+  - Open a WAL-mode SQLite connection to the shadow account database.
+- `_decode_csv_content`
+- `_clean_cell`
+- `_detect_delimiter`
+- `_map_headers`
+- `_parse_trade_date`
+- `_parse_side`
+- `_parse_number`
+- `compute_fill_hash`
+  - Compute a deterministic SHA-256 hash for fill deduplication.
+- `import_broker_csv`
+  - Import broker trade fills from CSV with auto-decoding, header mapping, validation & dedup.
+- `list_shadow_accounts`
+  - List shadow accounts belonging strictly to `owner`.
+- `list_shadow_fills`
+  - Load persisted fills for `(owner, account_id)` in chronological order.
+- `get_shadow_overview`
+  - Build tenant-scoped shadow account overview.
+
+
+## `app/research_web/rsi_shadow/routes.py`
+
+Module docstring:
+> FastAPI router for Vibe-Trading Shadow Account & 30/90-Day Cash Calendar.
+
+Imports:
+- `__future__`
+- `base64`
+- `cash_calendar`
+- `csv_importer`
+- `fastapi`
+- `logging`
+- `pathlib`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `shadow_replay`
+- `store`
+- `typing`
+
+Classes:
+- `ImportCsvBody`
+- `CompareReplayBody`
+  - methods: _reject_bool_initial_cash
+- `CashCalendarBody`
+  - methods: _reject_bool_numbers
+
+Functions:
+- `_reference_demo_dataset`
+  - Deterministic transparent sample dataset for previewing without uploaded broker CSV.
+- `_require_owner_store`
+- `get_shadow_account_overview`
+- `post_import_broker_csv`
+- `post_compare_replay`
+- `post_cash_calendar`
+
+
+## `app/research_web/rsi_shadow/shadow_replay.py`
+
+Module docstring:
+> Shadow Account Divergence Pinpointing & Single-Variable Rule Counterfactual Replay.
+
+Imports:
+- `__future__`
+- `csv_importer`
+- `datetime`
+- `logging`
+- `math`
+- `re`
+- `typing`
+
+Functions:
+- `_parse_iso_date`
+- `_require_positive_float`
+- `_require_non_negative_float`
+- `_normalize_price_path`
+  - Normalize either `{date: {symbol: price}}` or `{symbol: {date: price}}` to `{date: {symbol: price}}`.
+- `_normalize_signals`
+- `_normalize_fills`
+- `_latest_valid_price`
+- `_reconstruct_path`
+- `_match_and_detect_divergences`
+  - Chronologically match actual fills to simulation signals and extract all divergences.
+- `_validate_single_rule_override`
+- `_identify_top_holding_symbol`
+- `_build_counterfactual_trades`
+  - Transform actual fills under a single-variable counterfactual rule.
+- `compare_and_replay_shadow`
+  - Reconstruct Actual vs Simulation paths, pinpoint first divergence, and run single-variable replay.
 
 
 ## `app/research_web/rsi_strategy_studio/__init__.py`

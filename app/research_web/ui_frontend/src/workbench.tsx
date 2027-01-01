@@ -43,6 +43,7 @@ import { applyStartupDefaultHome } from './device-prefs';
 import { PrimaryRail, type PrimaryRailProps } from './PrimaryRail';
 import { SecondarySidebar, type SecondarySidebarProps } from './SecondarySidebar';
 import { FinGPTWorkspace } from './FinGPTWorkspace';
+import './vibe/registerVibeExtensions';
 import { HarnessBridgeWidget } from './HarnessBridgeWidget';
 import { OverlaysHost } from './OverlaysHost';
 import type { DeliveryCenter } from './DeliveryCenter';

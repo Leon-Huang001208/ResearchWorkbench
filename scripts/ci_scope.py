@@ -1305,6 +1305,24 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "app/research_web/rsi_alphapurify/",
+        (
+            "test_vibe_alphapurify.py",
+            "test_vibe_batch2_integration.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+        ),
+    ),
+    (
+        "app/research_web/rsi_shadow/",
+        (
+            "test_vibe_shadow.py",
+            "test_vibe_batch2_integration.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+        ),
+    ),
+    (
         "app/research_web/vibe_workspace/",
         (
             "test_vibe_workspace.py",
