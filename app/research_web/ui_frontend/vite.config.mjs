@@ -228,12 +228,6 @@ function classifyShellChunk(id) {
     return 'ws-vibe-alphapurify';
   }
   if (
-    norm.includes('/src/vibe/ShadowAccountPanel') ||
-    norm.includes('/src/styles/vibe-shadow')
-  ) {
-    return 'ws-vibe-shadow';
-  }
-  if (
     norm.includes('/src/vibe/DomainModuleShell') ||
     norm.includes('/src/vibe/registerVibeExtensions') ||
     norm.includes('/src/styles/vibe-convergence')

@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button, StatusBanner, notifyToast } from './components';
 import { ShellIcon } from './icons';
 import { LogicEntitiesView } from './LogicEntitiesView';
@@ -7,10 +7,7 @@ import { LogicPulseView } from './LogicPulseView';
 import { LogicThemesView } from './LogicThemesView';
 import { consumeLogicIntakeHandoff, createLogicClaim, createLogicTheme, fetchLogicThemes } from './logic-api';
 import type { LogicIntakeHandoffPayload, LogicSubView, LogicThemeSummary } from './logic-types';
-import { DomainLazyPane, DomainModuleShell, domainFetchJson } from './vibe/DomainModuleShell';
 import './styles/logic-os.css';
-
-const LazyKnowledgeGraphWorkspace = lazy(() => import('./rsi600/KnowledgeGraphWorkspace'));
 
 export interface LogicWorkspaceProps {
   subView: 'pulse' | 'themes' | 'entities';
@@ -289,56 +286,33 @@ export function LogicWorkspace({
         </StatusBanner>
       ) : null}
 
-      {/* Converged Domain Modules: Default Logic View + Knowledge Graph & Report Lineage */}
-      <DomainModuleShell
-        domain="logic"
-        ariaLabel="逻辑工作区模块切换"
-        hashParam="vibe_tab"
-        tabs={[
-          {
-            id: 'logic',
-            label: heading.title,
-            render: () =>
-              subView === 'pulse' ? (
-                <LogicPulseView
-                  refreshTick={refreshTick}
-                  themes={themesCache}
-                  onNavigate={navigate}
-                  onOpenIntake={openIntakeDrawer}
-                />
-              ) : subView === 'themes' ? (
-                <LogicThemesView
-                  themeSlug={themeSlug}
-                  themeTab={themeTab}
-                  refreshTick={refreshTick}
-                  onThemesLoaded={setThemesCache}
-                  onNavigate={navigate}
-                  onOpenIntake={openIntakeDrawer}
-                />
-              ) : (
-                <LogicEntitiesView
-                  entityId={entityId}
-                  entityTab={entityTab}
-                  entityStageFilter={entityStageFilter}
-                  refreshTick={refreshTick}
-                  themes={themesCache}
-                  onNavigate={navigate}
-                  onOpenIntake={openIntakeDrawer}
-                />
-              ),
-          },
-          {
-            id: 'knowledge',
-            label: '知识图谱与研报谱系',
-            subtitle: '研报谱系 · 方法节点 · 产业链实体传播与冲突复核',
-            render: () => (
-              <DomainLazyPane loadingTitle="加载知识图谱与研报谱系">
-                <LazyKnowledgeGraphWorkspace fetchJson={domainFetchJson} />
-              </DomainLazyPane>
-            ),
-          },
-        ]}
-      />
+      {subView === 'pulse' ? (
+        <LogicPulseView
+          refreshTick={refreshTick}
+          themes={themesCache}
+          onNavigate={navigate}
+          onOpenIntake={openIntakeDrawer}
+        />
+      ) : subView === 'themes' ? (
+        <LogicThemesView
+          themeSlug={themeSlug}
+          themeTab={themeTab}
+          refreshTick={refreshTick}
+          onThemesLoaded={setThemesCache}
+          onNavigate={navigate}
+          onOpenIntake={openIntakeDrawer}
+        />
+      ) : (
+        <LogicEntitiesView
+          entityId={entityId}
+          entityTab={entityTab}
+          entityStageFilter={entityStageFilter}
+          refreshTick={refreshTick}
+          themes={themesCache}
+          onNavigate={navigate}
+          onOpenIntake={openIntakeDrawer}
+        />
+      )}
 
       {/* Global Intake & L0 Crosscheck Drawer */}
       <LogicIntakeDrawer

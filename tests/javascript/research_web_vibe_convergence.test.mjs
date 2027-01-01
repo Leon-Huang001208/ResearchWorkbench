@@ -178,17 +178,13 @@ test('DomainModuleShell.tsx enforces zero GlassCard, zero innerHTML/dangerouslyS
   assert.ok(src.includes('export function getDomainExtension('));
 });
 
-test('LogicWorkspace converges KnowledgeGraphWorkspace as quiet underline tab while preserving default Logic view', () => {
+test('LogicWorkspace renders default Logic views cleanly without empty knowledge form tab', () => {
   const src = fs.readFileSync(LOGIC_TSX, 'utf-8');
-  assert.ok(src.includes("lazy(() => import('./rsi600/KnowledgeGraphWorkspace'))"));
-  assert.ok(src.includes("domain=\"logic\""));
-  assert.ok(src.includes("id: 'logic'"));
-  assert.ok(src.includes("id: 'knowledge'"));
-  assert.ok(src.includes("label: '知识图谱与研报谱系'"));
   assert.ok(src.includes('<LogicPulseView'));
   assert.ok(src.includes('<LogicThemesView'));
   assert.ok(src.includes('<LogicEntitiesView'));
   assert.ok(src.includes('<LogicIntakeDrawer'));
+  assert.equal(src.includes('LazyKnowledgeGraphWorkspace'), false);
   assert.equal(/<GlassCard\b/.test(src), false);
   assert.equal(src.includes('innerHTML'), false);
 });
@@ -207,17 +203,10 @@ test('StrategyFrameworksWorkspace converges StrategyStudioWorkspace and strategy
   assert.equal(src.includes('innerHTML'), false);
 });
 
-test('SimulationWorkspace converges PortfolioDecisionCenter and portfolio.shadow extension slot without GlassCard', () => {
+test('SimulationWorkspace stays focused on clean paper simulation without empty portfolio or shadow tabs', () => {
   const src = fs.readFileSync(SIMULATION_TSX, 'utf-8');
-  assert.ok(src.includes("lazy(() => import('./rsi600/PortfolioDecisionCenter'))"));
-  assert.ok(src.includes('domain="simulation"'));
-  assert.ok(src.includes("id: 'simulation'"));
-  assert.ok(src.includes("id: 'portfolio'"));
-  assert.ok(src.includes("label: '统一组合与决策书'"));
-  assert.ok(src.includes("id: 'shadow'"));
-  assert.ok(src.includes("label: '影子账户与现金日历'"));
-  assert.ok(src.includes('slot="portfolio.shadow"'));
-  assert.ok(src.includes('renderShadowAccount?: () => ReactNode'));
+  assert.equal(src.includes('LazyPortfolioDecisionCenter'), false);
+  assert.equal(src.includes('slot="portfolio.shadow"'), false);
   assert.equal(/<GlassCard\b/.test(src), false, 'SimulationWorkspace.tsx must remain free of GlassCard');
   assert.equal(src.includes('innerHTML'), false);
 });

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { Badge, Button, StateView, StatusBanner } from './components';
 import { resolveCurrentAccountId } from './device-prefs';
 import { ShellIcon } from './icons';
@@ -35,87 +35,7 @@ import './styles/research-rsi.css';
 import './styles/rsi-workbench-m2m4.css';
 import './styles/rsi-workbench-m5m7.css';
 
-const LazyAutopilotResearchHub = lazy(() => import('./rsi600/AutopilotResearchHub'));
-const LazyStrategyStudioWorkspace = lazy(() => import('./rsi600/StrategyStudioWorkspace'));
-const LazyKnowledgeGraphWorkspace = lazy(() => import('./rsi600/KnowledgeGraphWorkspace'));
-const LazyDeepResearchCenter = lazy(() => import('./rsi600/DeepResearchCenter'));
-const LazyPortfolioDecisionCenter = lazy(() => import('./rsi600/PortfolioDecisionCenter'));
-const LazyPersonalExamHub = lazy(() => import('./rsi600/PersonalExamHub'));
-const LazyRsi600MatrixPanel = lazy(() => import('./rsi600/Rsi600MatrixPanel'));
-const LazyRsiForecastLedgerPanel = lazy(() => import('./rsi/RsiForecastLedgerPanel'));
-const LazyRsiEvolutionCenterPanel = lazy(() =>
-  import('./rsi/RsiEvolutionCenterPanel').then(m => ({ default: m.RsiEvolutionCenterPanel })),
-);
 const LazyRsiPreliveReadinessPanel = lazy(() => import('./rsi/RsiPreliveReadinessPanel'));
-
-type Wave11SubView =
-  | 'workflow'
-  | 'autopilot'
-  | 'studio'
-  | 'knowledge'
-  | 'deep'
-  | 'portfolio'
-  | 'personal'
-  | 'matrix'
-  | 'forecasts'
-  | 'evolution'
-  | 'prelive';
-
-function parseWave11SubView(raw: string): Wave11SubView {
-  if (
-    raw === 'autopilot' ||
-    raw === 'studio' ||
-    raw === 'knowledge' ||
-    raw === 'deep' ||
-    raw === 'portfolio' ||
-    raw === 'personal' ||
-    raw === 'matrix' ||
-    raw === 'forecasts' ||
-    raw === 'evolution' ||
-    raw === 'prelive'
-  ) {
-    return raw;
-  }
-  return 'workflow';
-}
-
-async function rsi600FetchJson<T>(path: string, init?: RequestInit, accountId?: string): Promise<T> {
-  const method = (init?.method ?? 'GET').toUpperCase();
-  const headers = new Headers(init?.headers ?? undefined);
-  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
-  const pageUser = accountId || ((globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__ ?? '');
-  if (pageUser && !headers.has('X-RWB-Page-User')) {
-    headers.set('X-RWB-Page-User', String(pageUser));
-  }
-  if (method !== 'GET' && method !== 'HEAD') {
-    if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-    if (!headers.has('X-Research-User-Action')) headers.set('X-Research-User-Action', '?1');
-  }
-  const response = await globalThis.fetch(path, {
-    credentials: 'same-origin',
-    cache: 'no-store',
-    ...init,
-    headers,
-  });
-  const text = await response.text();
-  let parsed: unknown = null;
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = null;
-    }
-  }
-  if (!response.ok) {
-    const rec = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
-    const detail =
-      (typeof rec?.detail === 'string' && rec.detail) ||
-      (typeof rec?.message === 'string' && rec.message) ||
-      `请求失败 (${response.status})`;
-    throw new Error(detail);
-  }
-  return (parsed ?? {}) as T;
-}
 
 async function wave11FetchJson<T>(rawPath: string, init?: RequestInit): Promise<T> {
   const subPath = rawPath.replace(/^\/api\/(?:research\/)?research-drafts/, '');
@@ -131,67 +51,6 @@ async function wave11FetchJson<T>(rawPath: string, init?: RequestInit): Promise<
   const controller = new AbortController();
   const signal = init?.signal ?? controller.signal;
   return request<T>(subPath, signal, body, method);
-}
-
-const CONVERGED_MODULE_LINKS: ReadonlyArray<{ id: string; label: string; href: string }> = [
-  { id: 'logic-knowledge', label: '逻辑 · 知识图谱', href: '#/frameworks?vibe_tab=knowledge' },
-  { id: 'strategy-studio', label: '策略 · 五视图与因子白盒', href: '#/simulation/cockpit?vibe_tab=studio' },
-  { id: 'portfolio-shadow', label: '组合 · 账本与影子账户', href: '#/simulation/strategies?vibe_tab=portfolio' },
-  { id: 'asset-f9', label: '资产 · F9三表估值', href: '#/assets?vibe_tab=deep-valuation' },
-];
-
-function Wave11SubNav({
-  active,
-  onSelect,
-}: {
-  active: Wave11SubView;
-  onSelect: (next: Wave11SubView) => void;
-}) {
-  const tabs: ReadonlyArray<{ id: Wave11SubView; label: string }> = [
-    { id: 'workflow', label: '研究主流程' },
-    { id: 'autopilot', label: '自主投研' },
-    { id: 'forecasts', label: '预测账本' },
-    { id: 'evolution', label: '进化中心' },
-    { id: 'prelive', label: '实盘自检' },
-    { id: 'matrix', label: '600问总览' },
-  ];
-  return (
-    <div className="rsi-wave11-nav-wrap">
-      <nav className="rsi-wave11-subnav" role="tablist" aria-label="策略研究视图" data-rsi-wave11-subnav="">
-        {tabs.map(tab => {
-          const selected = active === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              className="rsi-wave11-subnav-tab"
-              aria-selected={selected}
-              data-active={selected ? 'true' : undefined}
-              data-rsi-wave11-tab={tab.id}
-              onClick={() => onSelect(tab.id)}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </nav>
-      <nav className="rsi-converged-strip" aria-label="左栏收敛模块直达" data-rsi-converged-links="">
-        <span className="rsi-converged-label">直达左栏</span>
-        {CONVERGED_MODULE_LINKS.map(link => (
-          <a
-            key={link.id}
-            className="rsi-converged-link"
-            href={link.href}
-            data-rsi-converged-link={link.id}
-          >
-            <span>{link.label}</span>
-            <ShellIcon name="arrowRight" className="ui-icon" />
-          </a>
-        ))}
-      </nav>
-    </div>
-  );
 }
 
 const controlsPath = '/rsi-controls';
@@ -1439,90 +1298,33 @@ export function ResearchRsi({ hash }: { hash: string }) {
   const path = review ? `${inbox}/${encodeURIComponent(id)}` : `/${encodeURIComponent(id)}/rsi`;
   const hasProject = stage !== 'controls' && Boolean(id && !['.', '..'].includes(id));
   const rawW11 = get('w11');
-  const [subView, setSubView] = useState<Wave11SubView>(() => parseWave11SubView(rawW11));
+  const [showPrelive, setShowPrelive] = useState<boolean>(() => rawW11 === 'prelive');
   useEffect(() => {
-    setSubView(parseWave11SubView(rawW11));
+    setShowPrelive(rawW11 === 'prelive');
   }, [rawW11, hasProject, stage, id, account]);
-  const rsi600Request = useCallback(
-    <T,>(reqPath: string, init?: RequestInit) => rsi600FetchJson<T>(reqPath, init, account || undefined),
-    [account],
-  );
 
   if (!Object.hasOwn(rsiStages, stage)) return <a href={projects}>返回研究项目</a>;
-  const showWave11SubNav = stage !== 'controls' && !review;
-  const effectiveSubView: Wave11SubView = !showWave11SubNav ? 'workflow' : subView;
-  const layoutMode = effectiveSubView !== 'workflow'
+  const effectivePrelive = Boolean(showPrelive && hasProject && !review);
+  const layoutMode = effectivePrelive
     ? 'gallery'
     : hasProject && stage === 'evidence'
       ? 'split'
       : 'gallery';
 
-  return <div key={JSON.stringify(scope)} className="rwb-ops-stack rwb-sp-ops-editorial rwb-drafts rwb-rsi" data-rsi-stage={stage} data-rsi-layout={layoutMode} data-rsi-subview={effectiveSubView}>
+  return <div key={JSON.stringify(scope)} className="rwb-ops-stack rwb-sp-ops-editorial rwb-drafts rwb-rsi" data-rsi-stage={stage} data-rsi-layout={layoutMode} data-rsi-subview={effectivePrelive ? 'prelive' : 'workflow'}>
     {!hasProject ? (
       <header className="rsi-stage-header">
         <h1>{rsiStages[stage]}</h1>
         <a className="rsi-header-link" href={projects}>研究项目</a>
       </header>
     ) : null}
-    {showWave11SubNav ? (
-      <Wave11SubNav active={effectiveSubView} onSelect={setSubView} />
-    ) : null}
-    {effectiveSubView === 'autopilot' ? (
-      <Suspense fallback={<StateView variant="loading" layout="table" title="加载自主投研" />}>
-        <LazyAutopilotResearchHub
-          currentDraftId={hasProject ? id : undefined}
-          accountId={account || undefined}
-          fetchJson={rsi600Request}
-        />
-      </Suspense>
-    ) : effectiveSubView === 'studio' ? (
-      <Suspense fallback={<StateView variant="loading" layout="table" title="加载策略工坊" />}>
-        <LazyStrategyStudioWorkspace fetchJson={rsi600Request} />
-      </Suspense>
-    ) : effectiveSubView === 'knowledge' ? (
-      <Suspense fallback={<StateView variant="loading" layout="table" title="加载知识图谱" />}>
-        <LazyKnowledgeGraphWorkspace
-          accountId={account || undefined}
-          fetchJson={rsi600Request}
-        />
-      </Suspense>
-    ) : effectiveSubView === 'deep' ? (
-      <Suspense fallback={<StateView variant="loading" layout="table" title="加载深度投研" />}>
-        <LazyDeepResearchCenter fetchJson={rsi600Request} />
-      </Suspense>
-    ) : effectiveSubView === 'portfolio' ? (
-      <Suspense fallback={<StateView variant="loading" layout="table" title="加载组合决策" />}>
-        <LazyPortfolioDecisionCenter fetchJson={rsi600Request} />
-      </Suspense>
-    ) : effectiveSubView === 'personal' ? (
-      <Suspense fallback={<StateView variant="loading" layout="table" title="加载个人考场" />}>
-        <LazyPersonalExamHub
-          accountId={account || undefined}
-          fetchJson={rsi600Request}
-        />
-      </Suspense>
-    ) : effectiveSubView === 'matrix' ? (
-      <Suspense fallback={<StateView variant="loading" layout="table" title="加载 600 问总览" />}>
-        <LazyRsi600MatrixPanel fetchJson={rsi600Request} />
-      </Suspense>
-    ) : effectiveSubView === 'forecasts' ? (
-      <Suspense fallback={<StateView variant="loading" layout="table" title="加载预测账本" />}>
-        <LazyRsiForecastLedgerPanel
-          draftId={hasProject ? id : undefined}
-          accountId={account || undefined}
-          fetchJson={wave11FetchJson}
-        />
-      </Suspense>
-    ) : effectiveSubView === 'evolution' ? (
-      <Suspense fallback={<StateView variant="loading" layout="table" title="加载进化中心" />}>
-        <LazyRsiEvolutionCenterPanel
-          currentDraftId={hasProject ? id : undefined}
-          accountId={account || undefined}
-          fetchJson={wave11FetchJson}
-        />
-      </Suspense>
-    ) : effectiveSubView === 'prelive' ? (
-      hasProject ? (
+    {effectivePrelive ? (
+      <div className="rsi-prelive-wrap">
+        <div style={{ marginBottom: 'var(--space-3)' }}>
+          <Button type="button" variant="secondary" size="sm" onClick={() => setShowPrelive(false)}>
+            返回研究主流程
+          </Button>
+        </div>
         <Suspense fallback={<StateView variant="loading" layout="table" title="加载实盘前自检" />}>
           <LazyRsiPreliveReadinessPanel
             draftId={id}
@@ -1530,25 +1332,13 @@ export function ResearchRsi({ hash }: { hash: string }) {
             fetchJson={wave11FetchJson}
           />
         </Suspense>
-      ) : (
-        <StateView
-          variant="empty"
-          title="请先选择一个研究项目以执行实盘前自检"
-          action={
-            <Button type="button" variant="secondary" size="sm" onClick={() => setSubView('workflow')}>
-              返回研究主流程选择项目
-            </Button>
-          }
-        >
-          实盘自检（A03–A20 门禁、观察进度与月度审计包）按研究草稿逐项核验，进入任一项目后即可查看完整检查清单。
-        </StateView>
-      )
+      </div>
     ) : stage === 'controls' ? (
       <StopPanel scope={scope} />
     ) : hasProject ? (
       <Research
         {...{ stage, path, scope }}
-        onOpenPrelive={!review ? () => setSubView('prelive') : undefined}
+        onOpenPrelive={!review ? () => setShowPrelive(true) : undefined}
       />
     ) : review ? (
       <Inbox scope={scope} />
