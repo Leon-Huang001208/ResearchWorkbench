@@ -1218,11 +1218,11 @@ export function EvolutionLabPanel({
 
   const histBarGeom = useMemo(() => {
     const items: BarDatum[] = (activePilot?.four_panel?.return_hist?.bins ?? []).map((b) => ({
-      label: b.label,
+      label: b.label.replace(/%~/g, '~'),
       value: b.count,
       isAdverse: Boolean(b.is_adverse_tail),
     }));
-    return buildBarGeometry(items, { width: 380, height: 176, unitSuffix: '' });
+    return buildBarGeometry(items, { width: 440, height: 180, unitSuffix: '' });
   }, [activePilot?.four_panel?.return_hist?.bins]);
 
   const yearlyData = useMemo(
@@ -2115,7 +2115,7 @@ export function EvolutionLabPanel({
                       x={bar.centerX}
                       y={histBarGeom.height - 8}
                       textAnchor="middle"
-                      className="vibe-evo-svg-axis-label"
+                      className="vibe-evo-svg-axis-label is-compact"
                     >
                       {bar.label}
                     </text>

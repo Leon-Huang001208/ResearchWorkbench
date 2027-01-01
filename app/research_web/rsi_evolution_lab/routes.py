@@ -14,7 +14,7 @@ from ..report_workflows.models import WorkflowError
 from ..store import StoreError
 from .pilot_a_dividend import PILOT_A_ID, run_pilot_a
 from .pilot_b_national_etf import PILOT_ID as PILOT_B_ID
-from .pilot_b_national_etf import run_pilot_b
+from .pilot_b_national_etf import PilotBDataError, run_pilot_b
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ def get_evolution_lab_pilots(request: Request, response: Response) -> dict[str, 
     for pilot_id, runner in ((PILOT_A_ID, run_pilot_a), (PILOT_B_ID, run_pilot_b)):
         try:
             pilots.append(runner())
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, PilotBDataError) as exc:
             logger.warning(
                 "evolution_lab_pilot_data_unavailable owner=%s pilot_id=%s err=%s",
                 owner,
@@ -135,7 +135,7 @@ def run_evolution_lab_pilot(
             exit_score=body.exit_score,
             horizon_days=body.horizon_days,
         )
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, PilotBDataError) as exc:
         logger.warning(
             "evolution_lab_run_data_unavailable owner=%s pilot_id=%s err=%s",
             owner,

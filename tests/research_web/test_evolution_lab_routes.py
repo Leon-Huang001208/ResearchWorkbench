@@ -146,3 +146,30 @@ def test_evolution_lab_unknown_pilot_404_and_invalid_thresholds_422(
         json={"entry_score": True, "exit_score": 45.0, "horizon_days": 20},
     )
     assert r_bool.status_code == 422
+
+
+def test_evolution_lab_missing_workdisk_data_maps_to_503(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.research_web.rsi_evolution_lab.pilot_b_national_etf import PilotBDataError
+
+    _app, client = _build_client(tmp_path, monkeypatch, principal_id="alice")
+
+    def _missing_a(**_kw: Any) -> dict[str, Any]:
+        raise FileNotFoundError("missing csi_dividend_daily.csv")
+
+    def _missing_b(**_kw: Any) -> dict[str, Any]:
+        raise PilotBDataError("missing etf_shares_pit.parquet")
+
+    monkeypatch.setattr(evo_routes, "run_pilot_a", _missing_a)
+    monkeypatch.setattr(evo_routes, "run_pilot_b", _missing_b)
+    monkeypatch.setitem(evo_routes.PILOT_REGISTRY, PILOT_A_ID, _missing_a)
+    monkeypatch.setitem(evo_routes.PILOT_REGISTRY, PILOT_B_ID, _missing_b)
+
+    r_run_b = client.post(f"{BASE}/pilots/{PILOT_B_ID}/run", json={})
+    assert r_run_b.status_code == 503
+    assert r_run_b.json()["code"] == "evolution_lab_data_unavailable"
+
+    r_get_both = client.get(f"{BASE}/pilots")
+    assert r_get_both.status_code == 503
+    assert r_get_both.json()["code"] == "evolution_lab_data_unavailable"
