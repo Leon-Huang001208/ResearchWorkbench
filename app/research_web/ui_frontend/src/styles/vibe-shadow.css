@@ -1,0 +1,624 @@
+/* Vibe-Trading Shadow Account & 30/90-Day Cash Calendar
+ * Strict V3 + LangAlpha DESIGN.md Ultra-Minimalist CSS:
+ * - Zero bare hex / rgb / rgba colors (semantic CSS tokens only)
+ * - Zero bare px > 3px (only 0, 1px, 2px, 3px structural hairlines)
+ * - Zero pills/capsules (no 999px / --radius-pill), zero decorative dots (no 50%)
+ * - Zero boxy card wrappers, zero vertical KPI dividers, zero left accent bars
+ * - Border-first selection & dual reduced-motion guardrails
+ */
+
+.vibe-shadow-root {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-6);
+  padding-block: var(--space-4) var(--space-8);
+  padding-inline: var(--space-4);
+  background: transparent;
+  border: 0;
+  color: var(--text);
+}
+
+/* ── Quiet Header ──────────────────────────────────────────────────────────── */
+
+.vibe-shadow-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  min-inline-size: 0;
+}
+
+.vibe-shadow-title-group {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.vibe-shadow-title {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  letter-spacing: -0.015em;
+  color: var(--text);
+  text-wrap: balance;
+}
+
+.vibe-shadow-subtitle {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+.vibe-shadow-header-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.vibe-shadow-mode-tag {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.vibe-shadow-mode-tag[data-demo='true'] {
+  color: var(--color-warning);
+}
+
+/* ── 4-KPI Horizontal Strip (Borderless, Zero Vertical Dividers) ────────────── */
+
+.vibe-shadow-kpis {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-6);
+  padding-block: var(--space-2) var(--space-4);
+  border-block-end: 1px solid var(--line);
+}
+
+.vibe-shadow-kpi {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1);
+  align-content: start;
+}
+
+.vibe-shadow-kpi-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.vibe-shadow-kpi-value {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.02em;
+  line-height: var(--leading-tight);
+  color: var(--text);
+}
+
+.vibe-shadow-kpi-sub {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vibe-shadow-tone-up {
+  color: var(--color-up);
+}
+
+.vibe-shadow-tone-down {
+  color: var(--color-down);
+}
+
+.vibe-shadow-tone-warning {
+  color: var(--color-warning);
+}
+
+.vibe-shadow-tone-danger {
+  color: var(--color-danger);
+}
+
+.vibe-shadow-tone-success {
+  color: var(--color-success);
+}
+
+/* ── Pure-Text Underline Tabs (T2) ─────────────────────────────────────────── */
+
+.vibe-shadow-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-shadow-tab {
+  appearance: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  padding-block: var(--space-2) var(--space-2-5);
+  padding-inline: var(--space-0-5);
+  margin-block-end: -1px;
+  font-size: var(--text-md);
+  font-weight: var(--weight-normal);
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color var(--duration-fast) var(--glass-ease),
+    border-color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-shadow-tab:hover {
+  color: var(--text);
+}
+
+.vibe-shadow-tab[aria-selected='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  border-block-end-color: var(--accent);
+}
+
+.vibe-shadow-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-shadow-tab-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* ── Sections & Hairline Sub-blocks ────────────────────────────────────────── */
+
+.vibe-shadow-section {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-6);
+}
+
+.vibe-shadow-block {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+}
+
+.vibe-shadow-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+}
+
+.vibe-shadow-block-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+}
+
+.vibe-shadow-block-meta {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Border-First Single-Variable Rule Selector ────────────────────────────── */
+
+.vibe-shadow-rule-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.vibe-shadow-rule-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-block-size: var(--space-8);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--glass-ease),
+    border-color var(--duration-fast) var(--glass-ease),
+    background-color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-shadow-rule-btn:hover {
+  color: var(--text);
+  background: var(--hover);
+  border-color: var(--control-line);
+}
+
+.vibe-shadow-rule-btn[aria-pressed='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  border-color: var(--accent);
+  background: transparent;
+}
+
+.vibe-shadow-rule-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+/* ── First Divergence Hairline Callout ─────────────────────────────────────── */
+
+.vibe-shadow-divergence-strip {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--line);
+  border-block-end: 1px solid var(--line);
+}
+
+.vibe-shadow-divergence-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.vibe-shadow-divergence-kv {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.vibe-shadow-divergence-k {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-shadow-divergence-v {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+/* ── Pure SVG 3-Line NAV Chart ─────────────────────────────────────────────── */
+
+.vibe-shadow-chart-wrap {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2);
+  padding-block: var(--space-2) var(--space-3);
+  border-block-end: 1px solid var(--line);
+}
+
+.vibe-shadow-chart-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-shadow-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.vibe-shadow-legend-swatch {
+  display: inline-block;
+  inline-size: var(--space-3-5);
+  block-size: 2px;
+  border-radius: 0;
+}
+
+.vibe-shadow-legend-swatch[data-series='actual'] {
+  background: var(--chart-s1);
+}
+
+.vibe-shadow-legend-swatch[data-series='simulation'] {
+  background: var(--chart-s2);
+}
+
+.vibe-shadow-legend-swatch[data-series='counterfactual'] {
+  background: var(--chart-s3);
+}
+
+.vibe-shadow-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  max-block-size: 16rem;
+  overflow: visible;
+}
+
+.vibe-shadow-grid-line {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.vibe-shadow-axis-label {
+  fill: var(--muted);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xs);
+}
+
+.vibe-shadow-line-actual {
+  fill: none;
+  stroke: var(--chart-s1);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.vibe-shadow-line-sim {
+  fill: none;
+  stroke: var(--chart-s2);
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.vibe-shadow-line-cf {
+  fill: none;
+  stroke: var(--chart-s3);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* ── Borderless Hairline Data Tables ───────────────────────────────────────── */
+
+.vibe-shadow-table-scroll {
+  overflow-x: auto;
+  min-inline-size: 0;
+}
+
+.vibe-shadow-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.vibe-shadow-table th {
+  position: sticky;
+  top: 0;
+  background: var(--canvas);
+  text-align: left;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.vibe-shadow-table td {
+  padding-block: var(--space-2);
+  padding-inline: var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+  color: var(--text);
+  vertical-align: middle;
+}
+
+.vibe-shadow-table tbody tr:hover {
+  background: var(--hover);
+}
+
+.vibe-shadow-table th.is-num,
+.vibe-shadow-table td.is-num {
+  text-align: right;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-normal);
+  white-space: nowrap;
+}
+
+.vibe-shadow-table tr[data-shortfall='true'] {
+  background: var(--color-warning-bg);
+}
+
+.vibe-shadow-table tr[data-shortfall='true'] td {
+  color: var(--color-danger);
+}
+
+/* ── CSV Import Form & Report ──────────────────────────────────────────────── */
+
+.vibe-shadow-form-grid {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.vibe-shadow-form-row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.vibe-shadow-field {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  flex: 1 1 12rem;
+}
+
+.vibe-shadow-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.vibe-shadow-input {
+  min-block-size: var(--space-8);
+  padding-block: var(--space-1-5);
+  padding-inline: var(--space-2-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.vibe-shadow-textarea {
+  inline-size: 100%;
+  min-block-size: 9rem;
+  padding: var(--space-2-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  resize: vertical;
+}
+
+.vibe-shadow-input:focus-visible,
+.vibe-shadow-textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+  border-color: var(--accent);
+}
+
+.vibe-shadow-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.vibe-shadow-file-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-block-size: var(--space-8);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.vibe-shadow-file-label:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.vibe-shadow-icon {
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
+  flex-shrink: 0;
+}
+
+.vibe-shadow-file-input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.vibe-shadow-report-strip {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--line);
+  border-block-end: 1px solid var(--line);
+}
+
+/* ── Cash Calendar Controls ────────────────────────────────────────────────── */
+
+.vibe-shadow-horizon-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vibe-shadow-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-5);
+  padding-block: var(--space-2) var(--space-3);
+  border-block-end: 1px solid var(--line);
+}
+
+/* ── Responsive & Dual Reduced-Motion Guardrails ───────────────────────────── */
+
+@media (max-width: 65.625rem) {
+  .vibe-shadow-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .vibe-shadow-summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 37.5rem) {
+  .vibe-shadow-kpis,
+  .vibe-shadow-summary-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vibe-shadow-tab,
+  .vibe-shadow-rule-btn {
+    transition: none;
+  }
+}
+
+:root[data-motion='reduced'] .vibe-shadow-tab,
+:root[data-motion='reduced'] .vibe-shadow-rule-btn {
+  transition: none;
+}
