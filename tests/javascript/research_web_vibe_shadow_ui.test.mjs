@@ -62,9 +62,11 @@ test('V6 TSX: ShadowAccountPanel obeys security, exports, icon registry, Rules o
   assert.doesNotMatch(src, /\bwindow\.(?:confirm|alert|prompt)\b/, 'must not call native dialogs');
   assert.doesNotMatch(src, /#[0-9a-fA-F]{3,8}\b/, 'must not contain bare hex colors in TSX');
 
-  // Named + default exports
+  // Named + default exports & DomainExtensionProps fetchJson injection
   assert.match(src, /export function ShadowAccountPanel\s*\(/);
   assert.match(src, /export default ShadowAccountPanel;/);
+  assert.match(src, /fetchJson\?:\s*<T>\(path:\s*string,\s*init\?:\s*RequestInit\)\s*=>\s*Promise<T>/);
+  assert.doesNotMatch(src.slice(src.indexOf('export function ShadowAccountPanel(')), /\bapiJson</);
 
   // Verify all ShellIcon names are registered
   for (const match of src.matchAll(/<ShellIcon\s+name="([^"]+)"/g)) {

@@ -419,9 +419,17 @@ function buildDefaultCalendarRequest(horizonDays: 30 | 90) {
 
 export interface ShadowAccountPanelProps {
   apiBase?: string;
+  fetchJson?: <T>(path: string, init?: RequestInit) => Promise<T>;
+  symbol?: string;
+  accountId?: string;
+  domain?: string;
+  onNavigate?: (hash: string) => void;
 }
 
-export function ShadowAccountPanel({ apiBase = API_BASE }: ShadowAccountPanelProps) {
+export function ShadowAccountPanel({
+  apiBase = API_BASE,
+  fetchJson = apiJson,
+}: ShadowAccountPanelProps) {
   const [activeTab, setActiveTab] = useState<ShadowTabKey>('replay');
   const [selectedRule, setSelectedRule] = useState<SingleVariableRuleKind>('drop_top_holding');
   const [overview, setOverview] = useState<ShadowOverviewResponse | null>(null);
@@ -453,7 +461,7 @@ export function ShadowAccountPanel({ apiBase = API_BASE }: ShadowAccountPanelPro
 
   const fetchReplay = useCallback(
     async (ruleOverride: Record<string, unknown>) => {
-      const res = await apiJson<CompareReplayResponse>(`${apiBase}/compare-replay`, {
+      const res = await fetchJson<CompareReplayResponse>(`${apiBase}/compare-replay`, {
         method: 'POST',
         body: JSON.stringify({
           mode: 'reference_demo',
@@ -463,7 +471,7 @@ export function ShadowAccountPanel({ apiBase = API_BASE }: ShadowAccountPanelPro
       });
       setReplay(res);
     },
-    [apiBase],
+    [apiBase, fetchJson],
   );
 
   const fetchCalendar = useCallback(
@@ -494,13 +502,13 @@ export function ShadowAccountPanel({ apiBase = API_BASE }: ShadowAccountPanelPro
             : []),
         ];
       }
-      const res = await apiJson<CashCalendarResponse>(`${apiBase}/cash-calendar`, {
+      const res = await fetchJson<CashCalendarResponse>(`${apiBase}/cash-calendar`, {
         method: 'POST',
         body: JSON.stringify(base),
       });
       setCalendar(res);
     },
-    [apiBase],
+    [apiBase, fetchJson],
   );
 
   const loadAll = useCallback(
@@ -510,7 +518,7 @@ export function ShadowAccountPanel({ apiBase = API_BASE }: ShadowAccountPanelPro
       setErrorMsg(null);
       try {
         const [ov] = await Promise.all([
-          apiJson<ShadowOverviewResponse>(`${apiBase}/overview`),
+          fetchJson<ShadowOverviewResponse>(`${apiBase}/overview`),
           fetchReplay(selectedRulePreset.override),
           fetchCalendar(horizonDays),
         ]);
@@ -522,7 +530,7 @@ export function ShadowAccountPanel({ apiBase = API_BASE }: ShadowAccountPanelPro
         setRefreshing(false);
       }
     },
-    [apiBase, fetchCalendar, fetchReplay, horizonDays, selectedRulePreset.override],
+    [apiBase, fetchCalendar, fetchJson, fetchReplay, horizonDays, selectedRulePreset.override],
   );
 
   useEffect(() => {
@@ -620,19 +628,19 @@ export function ShadowAccountPanel({ apiBase = API_BASE }: ShadowAccountPanelPro
       const payload = csvBase64
         ? { account_name: accountName.trim() || '个人实盘影子账户', csv_base64: csvBase64 }
         : { account_name: accountName.trim() || '个人实盘影子账户', csv_content: csvText };
-      const report = await apiJson<CsvImportReport>(`${apiBase}/import-csv`, {
+      const report = await fetchJson<CsvImportReport>(`${apiBase}/import-csv`, {
         method: 'POST',
         body: JSON.stringify(payload),
       });
       setImportReport(report);
-      const ov = await apiJson<ShadowOverviewResponse>(`${apiBase}/overview`);
+      const ov = await fetchJson<ShadowOverviewResponse>(`${apiBase}/overview`);
       setOverview(ov);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '导入交割单失败');
     } finally {
       setImporting(false);
     }
-  }, [accountName, apiBase, csvBase64, csvText]);
+  }, [accountName, apiBase, csvBase64, csvText, fetchJson]);
 
   const chartGeometry = useMemo(() => {
     if (!replay) return null;
