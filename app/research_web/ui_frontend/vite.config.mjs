@@ -213,12 +213,6 @@ function classifyShellChunk(id) {
 
   // Vibe Investing Batch 1 isolated lazy chunks (each strictly <190 KiB, zero cycles).
   if (
-    norm.includes('/src/vibe/VibeWorkspaceSplitPane') ||
-    norm.includes('/src/styles/vibe-workspace')
-  ) {
-    return 'ws-vibe-workspace';
-  }
-  if (
     norm.includes('/src/vibe/LiveDataBridgeBar') ||
     norm.includes('/src/styles/vibe-live-bridge')
   ) {
