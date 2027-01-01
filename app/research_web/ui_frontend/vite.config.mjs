@@ -131,12 +131,6 @@ function classifyShellChunk(id) {
     return 'ws-rsi600-autopilot';
   }
   if (
-    norm.includes('/src/rsi600/TodayCommandDeck') ||
-    norm.includes('/src/styles/rsi600-today')
-  ) {
-    return 'ws-rsi600-today';
-  }
-  if (
     norm.includes('/src/rsi600/StrategyStudioWorkspace') ||
     norm.includes('/src/styles/rsi600-strategy-studio')
   ) {
