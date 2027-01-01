@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Badge,
   Button,
@@ -12,8 +12,16 @@ import {
   type Tone,
 } from './components';
 import { ShellIcon } from './icons';
+import {
+  DomainExtensionMount,
+  DomainLazyPane,
+  DomainModuleShell,
+  domainFetchJson,
+} from './vibe/DomainModuleShell';
 import { DataTable, type DataTableColumn, type DataTableRow } from './workspace-utils';
 import './styles/strategy-workspace.css';
+
+const LazyStrategyStudioWorkspace = lazy(() => import('./rsi600/StrategyStudioWorkspace'));
 
 type AnyRow = Record<string, any>;
 
@@ -45,6 +53,7 @@ export interface StrategyFrameworksWorkspaceProps {
   onSortIndustries?: (sortBy: string) => void;
   onFilterVetoes?: (filters: { q?: string; reason?: string; offset?: number }) => void;
   onOpenAsset?: (symbol: string) => void;
+  renderAlphaPurify?: () => ReactNode;
 }
 
 const NOOP = () => {};
@@ -206,6 +215,7 @@ export function StrategyFrameworksWorkspace({
   onSortIndustries = NOOP,
   onFilterVetoes = NOOP,
   onOpenAsset,
+  renderAlphaPurify,
 }: StrategyFrameworksWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<'frameworks' | 'industries' | 'vetoes' | 'factors'>('frameworks');
   const [cne6Window, setCne6Window] = useState<'5d' | '20d' | '60d'>('20d');
@@ -1201,74 +1211,119 @@ export function StrategyFrameworksWorkspace({
         </div>
       </header>
 
-      {error ? (
-        <StatusBanner tone="danger" title="框架与轮动数据异常">
-          {error}
-        </StatusBanner>
-      ) : null}
-
-      {loading && !overview ? (
-        <StateView variant="loading" layout="table" title="正在加载框架、行业与因子数据" />
-      ) : lakeUnavailable ? (
-        <StateView
-          variant="empty"
-          title="尚未检测到本地 PIT 投研数据湖"
-          action={<Button variant="primary" onClick={() => onRefresh()}>重新检测</Button>}
-        >
-          当前环境未挂载 WorkDisk 或本地 PIT SQLite 库（{overview?.reason || 'pit_lake_not_found'}）。
-        </StateView>
-      ) : (
-        <>
-          <section className="rwb-strat-summary-strip" aria-label="策略资产状态摘要">
-            <div className="rwb-strat-summary-cell">
-              <span className="rwb-strat-summary-label">当前市场土壤</span>
-              <span className="rwb-strat-summary-value">
-                <span>{marketState.regime_label || '--'}</span>
-                {marketState.as_of_date ? (
-                  <span className="rwb-strat-summary-sub rwb-strat-num">{marketState.as_of_date}</span>
+      <DomainModuleShell
+        domain="strategy"
+        ariaLabel="策略工作区模块切换"
+        hashParam="vibe_tab"
+        tabs={[
+          {
+            id: 'frameworks',
+            label: '框架与轮动',
+            render: () => (
+              <>
+                {error ? (
+                  <StatusBanner tone="danger" title="框架与轮动数据异常">
+                    {error}
+                  </StatusBanner>
                 ) : null}
-              </span>
-            </div>
-            <div className="rwb-strat-summary-cell">
-              <span className="rwb-strat-summary-label">框架衰减灯（绿 / 黄 / 红）</span>
-              <span className="rwb-strat-summary-value rwb-strat-num">
-                <Badge tone="success" size="sm">{decaySummary.frameworks_green}</Badge>
-                <Badge tone="warning" size="sm">{decaySummary.frameworks_yellow}</Badge>
-                <Badge tone="danger" size="sm">{decaySummary.frameworks_red}</Badge>
-              </span>
-            </div>
-            <div className="rwb-strat-summary-cell">
-              <span className="rwb-strat-summary-label">形态概率卡</span>
-              <span className="rwb-strat-summary-value rwb-strat-num">
-                {rawPatternItems.length || decaySummary.patterns_total}
-              </span>
-            </div>
-            <div className="rwb-strat-summary-cell">
-              <span className="rwb-strat-summary-label">最新排雷红线</span>
-              <span className="rwb-strat-summary-value rwb-strat-num">
-                <span className={vetoTotal > 0 ? 'rwb-strat-danger' : ''}>{vetoTotal}</span>
-                {vetoOverlap.length > 0 ? (
-                  <Badge tone="danger" size="sm">持仓重叠 {vetoOverlap.length}</Badge>
-                ) : null}
-              </span>
-            </div>
-            <div className="rwb-strat-summary-cell">
-              <span className="rwb-strat-summary-label">匹配因子数</span>
-              <span className="rwb-strat-summary-value rwb-strat-num">
-                {factors?.total ?? '--'}
-              </span>
-            </div>
-          </section>
 
-          <Tabs
-            label="框架与轮动视图切换"
-            gliding
-            value={activeTab}
-            onChange={(next) => setActiveTab(next as 'frameworks' | 'industries' | 'vetoes' | 'factors')}
-            items={tabItems}
-          />
-        </>
-      )}
+                {loading && !overview ? (
+                  <StateView variant="loading" layout="table" title="正在加载框架、行业与因子数据" />
+                ) : lakeUnavailable ? (
+                  <StateView
+                    variant="empty"
+                    title="尚未检测到本地 PIT 投研数据湖"
+                    action={<Button variant="primary" onClick={() => onRefresh()}>重新检测</Button>}
+                  >
+                    当前环境未挂载 WorkDisk 或本地 PIT SQLite 库（{overview?.reason || 'pit_lake_not_found'}）。
+                  </StateView>
+                ) : (
+                  <>
+                    <section className="rwb-strat-summary-strip" aria-label="策略资产状态摘要">
+                      <div className="rwb-strat-summary-cell">
+                        <span className="rwb-strat-summary-label">当前市场土壤</span>
+                        <span className="rwb-strat-summary-value">
+                          <span>{marketState.regime_label || '--'}</span>
+                          {marketState.as_of_date ? (
+                            <span className="rwb-strat-summary-sub rwb-strat-num">{marketState.as_of_date}</span>
+                          ) : null}
+                        </span>
+                      </div>
+                      <div className="rwb-strat-summary-cell">
+                        <span className="rwb-strat-summary-label">框架衰减灯（绿 / 黄 / 红）</span>
+                        <span className="rwb-strat-summary-value rwb-strat-num">
+                          <Badge tone="success" size="sm">{decaySummary.frameworks_green}</Badge>
+                          <Badge tone="warning" size="sm">{decaySummary.frameworks_yellow}</Badge>
+                          <Badge tone="danger" size="sm">{decaySummary.frameworks_red}</Badge>
+                        </span>
+                      </div>
+                      <div className="rwb-strat-summary-cell">
+                        <span className="rwb-strat-summary-label">形态概率卡</span>
+                        <span className="rwb-strat-summary-value rwb-strat-num">
+                          {rawPatternItems.length || decaySummary.patterns_total}
+                        </span>
+                      </div>
+                      <div className="rwb-strat-summary-cell">
+                        <span className="rwb-strat-summary-label">最新排雷红线</span>
+                        <span className="rwb-strat-summary-value rwb-strat-num">
+                          <span className={vetoTotal > 0 ? 'rwb-strat-danger' : ''}>{vetoTotal}</span>
+                          {vetoOverlap.length > 0 ? (
+                            <Badge tone="danger" size="sm">持仓重叠 {vetoOverlap.length}</Badge>
+                          ) : null}
+                        </span>
+                      </div>
+                      <div className="rwb-strat-summary-cell">
+                        <span className="rwb-strat-summary-label">匹配因子数</span>
+                        <span className="rwb-strat-summary-value rwb-strat-num">
+                          {factors?.total ?? '--'}
+                        </span>
+                      </div>
+                    </section>
+
+                    <Tabs
+                      label="框架与轮动视图切换"
+                      gliding
+                      value={activeTab}
+                      onChange={(next) => setActiveTab(next as 'frameworks' | 'industries' | 'vetoes' | 'factors')}
+                      items={tabItems}
+                    />
+                  </>
+                )}
+              </>
+            ),
+          },
+          {
+            id: 'studio',
+            label: '五视图与行业轮动',
+            subtitle: '策略五视图画布 · 因子表达式 · T-1 行业轮动工坊',
+            render: () => (
+              <DomainLazyPane loadingTitle="加载五视图与行业轮动">
+                <LazyStrategyStudioWorkspace fetchJson={domainFetchJson} />
+              </DomainLazyPane>
+            ),
+          },
+          {
+            id: 'alphapurify',
+            label: 'Polars 因子白盒',
+            subtitle: '42+ 因子清洗 · 动态权重漂移 · 分组收益白盒拆解',
+            render: () =>
+              renderAlphaPurify ? (
+                renderAlphaPurify()
+              ) : (
+                <DomainExtensionMount
+                  slot="strategy.alphapurify"
+                  title="Polars 因子白盒"
+                  description="Polars 因子清洗、分层净值与任意交易日成分权重白盒拆解"
+                  loadingTitle="加载 Polars 因子白盒"
+                  extensionProps={{
+                    domain: 'strategy',
+                    fetchJson: domainFetchJson,
+                  }}
+                />
+              ),
+          },
+        ]}
+      />
     </div>
   );
 }

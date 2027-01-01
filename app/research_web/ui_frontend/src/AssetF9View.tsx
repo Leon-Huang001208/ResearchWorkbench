@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -9,6 +9,7 @@ import {
   TightSelect,
 } from './components';
 import { ShellIcon } from './icons';
+import { DomainLazyPane, DomainModuleShell, domainFetchJson } from './vibe/DomainModuleShell';
 import { sanitizeHref } from './workspace-utils';
 import {
   FIN_PERIOD_FILTERS,
@@ -45,6 +46,8 @@ import {
 import { F9MaterialsTab } from './assets/f9/F9MaterialsTab';
 import { F9ResearchTab } from './assets/f9/F9ResearchTab';
 import './styles/asset-f9.css';
+
+const LazyDeepResearchCenter = lazy(() => import('./rsi600/DeepResearchCenter'));
 
 export interface AssetF9ViewProps {
   symbol: string;
@@ -1051,32 +1054,70 @@ export function AssetF9View({
               : undefined
           }
         >
-          <nav className="rwb-f9-tabs" role="tablist" aria-label="F9 深度资料专题">
-            {activeTabs.map((t, idx) => {
-              const badge = model.badges[t.id];
-              const isSelected = effectiveTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  className={`rwb-f9-tab${isSelected ? ' is-active' : ''}`}
-                  data-f9-tab={t.id}
-                  aria-selected={isSelected}
-                  tabIndex={isSelected ? 0 : -1}
-                  onClick={() => setTab(t.id)}
-                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                >
-                  <span>{t.label}</span>
-                  {badge ? <em className="rwb-f9-badge">{badge}</em> : null}
-                </button>
-              );
-            })}
-          </nav>
+          <DomainModuleShell
+            domain="asset-f9"
+            ariaLabel="资产 F9 深度模块切换"
+            compact
+            fill
+            hashParam="vibe_tab"
+            tabs={[
+              {
+                id: 'f9-core',
+                label: 'F9 深度资料',
+                render: () => (
+                  <>
+                    <nav className="rwb-f9-tabs" role="tablist" aria-label="F9 深度资料专题">
+                      {activeTabs.map((t, idx) => {
+                        const badge = model.badges[t.id];
+                        const isSelected = effectiveTab === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            role="tab"
+                            className={`rwb-f9-tab${isSelected ? ' is-active' : ''}`}
+                            data-f9-tab={t.id}
+                            aria-selected={isSelected}
+                            tabIndex={isSelected ? 0 : -1}
+                            onClick={() => setTab(t.id)}
+                            onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                          >
+                            <span>{t.label}</span>
+                            {badge ? <em className="rwb-f9-badge">{badge}</em> : null}
+                          </button>
+                        );
+                      })}
+                    </nav>
 
-          <div ref={bodyRef} className="rwb-f9-body">
-            {renderActiveSubTab()}
-          </div>
+                    <div ref={bodyRef} className="rwb-f9-body">
+                      {renderActiveSubTab()}
+                    </div>
+                  </>
+                ),
+              },
+              {
+                id: 'deep-valuation',
+                label: '三表估值与隐含预期',
+                subtitle: model.symbol
+                  ? `${model.symbol} · 经营驱动三表与隐含增长率反推`
+                  : '经营驱动三表估值与隐含预期反推',
+                render: () => (
+                  <div
+                    className="rwb-f9-body vibe-f9-deep-body"
+                    data-f9-deep-valuation-symbol={model.symbol}
+                  >
+                    <DomainLazyPane loadingTitle="加载三表估值与隐含预期">
+                      <LazyDeepResearchCenter
+                        key={model.symbol || 'default'}
+                        defaultSymbol={model.symbol || undefined}
+                        fetchJson={domainFetchJson}
+                      />
+                    </DomainLazyPane>
+                  </div>
+                ),
+              },
+            ]}
+          />
         </section>
       ) : null}
 

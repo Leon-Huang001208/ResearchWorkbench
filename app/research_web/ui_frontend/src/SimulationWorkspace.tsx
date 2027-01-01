@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Badge,
   Button,
@@ -12,6 +12,12 @@ import {
 import { EventLabSection } from './EventLabSection';
 import { ShellIcon } from './icons';
 import { ThesisSandboxPanel } from './ThesisSandboxPanel';
+import {
+  DomainExtensionMount,
+  DomainLazyPane,
+  DomainModuleShell,
+  domainFetchJson,
+} from './vibe/DomainModuleShell';
 import './styles/phase3-simulation.css';
 import { DataTable, sanitizeHref, type DataTableColumn, type DataTableRow } from './workspace-utils';
 import type {
@@ -23,12 +29,15 @@ import type {
   WorkspaceNoticeTone,
 } from './workspace-types';
 
+const LazyPortfolioDecisionCenter = lazy(() => import('./rsi600/PortfolioDecisionCenter'));
+
 export type SimulationWorkspaceComponentProps = SimulationWorkspaceProps & {
   onBindFrameworkIframe?: (
     el: HTMLIFrameElement | null,
     slug: string,
     revision: string,
   ) => void;
+  renderShadowAccount?: () => ReactNode;
 };
 
 const STRATEGY_RULE_OPTIONS: ReadonlyArray<{ id: string; label: string }> = [
@@ -1433,6 +1442,7 @@ export function SimulationWorkspace(props: SimulationWorkspaceComponentProps) {
     onStrategySelectRun,
     onStrategySelectRule,
     onStrategyEventsPage,
+    renderShadowAccount,
   } = props;
 
   const isEventMode = mode === 'events' || mode === 'scores';
@@ -1443,73 +1453,118 @@ export function SimulationWorkspace(props: SimulationWorkspaceComponentProps) {
       data-rwb-react-simulation="true"
       data-simulation-mode={mode}
     >
-      {notices.map((notice, idx) => (
-        <StatusBanner key={notice.id || `sim-notice-${idx}`} tone={toTone(notice.tone)}>
-          {notice.text}
-        </StatusBanner>
-      ))}
+      <DomainModuleShell
+        domain="simulation"
+        ariaLabel="模拟与组合工作区模块切换"
+        hashParam="vibe_tab"
+        tabs={[
+          {
+            id: 'simulation',
+            label: title || '模拟验证',
+            render: () => (
+              <>
+                {notices.map((notice, idx) => (
+                  <StatusBanner key={notice.id || `sim-notice-${idx}`} tone={toTone(notice.tone)}>
+                    {notice.text}
+                  </StatusBanner>
+                ))}
 
-      {!isEventMode && error ? (
-        <StatusBanner tone="danger">{error}</StatusBanner>
-      ) : null}
+                {!isEventMode && error ? (
+                  <StatusBanner tone="danger">{error}</StatusBanner>
+                ) : null}
 
-      {!isEventMode && message ? (
-        <StatusBanner tone="success">{message}</StatusBanner>
-      ) : null}
+                {!isEventMode && message ? (
+                  <StatusBanner tone="success">{message}</StatusBanner>
+                ) : null}
 
-      {mode === 'frameworks' && frameworks ? (
-        frameworks.slug ? (
-          <FrameworkDetailView
-            frameworks={frameworks}
-            onRetry={onFrameworkRetry}
-            onAnchor={onFrameworkAnchor}
-            onBindIframe={onBindFrameworkIframe}
-            onBotOpen={onFrameworkBotOpen}
-            onBotClose={onFrameworkBotClose}
-            onBotDraftChange={onFrameworkBotDraftChange}
-            onBotSubmit={onFrameworkBotSubmit}
-            onBotVerify={onFrameworkBotVerify}
-          />
-        ) : (
-          <FrameworkHubView title={title} subtitle={subtitle} items={frameworks.items} />
-        )
-      ) : null}
+                {mode === 'frameworks' && frameworks ? (
+                  frameworks.slug ? (
+                    <FrameworkDetailView
+                      frameworks={frameworks}
+                      onRetry={onFrameworkRetry}
+                      onAnchor={onFrameworkAnchor}
+                      onBindIframe={onBindFrameworkIframe}
+                      onBotOpen={onFrameworkBotOpen}
+                      onBotClose={onFrameworkBotClose}
+                      onBotDraftChange={onFrameworkBotDraftChange}
+                      onBotSubmit={onFrameworkBotSubmit}
+                      onBotVerify={onFrameworkBotVerify}
+                    />
+                  ) : (
+                    <FrameworkHubView title={title} subtitle={subtitle} items={frameworks.items} />
+                  )
+                ) : null}
 
-      {mode === 'etf-paper' ? (
-        <EtfPaperView
-          title={title}
-          subtitle={subtitle}
-          busy={busy}
-          etfPaper={etfPaper || { readinessGaps: [], runs: [], result: null }}
-          onReplaySubmit={onEtfReplaySubmit}
-          onSelectRun={onEtfSelectRun}
-        />
-      ) : null}
+                {mode === 'etf-paper' ? (
+                  <EtfPaperView
+                    title={title}
+                    subtitle={subtitle}
+                    busy={busy}
+                    etfPaper={etfPaper || { readinessGaps: [], runs: [], result: null }}
+                    onReplaySubmit={onEtfReplaySubmit}
+                    onSelectRun={onEtfSelectRun}
+                  />
+                ) : null}
 
-      {mode === 'strategies' && strategies ? (
-        <StrategyValidationView
-          title={title}
-          subtitle={subtitle}
-          loading={loading}
-          busy={busy}
-          strategies={strategies}
-          onSelectFile={onStrategySelectFile}
-          onImport={onStrategyImport}
-          onDraftChange={onStrategyDraftChange}
-          onRun={onStrategyRun}
-          onReload={onStrategyReload}
-          onSelectRun={onStrategySelectRun}
-          onSelectRule={onStrategySelectRule}
-          onEventsPage={onStrategyEventsPage}
-        />
-      ) : null}
+                {mode === 'strategies' && strategies ? (
+                  <StrategyValidationView
+                    title={title}
+                    subtitle={subtitle}
+                    loading={loading}
+                    busy={busy}
+                    strategies={strategies}
+                    onSelectFile={onStrategySelectFile}
+                    onImport={onStrategyImport}
+                    onDraftChange={onStrategyDraftChange}
+                    onRun={onStrategyRun}
+                    onReload={onStrategyReload}
+                    onSelectRun={onStrategySelectRun}
+                    onSelectRule={onStrategySelectRule}
+                    onEventsPage={onStrategyEventsPage}
+                  />
+                ) : null}
 
-      {isEventMode ? (
-        <EventLabSection
-          {...(eventLab || { view: mode === 'scores' ? 'scores' : 'studies' })}
-          view={mode === 'scores' ? 'scores' : 'studies'}
-        />
-      ) : null}
+                {isEventMode ? (
+                  <EventLabSection
+                    {...(eventLab || { view: mode === 'scores' ? 'scores' : 'studies' })}
+                    view={mode === 'scores' ? 'scores' : 'studies'}
+                  />
+                ) : null}
+              </>
+            ),
+          },
+          {
+            id: 'portfolio',
+            label: '统一组合与决策书',
+            subtitle: '组合账本 · 持仓风险暴露 · 投资决策书与复盘',
+            render: () => (
+              <DomainLazyPane loadingTitle="加载统一组合与决策书">
+                <LazyPortfolioDecisionCenter fetchJson={domainFetchJson} />
+              </DomainLazyPane>
+            ),
+          },
+          {
+            id: 'shadow',
+            label: '影子账户与现金日历',
+            subtitle: '交割单偏差首现 · 单变量规则反事实 · 30/90 天现金日历',
+            render: () =>
+              renderShadowAccount ? (
+                renderShadowAccount()
+              ) : (
+                <DomainExtensionMount
+                  slot="portfolio.shadow"
+                  title="影子账户与现金日历"
+                  description="交割单偏差首现定位、单变量反事实回放与 30/90 天现金日历"
+                  loadingTitle="加载影子账户与现金日历"
+                  extensionProps={{
+                    domain: 'simulation',
+                    fetchJson: domainFetchJson,
+                  }}
+                />
+              ),
+          },
+        ]}
+      />
     </div>
   );
 }
