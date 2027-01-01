@@ -671,3 +671,101 @@ def test_real_pit_sqlite_sector_panel_and_forecast_hints_without_injectables(
     assert by_metric["target_price"]["observed_at"] == "2099-03-10"
     assert by_metric["revenue"]["suggested_actual"] == 1050.0
     assert by_metric["revenue"]["observed_at"] == "2099-04-20"
+
+
+def test_zero_financial_values_preserved_in_prefill_and_pit_queries(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Debt-free companies (opening_debt=0.0) and zero OCF/cash/net_profit must NOT be dropped."""
+    _isolate_pit_env(monkeypatch, tmp_path)
+    store = Store(tmp_path / "store")
+
+    # 1. Injectable pit_lookup with opening_debt=0.0 and operating_cashflow=0.0
+    res_lookup = pit_adapters.prefill_company_valuation_from_local(
+        store,
+        symbol="300750.SZ",
+        as_of="2026-07-01",
+        pit_lookup=lambda symbol, as_of: {
+            "close": 210.0,
+            "diluted_shares": 44.0,
+            "revenue": 1200.0,
+            "gross_margin": 0.25,
+            "operating_cashflow": 0.0,
+            "opening_cash": 500.0,
+            "opening_debt": 0.0,
+            "data_origin": "local_pit_lake",
+        },
+    )
+    assert res_lookup["found"] is True
+    assert res_lookup["complete"] is True
+    assert res_lookup["missing_fields"] == []
+    assert res_lookup["model_inputs"]["operating_cashflow"] == 0.0
+    assert res_lookup["model_inputs"]["opening_debt"] == 0.0
+    assert res_lookup["model_inputs"]["opening_cash"] == 500.0
+    assert res_lookup["model_inputs"]["net_debt"] == -500.0
+
+    # 2. Local PIT SQLite with opening_debt=0.0, operating_cashflow=0.0, and net_profit=0.0
+    db_path = _seed_local_pit_lake(store.root)
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute("""
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, close, pe_ttm, pb_mrq, available_at, source)
+            VALUES ('000001.SZ', '2026-06-30', 12.5, 6.0, 0.7, '2026-06-30', 'baostock')
+            """)
+        conn.execute(
+            """
+            INSERT INTO financial_records_pit
+            (symbol, business_date, available_at, report_type, roe_avg, net_profit,
+             np_margin, gp_margin, eps_ttm, cash_div_ps, raw_json, source)
+            VALUES ('000001.SZ', '2099-03-31', '2099-04-15', 'profit', 0.0, 0.0,
+                    0.0, 0.30, 0.0, 0.0, ?, 'eastmoney_pit_cpd')
+            """,
+            (
+                json.dumps(
+                    {
+                        "revenue": 300.0,
+                        "gross_margin_pct": 30.0,
+                        "diluted_shares": 100.0,
+                        "operating_cashflow": 0.0,
+                        "opening_cash": 0.0,
+                        "opening_debt": 0.0,
+                        "parent_netprofit": 0.0,
+                    }
+                ),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    res_sqlite = pit_adapters.prefill_company_valuation_from_local(
+        store, symbol="000001.SZ", as_of="2099-05-01"
+    )
+    assert res_sqlite["found"] is True
+    assert res_sqlite["complete"] is True
+    assert res_sqlite["missing_fields"] == []
+    assert res_sqlite["model_inputs"]["operating_cashflow"] == 0.0
+    assert res_sqlite["model_inputs"]["opening_cash"] == 0.0
+    assert res_sqlite["model_inputs"]["opening_debt"] == 0.0
+    assert res_sqlite["model_inputs"]["net_debt"] == 0.0
+
+    # 3. Forecast settlement hint also preserves 0.0 actual net_profit & operating_cashflow
+    forecast_ledger.create_forecast(
+        store,
+        owner="alice",
+        symbol="000001.SZ",
+        entity_name="零负债示例",
+        metric="net_profit",
+        unit="亿元",
+        horizon_date="2099-04-30",
+        base_value=10.0,
+        thesis="盈利持平测试",
+    )
+    hints_zero = pit_adapters.scan_forecast_settlement_hints(
+        store, owner="alice", as_of="2099-05-01"
+    )
+    assert hints_zero["hint_ready_count"] == 1
+    assert hints_zero["hints"][0]["suggested_actual"] == 0.0
+    assert hints_zero["hints"][0]["auto_settled"] is False
+    assert hints_zero["hints"][0]["requires_human_confirm"] is True

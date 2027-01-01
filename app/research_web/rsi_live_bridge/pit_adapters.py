@@ -183,6 +183,15 @@ def _opt_finite_float(value: Any) -> float | None:
     return None
 
 
+def _first_finite_float(*values: Any) -> float | None:
+    """Return the first finite float among candidates without dropping legitimate 0.0 values."""
+    for value in values:
+        num = _opt_finite_float(value)
+        if num is not None:
+            return num
+    return None
+
+
 def _normalize_margin_ratio(value: Any, *, is_pct_hint: bool = False) -> float | None:
     num = _opt_finite_float(value)
     if num is None:
@@ -593,9 +602,7 @@ def _query_company_from_local_pit(
                 raw_src = str(row["source"] or "")
 
                 if "revenue" not in result:
-                    rev = _opt_finite_float(rj.get("revenue")) or _opt_finite_float(
-                        rj.get("total_revenue")
-                    )
+                    rev = _first_finite_float(rj.get("revenue"), rj.get("total_revenue"))
                     if rev is not None and rev > 0:
                         result["revenue"] = rev
                         found_any = True
@@ -629,10 +636,10 @@ def _query_company_from_local_pit(
                         )
 
                 if "diluted_shares" not in result:
-                    shares = (
-                        _opt_finite_float(rj.get("diluted_shares"))
-                        or _opt_finite_float(rj.get("total_shares"))
-                        or _opt_finite_float(rj.get("shares"))
+                    shares = _first_finite_float(
+                        rj.get("diluted_shares"),
+                        rj.get("total_shares"),
+                        rj.get("shares"),
                     )
                     if shares is not None and shares > 0:
                         result["diluted_shares"] = shares
@@ -648,9 +655,7 @@ def _query_company_from_local_pit(
                         )
 
                 if "operating_cashflow" not in result:
-                    ocf = _opt_finite_float(rj.get("operating_cashflow")) or _opt_finite_float(
-                        rj.get("ocf")
-                    )
+                    ocf = _first_finite_float(rj.get("operating_cashflow"), rj.get("ocf"))
                     if ocf is None:
                         ocf_ps = _opt_finite_float(rj.get("ocf_ps"))
                         shares_known = _opt_finite_float(result.get("diluted_shares"))
@@ -670,18 +675,16 @@ def _query_company_from_local_pit(
                         )
 
                 if "opening_cash" not in result:
-                    cash = (
-                        _opt_finite_float(rj.get("opening_cash"))
-                        or _opt_finite_float(rj.get("cash_and_equivalents"))
-                        or _opt_finite_float(rj.get("cash"))
+                    cash = _first_finite_float(
+                        rj.get("opening_cash"),
+                        rj.get("cash_and_equivalents"),
+                        rj.get("cash"),
                     )
                     if cash is not None and cash >= 0:
                         result["opening_cash"] = cash
 
                 if "opening_debt" not in result:
-                    debt = _opt_finite_float(rj.get("opening_debt")) or _opt_finite_float(
-                        rj.get("total_debt")
-                    )
+                    debt = _first_finite_float(rj.get("opening_debt"), rj.get("total_debt"))
                     if debt is not None and debt >= 0:
                         result["opening_debt"] = debt
 
@@ -756,26 +759,27 @@ def prefill_company_valuation_from_local(
                 provenance.append(dict(item))
 
     # 1. current_price (must be strictly positive)
-    price = (
-        _opt_finite_float(raw_snapshot.get("current_price"))
-        or _opt_finite_float(raw_snapshot.get("close"))
-        or _opt_finite_float(raw_snapshot.get("close_price"))
+    price = _first_finite_float(
+        raw_snapshot.get("current_price"),
+        raw_snapshot.get("close"),
+        raw_snapshot.get("close_price"),
     )
     if price is not None and price > 0:
         model_inputs["current_price"] = round(price, 4)
 
     # 2. diluted_shares (must be strictly positive)
-    shares = (
-        _opt_finite_float(raw_snapshot.get("diluted_shares"))
-        or _opt_finite_float(raw_snapshot.get("total_shares"))
-        or _opt_finite_float(raw_snapshot.get("shares"))
+    shares = _first_finite_float(
+        raw_snapshot.get("diluted_shares"),
+        raw_snapshot.get("total_shares"),
+        raw_snapshot.get("shares"),
     )
     if shares is not None and shares > 0:
         model_inputs["diluted_shares"] = round(shares, 4)
 
     # 3. revenue (must be strictly positive)
-    revenue = _opt_finite_float(raw_snapshot.get("revenue")) or _opt_finite_float(
-        raw_snapshot.get("total_revenue")
+    revenue = _first_finite_float(
+        raw_snapshot.get("revenue"),
+        raw_snapshot.get("total_revenue"),
     )
     if revenue is not None and revenue > 0:
         model_inputs["revenue"] = round(revenue, 4)
@@ -792,14 +796,15 @@ def prefill_company_valuation_from_local(
         model_inputs["gross_margin"] = round(gross_margin, 6)
 
     # 5. operating_cashflow
-    ocf = (
-        _opt_finite_float(raw_snapshot.get("operating_cashflow"))
-        or _opt_finite_float(raw_snapshot.get("operating_cash_flow"))
-        or _opt_finite_float(raw_snapshot.get("ocf"))
+    ocf = _first_finite_float(
+        raw_snapshot.get("operating_cashflow"),
+        raw_snapshot.get("operating_cash_flow"),
+        raw_snapshot.get("ocf"),
     )
     if ocf is None and "diluted_shares" in model_inputs:
-        ocf_ps = _opt_finite_float(raw_snapshot.get("ocf_per_share")) or _opt_finite_float(
-            raw_snapshot.get("ocf_ps")
+        ocf_ps = _first_finite_float(
+            raw_snapshot.get("ocf_per_share"),
+            raw_snapshot.get("ocf_ps"),
         )
         if ocf_ps is not None:
             ocf = ocf_ps * float(model_inputs["diluted_shares"])
@@ -807,12 +812,15 @@ def prefill_company_valuation_from_local(
         model_inputs["operating_cashflow"] = round(ocf, 4)
 
     # 6. net_debt (direct or total_debt - cash)
-    opening_cash = _opt_finite_float(raw_snapshot.get("opening_cash"))
-    if opening_cash is None:
-        opening_cash = _opt_finite_float(raw_snapshot.get("cash"))
-    opening_debt = _opt_finite_float(raw_snapshot.get("opening_debt"))
-    if opening_debt is None:
-        opening_debt = _opt_finite_float(raw_snapshot.get("total_debt"))
+    opening_cash = _first_finite_float(
+        raw_snapshot.get("opening_cash"),
+        raw_snapshot.get("cash_and_equivalents"),
+        raw_snapshot.get("cash"),
+    )
+    opening_debt = _first_finite_float(
+        raw_snapshot.get("opening_debt"),
+        raw_snapshot.get("total_debt"),
+    )
 
     net_debt = _opt_finite_float(raw_snapshot.get("net_debt"))
     if net_debt is None and opening_debt is not None and opening_cash is not None:
@@ -1216,30 +1224,24 @@ def _lookup_metric_from_local_pit(
                         rj = {}
                 obs = str(row["available_at"])
                 bdate = str(row["business_date"])
-                val: float | None = None
+                fin_val: float | None = None
                 if metric == "revenue":
-                    val = _opt_finite_float(rj.get("revenue")) or _opt_finite_float(
-                        rj.get("total_revenue")
-                    )
+                    fin_val = _first_finite_float(rj.get("revenue"), rj.get("total_revenue"))
                 elif metric == "net_profit":
-                    val = _opt_finite_float(rj.get("parent_netprofit")) or _opt_finite_float(
-                        row["net_profit"]
-                    )
+                    fin_val = _first_finite_float(rj.get("parent_netprofit"), row["net_profit"])
                 elif metric == "gross_margin":
-                    val = _normalize_margin_ratio(rj.get("gross_margin_pct"), is_pct_hint=True)
-                    if val is None:
-                        val = _normalize_margin_ratio(rj.get("gross_margin"))
-                    if val is None:
-                        val = _normalize_margin_ratio(row["gp_margin"])
+                    fin_val = _normalize_margin_ratio(rj.get("gross_margin_pct"), is_pct_hint=True)
+                    if fin_val is None:
+                        fin_val = _normalize_margin_ratio(rj.get("gross_margin"))
+                    if fin_val is None:
+                        fin_val = _normalize_margin_ratio(row["gp_margin"])
                 elif metric == "operating_cashflow":
-                    val = _opt_finite_float(rj.get("operating_cashflow")) or _opt_finite_float(
-                        rj.get("ocf")
-                    )
+                    fin_val = _first_finite_float(rj.get("operating_cashflow"), rj.get("ocf"))
                 elif metric == "dividend_yield":
-                    val = _opt_finite_float(rj.get("dividend_yield"))
-                if val is not None:
+                    fin_val = _opt_finite_float(rj.get("dividend_yield"))
+                if fin_val is not None:
                     return {
-                        "actual_value": val,
+                        "actual_value": fin_val,
                         "observed_at": obs,
                         "source_ref": f"local_pit_lake:financial_records_pit:{norm_symbol}:{bdate}",
                         "data_origin": "local_pit_lake",
