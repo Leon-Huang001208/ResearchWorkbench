@@ -481,16 +481,6 @@ export {
   type CommandPaletteModalProps,
 } from './components/CommandPaletteModal';
 export {
-  DEFAULT_ONBOARDING_STARTERS,
-  DEFAULT_ONBOARDING_STORAGE_KEY,
-  OnboardingGuideCard,
-  readOnboardingDismissed,
-  resetOnboardingDismissed,
-  type LocalLakeReadiness,
-  type OnboardingGuideCardProps,
-  type OnboardingStarterAction,
-} from './components/OnboardingGuideCard';
-export {
   DEFAULT_UNDO_TOAST_DURATION_MS,
   UNDO_TOAST_EVENT,
   UndoToastHost,

@@ -21,12 +21,6 @@ import {
   type CommandPaletteItem,
 } from './components/CommandPaletteModal';
 import {
-  DEFAULT_ONBOARDING_STORAGE_KEY,
-  OnboardingGuideCard,
-  type LocalLakeReadiness,
-  type OnboardingStarterAction,
-} from './components/OnboardingGuideCard';
-import {
   UndoToastHost,
   installGlobalUndoToastBridge,
   subscribeUndoToastBus,
@@ -276,8 +270,17 @@ function navigateToShellHash(href: string): void {
   }
 }
 
-function readShellLakeReadiness(): LocalLakeReadiness {
-  const injected = (globalThis as { __RWB_LAKE_READINESS__?: Partial<LocalLakeReadiness> })
+interface ShellLakeReadiness {
+  ready: boolean;
+  statusLabel?: string;
+  summary?: string;
+  coverageCount?: number;
+  latestTradeDate?: string;
+  degradedReason?: string;
+}
+
+function readShellLakeReadiness(): ShellLakeReadiness {
+  const injected = (globalThis as { __RWB_LAKE_READINESS__?: Partial<ShellLakeReadiness> })
     .__RWB_LAKE_READINESS__;
   if (injected && typeof injected === 'object') {
     return {
@@ -1183,23 +1186,6 @@ function Workbench({
     }
   }, []);
 
-  const handleOnboardingStarter = useCallback((starter: OnboardingStarterAction) => {
-    if (starter.route) {
-      navigateToShellHash(starter.route);
-    }
-    if (starter.prompt && typeof window !== 'undefined' && typeof CustomEvent === 'function') {
-      try {
-        window.dispatchEvent(
-          new CustomEvent('rwb:onboarding-starter', {
-            detail: { id: starter.id, title: starter.title, prompt: starter.prompt, route: starter.route },
-          }),
-        );
-      } catch {
-        /* ignore FakeDOM CustomEvent limitations */
-      }
-    }
-  }, []);
-
   const lakeReadiness = useMemo(() => readShellLakeReadiness(), []);
 
   useEffect(() => {
@@ -1375,16 +1361,6 @@ function Workbench({
                     setIsOffline(false);
                   }
                 }}
-              />
-            </div>
-          ) : null}
-          {!settings ? (
-            <div className="rwb-onboarding-host">
-              <OnboardingGuideCard
-                readiness={lakeReadiness}
-                storageKey={DEFAULT_ONBOARDING_STORAGE_KEY}
-                onSelectStarter={handleOnboardingStarter}
-                onOpenDataHub={() => navigateToShellHash('#/settings/data')}
               />
             </div>
           ) : null}
