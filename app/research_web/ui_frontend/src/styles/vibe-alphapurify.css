@@ -1,0 +1,677 @@
+/* AlphaPurify · Polars Factor Purification, White-Box Backtesting & Exposures
+ * Strictly conforms to UI_STANDARDS.md & V3 Ultra-Minimalist zero-debt rules:
+ * - Zero bare hex / rgb / rgba color literals (tokens & color-mix only)
+ * - Zero bare px > 3px (only 0px, 1px, 2px, 3px structural hairlines)
+ * - Zero pills / capsules (no 999px, no --radius-pill)
+ * - Zero decorative circular dots (no border-radius: 50%)
+ * - Zero boxy GlassCard wrappers, zero vertical dividers between KPIs
+ * - Border-first selection (--accent strictly for persistent active underlines & selected borders)
+ * - Dual reduced-motion support
+ */
+
+.vibe-ap-root {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-5);
+  padding-block: var(--space-2) var(--space-6);
+  background: transparent;
+  color: var(--text);
+}
+
+/* ── Quiet Header ─────────────────────────────────────────────────────────── */
+
+.vibe-ap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  padding-block-end: var(--space-3);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-ap-header-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  min-inline-size: 0;
+}
+
+.vibe-ap-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.vibe-ap-meta {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-ap-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+/* ── 4-KPI Strip (flat on canvas, zero vertical dividers) ─────────────────── */
+
+.vibe-ap-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
+  padding-block: var(--space-3);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-ap-kpi {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.vibe-ap-kpi-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.vibe-ap-kpi-value {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  color: var(--text);
+}
+
+.vibe-ap-kpi-sub {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+/* ── Pure-Text Underline Tabs (T2, zero pills) ────────────────────────────── */
+
+.vibe-ap-tabs {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-ap-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-0-5);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-ap-tab:hover {
+  color: var(--text);
+}
+
+.vibe-ap-tab.is-active,
+.vibe-ap-tab[aria-selected='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.vibe-ap-tab.is-active::after,
+.vibe-ap-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: -1px;
+  block-size: 2px;
+  background: var(--accent);
+}
+
+.vibe-ap-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-ap-tab-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* ── Sections, Controls & Border-First Chips ──────────────────────────────── */
+
+.vibe-ap-section {
+  display: grid;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.vibe-ap-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+}
+
+.vibe-ap-section-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+}
+
+.vibe-ap-section-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+.vibe-ap-toolbar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  padding-block-end: var(--space-3);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-ap-field {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.vibe-ap-field-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.vibe-ap-input,
+.vibe-ap-select {
+  box-sizing: border-box;
+  block-size: var(--space-8);
+  padding-inline: var(--space-2-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  transition: background-color var(--duration-fast) var(--glass-ease),
+    border-color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-ap-input.is-num {
+  inline-size: 6rem;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.vibe-ap-select {
+  min-inline-size: 10rem;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.vibe-ap-input:focus-visible,
+.vibe-ap-select:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-ap-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  block-size: var(--space-8);
+  font-size: var(--text-sm);
+  color: var(--text);
+  cursor: pointer;
+}
+
+/* ── Pipeline Builder & Border-First Method Catalog ───────────────────────── */
+
+.vibe-ap-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.vibe-ap-preset-btn,
+.vibe-ap-choice-btn {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  padding-block: var(--space-1-5);
+  padding-inline: var(--space-2-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--glass-ease),
+    border-color var(--duration-fast) var(--glass-ease),
+    background-color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-ap-preset-btn:hover,
+.vibe-ap-choice-btn:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.vibe-ap-choice-btn.is-selected,
+.vibe-ap-choice-btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  border-width: 2px;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.vibe-ap-preset-btn:focus-visible,
+.vibe-ap-choice-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-ap-active-pipeline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-block: var(--space-2-5);
+  border-block: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-ap-step-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-well);
+  font-size: var(--text-xs);
+  color: var(--text);
+}
+
+.vibe-ap-step-idx {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.vibe-ap-step-code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text);
+}
+
+.vibe-ap-step-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-0-5);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.vibe-ap-step-remove:hover {
+  color: var(--color-danger);
+  background: var(--hover);
+}
+
+.vibe-ap-family-grid {
+  display: grid;
+  gap: var(--space-3-5);
+  min-inline-size: 0;
+}
+
+.vibe-ap-family-block {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-end: var(--space-3);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-ap-family-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.vibe-ap-family-title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-ap-family-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-ap-method-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+/* ── Pure SVG Multi-Quantile NAV Chart ────────────────────────────────────── */
+
+.vibe-ap-chart-wrap {
+  display: grid;
+  gap: var(--space-2-5);
+  padding-block: var(--space-3);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-ap-chart-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-ap-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.vibe-ap-legend-line {
+  display: inline-block;
+  inline-size: var(--space-3-5);
+  block-size: 2px;
+}
+
+.vibe-ap-legend-line.is-s1 {
+  background: var(--chart-s1);
+}
+
+.vibe-ap-legend-line.is-s2 {
+  background: var(--chart-s2);
+}
+
+.vibe-ap-legend-line.is-s3 {
+  background: var(--chart-s3);
+}
+
+.vibe-ap-legend-line.is-s4 {
+  background: var(--chart-s4);
+}
+
+.vibe-ap-legend-line.is-s5 {
+  background: var(--chart-s5);
+}
+
+.vibe-ap-legend-line.is-s6 {
+  background: var(--chart-s6);
+}
+
+.vibe-ap-svg {
+  inline-size: 100%;
+  block-size: auto;
+  max-block-size: 17rem;
+  display: block;
+  overflow: visible;
+}
+
+.vibe-ap-svg-grid {
+  stroke: var(--line);
+  stroke-width: 1px;
+}
+
+.vibe-ap-svg-base {
+  stroke: var(--control-line);
+  stroke-width: 1px;
+  stroke-dasharray: 3 3;
+}
+
+.vibe-ap-svg-axis-label {
+  fill: var(--muted);
+  font-family: var(--font-num);
+  font-size: var(--text-2xs);
+}
+
+.vibe-ap-svg-line {
+  fill: none;
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.vibe-ap-svg-line.is-primary {
+  stroke-width: 3px;
+}
+
+.vibe-ap-svg-line.is-s1 {
+  stroke: var(--chart-s1);
+}
+
+.vibe-ap-svg-line.is-s2 {
+  stroke: var(--chart-s2);
+}
+
+.vibe-ap-svg-line.is-s3 {
+  stroke: var(--chart-s3);
+}
+
+.vibe-ap-svg-line.is-s4 {
+  stroke: var(--chart-s4);
+}
+
+.vibe-ap-svg-line.is-s5 {
+  stroke: var(--chart-s5);
+}
+
+.vibe-ap-svg-line.is-s6 {
+  stroke: var(--chart-s6);
+}
+
+/* ── Tables (borderless flat canvas, hairline row dividers, tabular-nums) ─── */
+
+.vibe-ap-table-scroll {
+  overflow-x: auto;
+  min-inline-size: 0;
+}
+
+.vibe-ap-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.vibe-ap-table th,
+.vibe-ap-table td {
+  padding-block: var(--space-2);
+  padding-inline: var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.vibe-ap-table th {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+.vibe-ap-table tbody tr:hover {
+  background: var(--hover);
+}
+
+.vibe-ap-table th.is-num,
+.vibe-ap-table td.is-num {
+  text-align: end;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-normal);
+}
+
+.vibe-ap-code-cell {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.vibe-ap-tone-up {
+  color: var(--color-up);
+}
+
+.vibe-ap-tone-down {
+  color: var(--color-down);
+}
+
+.vibe-ap-tone-muted {
+  color: var(--muted);
+}
+
+/* ── White-Box Audit Summary Strip ────────────────────────────────────────── */
+
+.vibe-ap-audit-strip {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  padding-block: var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-ap-audit-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+}
+
+.vibe-ap-audit-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+/* ── Correlation Matrix Cells ─────────────────────────────────────────────── */
+
+.vibe-ap-corr-pos-strong {
+  background: color-mix(in srgb, var(--color-up) 18%, transparent);
+  color: var(--color-up);
+}
+
+.vibe-ap-corr-pos-mild {
+  background: color-mix(in srgb, var(--color-up) 8%, transparent);
+  color: var(--text);
+}
+
+.vibe-ap-corr-neg-strong {
+  background: color-mix(in srgb, var(--color-down) 18%, transparent);
+  color: var(--color-down);
+}
+
+.vibe-ap-corr-neg-mild {
+  background: color-mix(in srgb, var(--color-down) 8%, transparent);
+  color: var(--text);
+}
+
+.vibe-ap-corr-diag {
+  background: var(--color-well);
+  color: var(--muted);
+}
+
+/* ── Responsive & Dual Reduced Motion ─────────────────────────────────────── */
+
+@media (max-width: 65.625rem) {
+  .vibe-ap-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 37.5rem) {
+  .vibe-ap-kpi-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vibe-ap-tab,
+  .vibe-ap-input,
+  .vibe-ap-select,
+  .vibe-ap-preset-btn,
+  .vibe-ap-choice-btn {
+    transition: none;
+  }
+}
+
+:root[data-motion='reduced'] .vibe-ap-tab,
+:root[data-motion='reduced'] .vibe-ap-input,
+:root[data-motion='reduced'] .vibe-ap-select,
+:root[data-motion='reduced'] .vibe-ap-preset-btn,
+:root[data-motion='reduced'] .vibe-ap-choice-btn {
+  transition: none;
+}
