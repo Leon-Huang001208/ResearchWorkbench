@@ -137,6 +137,9 @@ function createLazyWorkspace<C extends ComponentType<any>>(
 const LazySettingsWorkbench = createLazyWorkspace(() =>
   import('./SettingsWorkbench').then((m) => ({ default: m.SettingsWorkbench })),
 );
+const LazyAgentHudRail = lazy(() =>
+  import('./vibe/AgentHudRail').then((m) => ({ default: m.AgentHudRail })),
+);
 const LazyMarketWorkspace = createLazyWorkspace(() =>
   import('./MarketWorkspace').then((m) => ({ default: m.MarketWorkspace })),
 );
@@ -1471,6 +1474,20 @@ function Workbench({
         <UndoToastHost items={undoToasts} onDismiss={handleDismissUndoToast} />
       ) : null}
       <MemoHarnessBridgeWidget />
+      <Suspense fallback={null}>
+        <LazyAgentHudRail
+          onOpenWarRoom={() => {
+            if (typeof window !== 'undefined') {
+              window.location.hash = '#/fingpt?mode=warroom';
+            }
+          }}
+          onNavigate={(hash) => {
+            if (typeof window !== 'undefined' && hash) {
+              window.location.hash = hash.startsWith('#') ? hash : `#${hash}`;
+            }
+          }}
+        />
+      </Suspense>
     </>
   );
 }

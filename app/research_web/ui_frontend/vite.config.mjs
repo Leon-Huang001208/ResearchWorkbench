@@ -222,6 +222,20 @@ function classifyShellChunk(id) {
 
   // Vibe Investing Batch 2 isolated lazy chunks (each strictly <190 KiB, zero cycles).
   if (
+    norm.includes('/src/vibe/AgentHudRail') ||
+    norm.includes('/src/vibe/AgentWarRoomPanel') ||
+    norm.includes('/src/styles/vibe-agent-hud')
+  ) {
+    return 'ws-vibe-agent-hud';
+  }
+  if (
+    norm.includes('/src/vibe/KlineAiDrawBar') ||
+    norm.includes('/src/vibe/KlineSignalDrawer') ||
+    norm.includes('/src/styles/vibe-kline-ai')
+  ) {
+    return 'ws-vibe-kline-ai';
+  }
+  if (
     norm.includes('/src/vibe/EvolutionLabPanel') ||
     norm.includes('/src/styles/vibe-evolution-lab')
   ) {

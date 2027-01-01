@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ChipSettingsModal, IndicatorManagerModal } from './AssetChartModals';
 import { AssetChipPanel } from './AssetChipPanel';
 import { AnnotatePopover, BenchmarkPickerPopover } from './asset_chart_parts/ChartPopovers';
@@ -11,11 +11,17 @@ import {
   type OpenPopoverKind,
 } from './asset_chart_parts/chartDefaults';
 import { useVisibilityRafBatcher } from './asset_chart_parts/visibilityRaf';
+import { emitSelectToAsk } from './vibe/selectToAskBus';
+import type { KlineAiDrawPayload, KlineAiLayerState } from './vibe/KlineAiDrawBar';
 import type {
   AssetChartActions,
   AssetChartControllerBridge,
   AssetChartViewModel,
 } from './workspace-types';
+
+const LazyKlineAiDrawBar = lazy(() =>
+  import('./vibe/KlineAiDrawBar').then((m) => ({ default: m.KlineAiDrawBar })),
+);
 
 export {
   buildAssetBootstrapUrl,
@@ -330,12 +336,14 @@ export interface AssetChartTerminalProps {
   controller?: AssetChartControllerBridge | null;
   snapshot?: AssetChartViewModel | null;
   actions?: Partial<AssetChartActions>;
+  symbol?: string;
 }
 
 export function AssetChartTerminal({
   controller = null,
   snapshot = null,
   actions: customActions,
+  symbol = '',
 }: AssetChartTerminalProps) {
   const rootRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -372,6 +380,105 @@ export function AssetChartTerminal({
   } | null>(null);
   const priceScaleDragRef = useRef<{ startY: number; startScale: number; moved: boolean } | null>(null);
   const lastTapRef = useRef<{ kind: '' | 'main' | 'price'; time: number; y: number }>({ kind: '', time: 0, y: 0 });
+  const klineOverlayStateRef = useRef<{
+    payload: KlineAiDrawPayload | null;
+    layers: KlineAiLayerState;
+  } | null>(null);
+
+  const getMainEChartsInstance = useCallback((): unknown => {
+    const el = mainCanvasRef.current;
+    if (!el || typeof globalThis === 'undefined') return null;
+    const ec = (globalThis as { echarts?: { getInstanceByDom?: (dom: HTMLElement) => unknown } }).echarts;
+    return ec?.getInstanceByDom?.(el) ?? null;
+  }, []);
+
+  const klineOverlayTimerRef = useRef<number | null>(null);
+
+  const applyActiveKlineOverlay = useCallback(() => {
+    const active = klineOverlayStateRef.current;
+    const inst = getMainEChartsInstance();
+    if (!inst) return;
+    void import('./vibe/KlineAiDrawBar').then((mod) => {
+      const latest = klineOverlayStateRef.current;
+      const currentInst = getMainEChartsInstance();
+      if (!currentInst) return;
+      const dates = mod.extractXAxisDatesFromChart(currentInst);
+      const overlay = mod.buildEChartsAiDrawOverlay(
+        latest?.payload ?? null,
+        latest?.layers ?? mod.DEFAULT_KLINE_AI_LAYERS,
+        { xAxisDates: dates },
+      );
+      mod.applyOverlayToChartInstance(currentInst, overlay);
+    });
+  }, [getMainEChartsInstance]);
+
+  const handleKlineOverlaysChange = useCallback(
+    (payload: KlineAiDrawPayload | null, layers: KlineAiLayerState) => {
+      klineOverlayStateRef.current = payload ? { payload, layers } : null;
+      if (klineOverlayTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(klineOverlayTimerRef.current);
+        klineOverlayTimerRef.current = null;
+      }
+      applyActiveKlineOverlay();
+      if (payload && typeof window !== 'undefined') {
+        klineOverlayTimerRef.current = window.setTimeout(() => {
+          klineOverlayTimerRef.current = null;
+          applyActiveKlineOverlay();
+        }, 220);
+      }
+    },
+    [applyActiveKlineOverlay],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (klineOverlayTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(klineOverlayTimerRef.current);
+        klineOverlayTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const active = klineOverlayStateRef.current;
+    if (!active?.payload) return;
+    const rafId =
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(() => {
+            applyActiveKlineOverlay();
+          })
+        : 0;
+    return () => {
+      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+    };
+  }, [
+    applyActiveKlineOverlay,
+    vm.chartHeight,
+    vm.layout.height,
+    vm.chartDataset.visibleStart,
+    vm.chartDataset.visibleEnd,
+    vm.chartDataset.period,
+    vm.chartDataset.adjustment,
+    vm.chartDataset.overlay,
+    symbol,
+  ]);
+
+  const handleAskFinGPTFromKline = useCallback(
+    (prompt: string) => {
+      emitSelectToAsk(
+        {
+          sourceModule: 'asset_f9',
+          selectionKind: 'chart_range',
+          label: symbol ? `${symbol} K 线结构标注` : 'K 线结构标注',
+          symbol: symbol || undefined,
+          presetIntent: 'custom',
+          customQuestion: prompt,
+        },
+        { navigateToFinGPT: true },
+      );
+    },
+    [symbol],
+  );
 
   const resolvedActions = useMemo<Partial<AssetChartActions>>(
     () => ({
@@ -888,6 +995,17 @@ export function AssetChartTerminal({
           }}
         />
       </div>
+
+      {symbol ? (
+        <Suspense fallback={null}>
+          <LazyKlineAiDrawBar
+            symbol={symbol}
+            chartInstance={getMainEChartsInstance()}
+            onOverlaysChange={handleKlineOverlaysChange}
+            onAskFinGPT={handleAskFinGPTFromKline}
+          />
+        </Suspense>
+      ) : null}
 
       <IndicatorManagerModal
         open={indicatorModal.open}

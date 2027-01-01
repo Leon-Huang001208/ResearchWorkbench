@@ -345,8 +345,10 @@
         "app/research_web/rsi_personal_exam/",
         "app/research_web/rsi_matrix/",
         "app/research_web/rsi_live_bridge/",
+        "app/research_web/rsi_agent_hud/",
         "app/research_web/rsi_alphapurify/",
         "app/research_web/rsi_evolution_lab/",
+        "app/research_web/rsi_kline_annotator/",
         "app/research_web/rsi_shadow/",
         "app/research_web/vibe_workspace/"
       ],
@@ -11453,6 +11455,48 @@
       "source": "app/research_web/rsi_evolution_lab/routes.py",
       "declaredPath": "/pilots/{pilot_id}/run",
       "prefix": "/api/research/evolution-lab"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/agent-hud/snapshot",
+      "source": "app/research_web/rsi_agent_hud/routes.py",
+      "declaredPath": "/snapshot",
+      "prefix": "/api/research/agent-hud"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/agent-hud/stream",
+      "source": "app/research_web/rsi_agent_hud/routes.py",
+      "declaredPath": "/stream",
+      "prefix": "/api/research/agent-hud"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/agent-hud/dispatch",
+      "source": "app/research_web/rsi_agent_hud/routes.py",
+      "declaredPath": "/dispatch",
+      "prefix": "/api/research/agent-hud"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/agent-hud/emergency-stop",
+      "source": "app/research_web/rsi_agent_hud/routes.py",
+      "declaredPath": "/emergency-stop",
+      "prefix": "/api/research/agent-hud"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/f5-kline/{symbol}/ai-draw",
+      "source": "app/research_web/rsi_kline_annotator/routes.py",
+      "declaredPath": "/{symbol}/ai-draw",
+      "prefix": "/api/research/f5-kline"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/f5-kline/{symbol}/ai-draw",
+      "source": "app/research_web/rsi_kline_annotator/routes.py",
+      "declaredPath": "/{symbol}/ai-draw",
+      "prefix": "/api/research/f5-kline"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

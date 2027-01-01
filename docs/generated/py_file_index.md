@@ -17686,7 +17686,7 @@ Imports:
 - `fingpt_harness.mcp_bridge`
 - `fingpt_harness.routes`
 - `frameworks.routes`
-- ... 41 more
+- ... 43 more
 
 Functions:
 - `register_routers`
@@ -28243,6 +28243,111 @@ Functions:
   - Stage all formats, preserve old canonical versions, publish JSON last.
 
 
+## `app/research_web/rsi_agent_hud/__init__.py`
+
+Module docstring:
+> Virtual Research Institute Org, Edge Agent HUD & War Room backend (`rsi_agent_hud`).
+
+Imports:
+- `routes`
+- `service`
+
+
+## `app/research_web/rsi_agent_hud/routes.py`
+
+Module docstring:
+> FastAPI router for Edge Agent HUD & War Room (`/api/research/agent-hud`).
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `fastapi`
+- `fastapi.responses`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `sqlite3`
+- `store`
+- `typing`
+
+Classes:
+- `DispatchBody`
+  - methods: _reject_bool_budget
+- `EmergencyStopBody`
+
+Functions:
+- `_resolve_store_and_owner`
+  - Fail-closed owner & store resolution matching `rsi_autopilot.routes`.
+- `_require_user_action`
+  - Enforce explicit user action CSRF header `X-Research-User-Action: ?1`.
+- `get_agent_hud_snapshot`
+  - Return full real-time Virtual Research Institute HUD & War Room snapshot.
+- `stream_agent_hud_events`
+  - Server-Sent Events stream emitting `agent.state`, `agent.handoff`, and `pipeline.gate`.
+- `dispatch_agent_hud_mission`
+  - Dispatch a Pilot A/B refresh or Joint Squad activation (CSRF + kill-switch protected).
+- `toggle_agent_hud_emergency_stop`
+  - Toggle persisted global kill-switch cleanly (CSRF protected).
+
+
+## `app/research_web/rsi_agent_hud/service.py`
+
+Module docstring:
+> Core service & tenant-isolated SQLite store for Edge Agent HUD & War Room.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `importlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `rsi_autopilot`
+- `sqlite3`
+- `stat`
+- `store`
+- `threading`
+- `typing`
+- `uuid`
+
+Functions:
+- `now_iso`
+- `_require_account_id`
+- `_db_path`
+- `_store_lock`
+- `_harden_db_file`
+- `connect_db`
+  - Open the per-store WAL SQLite database with strict transaction discipline.
+- `load_evolution_lab_runners`
+  - Dynamically load real Pilot A & Pilot B runners when `rsi_evolution_lab` is installed.
+- `_append_log_conn`
+- `_append_handoff_conn`
+- `_upsert_specialist_conn`
+- `_extract_pilot_gate_record`
+  - Map a real `PilotEvolutionResult` payload into gate_conveyor & summary metadata.
+- `_persist_pilot_result_conn`
+- `_sync_initial_pilots_if_available`
+  - Opportunistically hydrate real Pilot A/B gate verdicts when no gate items exist yet.
+- `_read_autopilot_state`
+  - Read real budget, kill-switch & mandates from `rsi_autopilot` with graceful fallback.
+- `_read_effective_kill_switch`
+- `_route_custom_members`
+  - Deterministically route a custom prompt to Virtual Research Institute L3 specialists.
+- `get_snapshot`
+  - Return the complete live Edge Agent HUD & War Room snapshot for `owner`.
+- `dispatch_mission`
+  - Dispatch a real deterministic Pilot A/B refresh or Joint Squad mission.
+- `set_emergency_stop`
+  - Toggle persisted global kill-switch cleanly and sync with `rsi_autopilot`.
+- `format_sse_event`
+  - Format a single Server-Sent Event frame with compact UTF-8 JSON.
+
+
 ## `app/research_web/rsi_alphapurify/__init__.py`
 
 Module docstring:
@@ -28871,6 +28976,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `collections.abc`
 - `fastapi`
 - `logging`
 - `pilot_a_dividend`
@@ -28941,6 +29047,133 @@ Classes:
   - Transparency & auditability metadata (zero synthetic data, zero cost, locked vault).
 - `PilotEvolutionResult`
   - Unified payload returned by Pilot A and Pilot B evolution engines.
+
+
+## `app/research_web/rsi_kline_annotator/__init__.py`
+
+Module docstring:
+> Deterministic K-Line Structure Annotation & White-Box PIT Penetration Engine.
+
+Imports:
+- `__future__`
+- `engine`
+- `routes`
+
+
+## `app/research_web/rsi_kline_annotator/engine.py`
+
+Module docstring:
+> 0-Token Deterministic K-Line Geometry, White-Box Factor & Strict PIT Engine.
+
+Imports:
+- `__future__`
+- `collections`
+- `csv`
+- `dataclasses`
+- `datetime`
+- `logging`
+- `math`
+- `numpy`
+- `pathlib`
+- `re`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `KlineAnnotatorError`
+  - Base domain error for the deterministic K-line annotator.
+  - methods: __init__
+- `InvalidKlineRequestError`
+  - Raised when symbol, as_of, lookback, or layer filters are invalid (HTTP 422).
+  - methods: __init__
+- `SymbolNotFoundError`
+  - Raised when no real OHLCV rows exist for the requested symbol / PIT window (HTTP 404).
+  - methods: __init__
+- `DataSourcePaths`
+  - File locations for the real WorkDisk research lake (injectable in unit tests).
+
+Functions:
+- `clear_data_cache`
+  - Clear in-process mtime-validated caches (useful in tests).
+- `_file_sig`
+- `_lru_get`
+- `_lru_put`
+- `_finite_round`
+- `normalize_symbol`
+  - Normalize A-share stock, ETF, and index symbols into canonical ``CODE.EXCH`` form.
+- `validate_as_of`
+  - Validate optional ``YYYY-MM-DD`` strict PIT cutoff date.
+- `parse_layers`
+  - Parse layer filter into canonical layer identifiers, raising 422 on unknown layers.
+- `parse_prompt_instructions`
+  - Deterministic 0-Token keyword parser for user drawing prompts.
+- `_read_parquet_filtered`
+- `_load_asset_meta`
+- `_normalize_bars_rows`
+- `_load_csi_dividend_csv`
+- `_load_symbol_bars`
+- `_load_macro_pit`
+  - Load key macro PIT series keyed by ``series_id -> (avail_dates, values)``.
+- `_load_etf_shares_pit`
+  - Load strict PIT ETF share/flow series for ``symbol`` (or ``510300.SH`` broad proxy).
+- `_sma`
+- `_ema`
+- `_wilder_rsi`
+  - Strictly causal Wilder RSI(14).
+- `_causal_weekly_rsi`
+  - Resample daily bars to ISO weekly bars strictly causally and compute Wilder RSI(14).
+- `_macd`
+- `_atr`
+- `_detect_swings`
+  - Detect causal swing highs & swing lows confirmed at ``idx + radius < n``.
+- `_detect_support_resistance`
+  - Cluster swing pivots within 1.5% tolerance, rank by touches + recency, top 3 R & 3 S.
+- `_detect_bos_points`
+  - Detect strictly causal Break of Structure (BOS+ / BOS-) events.
+- `_detect_fvg_zones`
+  - Detect classic 3-candle Fair Value Gaps (FVG) and causal fill dates.
+- `_detect_order_blocks`
+  - Detect Order Blocks: last opposing candle prior to high-volume impulsive break.
+- `_align_pit_series`
+  - Vectorized strict-PIT forward-fill alignment (``avail_date <= target_date``).
+- `_build_timing_zones`
+  - Compute strictly causal white-box composite score and contiguous timing zones.
+- `_compute_accuracy_stats`
+  - Compute honest, strictly causal empirical hit rates on bars ``<= as_of``.
+- `analyze_symbol_kline`
+  - Run deterministic 0-Token K-line structure + white-box PIT factor analysis.
+
+
+## `app/research_web/rsi_kline_annotator/routes.py`
+
+Module docstring:
+> FastAPI router for Deterministic K-Line Structure & White-Box PIT Penetration.
+
+Imports:
+- `__future__`
+- `engine`
+- `fastapi`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `KlineAiDrawRequestBody`
+  - POST payload for deterministic 0-Token K-line annotation.
+  - methods: _reject_bool_lookback
+
+Functions:
+- `_require_principal`
+  - Fail-closed account authentication matching Research Web multi-tenant contract.
+- `_resolve_data_paths`
+- `get_kline_ai_draw`
+  - Compute deterministic K-line structures, indicators, timing zones, and PIT accuracy.
+- `post_kline_ai_draw`
+  - Compute deterministic K-line annotations honoring zero-token prompt keyword filters.
 
 
 ## `app/research_web/rsi_knowledge/__init__.py`

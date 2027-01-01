@@ -4,6 +4,7 @@
   "sourceHeadSha": "7ca89243156d3868bdf3dace3aa9653fbc597599",
   "seconds": {
     "tests/research_web/test_admin_alerts.py": 4.97,
+    "tests/research_web/test_agent_hud.py": 1.0,
     "tests/research_web/test_ai_news_eval.py": 0.821,
     "tests/research_web/test_ai_news_host.py": 3.21,
     "tests/research_web/test_ai_news_multiuser.py": 5.145,
@@ -254,6 +255,7 @@
     "tests/research_web/test_institute_taxonomy.py": 10.94,
     "tests/research_web/test_integration_coordinator.py": 0.634,
     "tests/research_web/test_iteration_resources.py": 0.166,
+    "tests/research_web/test_kline_annotator.py": 1.0,
     "tests/research_web/test_kapsarc_warehouse_integration.py": 0.095,
     "tests/research_web/test_legacy_weekly_monitoring.py": 0.595,
     "tests/research_web/test_local_data_bridge.py": 10.43,

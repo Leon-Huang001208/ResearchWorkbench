@@ -1,0 +1,939 @@
+/* KlineAiDrawBar & KlineSignalDrawer · F5 K-Line Deterministic Structure Overlay & White-Box Penetration
+ * Strictly conforms to UI_STANDARDS.md (§1.4 + Module 8) & zero-debt token guardrails:
+ * - Zero bare px > 3px (only 0px, 1px, 2px, 3px structural hairlines allowed)
+ * - Zero bare hex / rgb / rgba color literals (CSS custom properties & color-mix only)
+ * - Zero pills / capsules (no --radius-pill, no 999px)
+ * - Zero decorative status dots (no border-radius: 50%)
+ * - Zero static borders / accent boxes on aria-pressed layer/segmented toggles
+ * - Dual reduced-motion support (@media prefers-reduced-motion + :root[data-motion='reduced'])
+ */
+
+.vibe-kline-bar {
+  display: grid;
+  flex-shrink: 0;
+  gap: var(--space-2-5);
+  min-inline-size: 0;
+  padding-block: var(--space-2-5);
+  border-block-start: 1px solid var(--line);
+  border-block-end: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+}
+
+/* Keep the ECharts K-line canvas visible inside pinned viewport-locked F5 terminals
+ * when the deterministic annotation deck expands below the chart. */
+body.rwb-asset-pinned-on #app .app-shell #main .asset-observation-page .asset-market-terminal:has(.vibe-kline-accuracy-strip) {
+  overflow-y: auto;
+}
+
+body.rwb-asset-pinned-on #app .app-shell #main .asset-observation-page .asset-market-terminal:has(.vibe-kline-accuracy-strip) .kline-terminal-layout {
+  flex: 0 0 25rem;
+  height: 25rem;
+  min-height: 25rem;
+}
+
+/* ── Row 1: Primary Deterministic Trigger, Instruction Input & PIT Controls ─ */
+
+.vibe-kline-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  min-inline-size: 0;
+}
+
+.vibe-kline-brand {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.vibe-kline-subtitle {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.vibe-kline-prompt-form {
+  display: flex;
+  align-items: center;
+  flex: 1 1 16rem;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+  max-inline-size: 28rem;
+}
+
+.vibe-kline-prompt-input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  block-size: var(--space-8);
+  padding-inline: var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  transition: background-color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-kline-prompt-input::placeholder {
+  color: var(--placeholder, var(--muted));
+}
+
+.vibe-kline-prompt-input:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.vibe-kline-prompt-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus, var(--accent)) 55%, transparent);
+  outline-offset: 2px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+.vibe-kline-pit-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+}
+
+.vibe-kline-pit-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  block-size: var(--space-8);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+.vibe-kline-pit-input {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  min-inline-size: 0;
+}
+
+.vibe-kline-pit-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus, var(--accent)) 55%, transparent);
+  outline-offset: 2px;
+}
+
+/* ── Row 2: Borderless Pure-Luminance Layer Toggles (Module 8) ────────────── */
+
+.vibe-kline-layer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  min-inline-size: 0;
+}
+
+.vibe-kline-layer-toggles {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  min-inline-size: 0;
+}
+
+.vibe-kline-layer-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  block-size: var(--space-7);
+  padding-inline: var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--glass-ease),
+    background-color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-kline-layer-btn:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+/* Module 8 strict compliance: active aria-pressed uses pure luminance, ZERO accent border/fog box */
+.vibe-kline-layer-btn.is-active,
+.vibe-kline-layer-btn[aria-pressed='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.vibe-kline-layer-btn.is-active::after,
+.vibe-kline-layer-btn[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline: var(--space-1-5);
+  inset-block-end: 0;
+  block-size: 2px;
+  background: var(--accent);
+}
+
+.vibe-kline-layer-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus, var(--accent)) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-kline-layer-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-normal);
+  color: var(--muted);
+}
+
+.vibe-kline-status-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* ── Error & Accuracy Empirical Strip ─────────────────────────────────────── */
+
+.vibe-kline-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-1-5);
+  border-block-start: 1px solid var(--color-danger-line, var(--line));
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+}
+
+.vibe-kline-accuracy-strip {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-3);
+  padding-block: var(--space-1-5);
+  border-block-start: 1px solid var(--line);
+  font-size: var(--text-xs);
+  min-inline-size: 0;
+}
+
+.vibe-kline-accuracy-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.vibe-kline-accuracy-title {
+  white-space: nowrap;
+}
+
+.vibe-kline-accuracy-items {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-3);
+  min-inline-size: 0;
+}
+
+.vibe-kline-accuracy-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.vibe-kline-honesty-inline {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Analysis Body: Steps, Playbook & Mini Wave Strip ─────────────────────── */
+
+.vibe-kline-analysis {
+  display: grid;
+  gap: var(--space-3);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-kline-steps {
+  border-block-end: 1px solid var(--line);
+  padding-block-end: var(--space-2);
+}
+
+.vibe-kline-steps-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.vibe-kline-steps-summary::-webkit-details-marker {
+  display: none;
+}
+
+.vibe-kline-steps-summary:hover {
+  color: var(--text);
+}
+
+.vibe-kline-step-chevron {
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
+  flex-shrink: 0;
+  transition: transform var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-kline-steps[open] .vibe-kline-step-chevron {
+  transform: rotate(90deg);
+}
+
+.vibe-kline-ind-readout {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.vibe-kline-steps-list {
+  margin: var(--space-2) 0 0 0;
+  padding-inline-start: var(--space-5);
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+.vibe-kline-playbook {
+  display: grid;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+}
+
+.vibe-kline-playbook-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-kline-playbook-list {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--text);
+  line-height: var(--leading-snug);
+}
+
+.vibe-kline-wave-section {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.vibe-kline-wave-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.vibe-kline-wave-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+
+.vibe-kline-wave-svg {
+  inline-size: 100%;
+  block-size: var(--space-7);
+  display: block;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+
+.vibe-kline-wave-rect {
+  cursor: pointer;
+  transition: opacity var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-kline-wave-rect.is-bullish {
+  fill: color-mix(in srgb, var(--color-success) 24%, transparent);
+}
+
+.vibe-kline-wave-rect.is-cautious {
+  fill: color-mix(in srgb, var(--color-warning) 20%, transparent);
+}
+
+.vibe-kline-wave-rect.is-risk {
+  fill: color-mix(in srgb, var(--color-danger) 24%, transparent);
+}
+
+.vibe-kline-wave-rect:hover {
+  opacity: 0.8;
+}
+
+.vibe-kline-wave-line {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.vibe-kline-wave-bos {
+  stroke-width: 2px;
+  stroke-dasharray: 2px 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.vibe-kline-wave-bos.is-bullish {
+  stroke: var(--color-up);
+}
+
+.vibe-kline-wave-bos.is-bearish {
+  stroke: var(--color-down);
+}
+
+/* ── Clickable Timing Zone Cards (Border-First, Zero Pills) ───────────────── */
+
+.vibe-kline-zone-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.vibe-kline-zone-card {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-2-5);
+  border: 0;
+  border-block-end: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+  min-inline-size: 0;
+  transition:
+    background-color var(--duration-fast) var(--glass-ease),
+    border-color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-kline-zone-card:hover {
+  background: var(--hover);
+}
+
+.vibe-kline-zone-card.is-selected {
+  border-block-end: 2px solid var(--accent);
+  background: var(--hover);
+}
+
+.vibe-kline-zone-card:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus, var(--accent)) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-kline-zone-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.vibe-kline-zone-score {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-kline-zone-dates {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.vibe-kline-zone-reason {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  min-inline-size: 0;
+}
+
+.vibe-kline-zone-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.vibe-kline-zone-card:hover .vibe-kline-zone-cta {
+  color: var(--text);
+}
+
+.vibe-kline-bos-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-3);
+  min-inline-size: 0;
+}
+
+.vibe-kline-bos-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-1-5);
+  border: 0;
+  border-block-end: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-kline-bos-item:hover {
+  background: var(--hover);
+}
+
+.vibe-kline-bos-item:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus, var(--accent)) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-kline-bos-label {
+  font-weight: var(--weight-medium);
+}
+
+/* ── White-Box Signal Penetration Drawer (KlineSignalDrawer) ──────────────── */
+
+.vibe-kline-drawer-body {
+  display: grid;
+  gap: var(--space-5);
+  min-inline-size: 0;
+}
+
+.vibe-kline-drawer-hero {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-end: var(--space-3);
+  border-block-end: 1px solid var(--line);
+}
+
+.vibe-kline-drawer-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-kline-mono-code {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-kline-meta-sep {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.vibe-kline-drawer-reason {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text);
+  line-height: var(--leading-normal);
+}
+
+.vibe-kline-drawer-section {
+  display: grid;
+  gap: var(--space-2-5);
+  min-inline-size: 0;
+}
+
+.vibe-kline-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-end: var(--space-1-5);
+  border-block-end: 1px solid var(--line);
+}
+
+.vibe-kline-section-title {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-kline-accuracy-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2-5);
+}
+
+.vibe-kline-accuracy-cell {
+  display: grid;
+  gap: var(--space-0-5);
+  padding-block: var(--space-1-5);
+  border-block-end: 1px solid var(--line);
+}
+
+.vibe-kline-accuracy-label {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.vibe-kline-accuracy-val {
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-kline-accuracy-sub {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.vibe-kline-honesty-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+/* Module 1: Factor Breakdown Table */
+
+.vibe-kline-factor-list {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.vibe-kline-factor-row {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr) 5.5rem 7.5rem;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  border-block-end: 1px solid var(--line);
+  font-size: var(--text-xs);
+  min-inline-size: 0;
+}
+
+.vibe-kline-factor-row.is-header {
+  padding-block: var(--space-1-5);
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+
+.vibe-kline-factor-cat {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.vibe-kline-factor-name {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+  min-inline-size: 0;
+}
+
+.vibe-kline-factor-contrib {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-1-5);
+  justify-items: end;
+}
+
+.vibe-kline-bar-track {
+  display: block;
+  inline-size: 100%;
+  block-size: var(--space-1);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  overflow: hidden;
+}
+
+.vibe-kline-bar-fill {
+  display: block;
+  block-size: 100%;
+  border-radius: var(--radius-xs);
+  background: var(--muted);
+}
+
+.vibe-kline-bar-fill.is-bullish {
+  background: var(--color-success);
+}
+
+.vibe-kline-bar-fill.is-risk {
+  background: var(--color-danger);
+}
+
+/* Module 2: PIT Division Verdicts */
+
+.vibe-kline-verdict-list {
+  display: grid;
+  gap: var(--space-2-5);
+}
+
+.vibe-kline-verdict-item {
+  display: grid;
+  gap: var(--space-1);
+  padding-block-end: var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+}
+
+.vibe-kline-verdict-top {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.vibe-kline-verdict-div {
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-kline-verdict-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+/* Module 3: Key Support/Resistance Levels Table */
+
+.vibe-kline-levels-table {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.vibe-kline-level-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) 4.5rem 7rem 4.5rem 7.5rem;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  border-block-end: 1px solid var(--line);
+  font-size: var(--text-xs);
+  min-inline-size: 0;
+}
+
+.vibe-kline-level-row.is-header {
+  padding-block: var(--space-1-5);
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+
+.vibe-kline-level-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+}
+
+/* Drawer Footer */
+
+.vibe-kline-drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  inline-size: 100%;
+}
+
+.vibe-kline-drawer-footer-note {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-kline-drawer-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vibe-kline-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-success);
+}
+
+.vibe-kline-muted-note,
+.vibe-kline-empty-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+/* ── Shared Typography, Semantic Tones & Icon Sizing ──────────────────────── */
+
+.vibe-kline-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.vibe-kline-num-mixed {
+  font-variant-numeric: tabular-nums;
+}
+
+.vibe-kline-bar .is-num,
+.vibe-kline-drawer .is-num {
+  text-align: end;
+}
+
+.vibe-kline-muted {
+  color: var(--muted);
+}
+
+.vibe-kline-tone-tag {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.vibe-kline-tone-tag.is-bullish,
+.vibe-kline-bar .is-bullish,
+.vibe-kline-drawer .is-bullish {
+  color: var(--color-success);
+}
+
+.vibe-kline-tone-tag.is-cautious,
+.vibe-kline-bar .is-cautious,
+.vibe-kline-drawer .is-cautious {
+  color: var(--color-warning);
+}
+
+.vibe-kline-tone-tag.is-risk,
+.vibe-kline-bar .is-risk,
+.vibe-kline-drawer .is-risk {
+  color: var(--color-danger);
+}
+
+.vibe-kline-bar .is-up,
+.vibe-kline-drawer .is-up {
+  color: var(--color-up);
+}
+
+.vibe-kline-bar .is-down,
+.vibe-kline-drawer .is-down {
+  color: var(--color-down);
+}
+
+.vibe-kline-icon {
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
+  flex-shrink: 0;
+}
+
+.vibe-kline-icon-xs {
+  inline-size: var(--space-3);
+  block-size: var(--space-3);
+  flex-shrink: 0;
+}
+
+/* ── Responsive & Touch Targets ───────────────────────────────────────────── */
+
+@media (max-width: 48rem) {
+  .vibe-kline-accuracy-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .vibe-kline-factor-row {
+    grid-template-columns: 3.5rem minmax(0, 1fr) 4.5rem 6rem;
+  }
+
+  .vibe-kline-level-row {
+    grid-template-columns: minmax(0, 1fr) 4rem 5.5rem 4rem;
+  }
+
+  .vibe-kline-level-row > :last-child {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .vibe-kline-layer-btn,
+  .vibe-kline-prompt-input,
+  .vibe-kline-pit-label {
+    min-block-size: var(--space-10);
+  }
+}
+
+/* ── Dual Reduced-Motion Guardrail ────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .vibe-kline-prompt-input,
+  .vibe-kline-layer-btn,
+  .vibe-kline-step-chevron,
+  .vibe-kline-wave-rect,
+  .vibe-kline-zone-card,
+  .vibe-kline-bos-item {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+:root[data-motion='reduced'] .vibe-kline-prompt-input,
+:root[data-motion='reduced'] .vibe-kline-layer-btn,
+:root[data-motion='reduced'] .vibe-kline-step-chevron,
+:root[data-motion='reduced'] .vibe-kline-wave-rect,
+:root[data-motion='reduced'] .vibe-kline-zone-card,
+:root[data-motion='reduced'] .vibe-kline-bos-item {
+  transition: none !important;
+  animation: none !important;
+}

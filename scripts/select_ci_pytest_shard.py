@@ -28,6 +28,7 @@ PRIMARY_CONTRACT_OVERHEAD_SECONDS = 90.0
 # retired *_only scopes, F2 fixture clone contract tests, and static CSS smoke.
 FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_admin_alerts.py",
+    "tests/research_web/test_agent_hud.py",
     "tests/research_web/test_ai_news_eval.py",
     "tests/research_web/test_ai_news_host.py",
     "tests/research_web/test_ai_news_multiuser.py",
@@ -182,6 +183,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_institute_taxonomy.py",
     "tests/research_web/test_integration_coordinator.py",
     "tests/research_web/test_iteration_resources.py",
+    "tests/research_web/test_kline_annotator.py",
     "tests/research_web/test_kapsarc_warehouse_integration.py",
     "tests/research_web/test_legacy_weekly_monitoring.py",
     "tests/research_web/test_local_data_bridge.py",

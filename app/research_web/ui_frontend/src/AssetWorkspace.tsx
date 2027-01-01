@@ -996,7 +996,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
             <GlassSurface className="rwb-card asset-chart-card asset-cockpit-main">
               <KlineOverlayToolbar symbol={symbol} />
               <div className="asset-chart-slot" data-asset-chart-slot="">
-                {chartController ? <AssetChartTerminal controller={chartController} /> : null}
+                {chartController ? <AssetChartTerminal controller={chartController} symbol={symbol} /> : null}
               </div>
             </GlassSurface>
 
