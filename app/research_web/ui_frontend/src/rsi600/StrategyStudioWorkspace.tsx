@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Badge, Button, RefreshButton, StateView, StatusBanner, type Tone } from '../components';
 import { ShellIcon } from '../icons';
+import type { SelectToAskAnchor, SelectToAskTarget } from '../vibe/SelectToAskPopover';
 import '../styles/rsi600-strategy-studio.css';
 
 export type StudioTopMode = 'five_views' | 'factor_factory' | 'ml_walkforward' | 'sector_rotation';
@@ -646,6 +647,18 @@ export function StrategyStudioWorkspace({
   });
   const [srResult, setSrResult] = useState<SectorRotationResult | null>(null);
   const [runningSr, setRunningSr] = useState<boolean>(false);
+  const [s2aTarget, setS2aTarget] = useState<SelectToAskTarget | null>(null);
+  const [s2aAnchor, setS2aAnchor] = useState<SelectToAskAnchor | null>(null);
+
+  const handleLoadLiveSectorPanel = useCallback((payload: Record<string, unknown>) => {
+    const backtest = payload.backtest as SectorRotationResult | null | undefined;
+    if (backtest && typeof backtest === 'object') {
+      setSrResult(backtest);
+      setStudioNotice('已载入本地 PIT 真实行业轮动面板并完成 T-1 回测。');
+    } else if (payload.status === 'insufficient_local_data') {
+      setStudioNotice('本地历史数据月数不足，未捏造合成行业面板。');
+    }
+  }, []);
 
   const syncFormAndInspectorFromDetail = useCallback((nextDetail: StrategyDetailResponse) => {
     setFormTitle(nextDetail.ir.title);
@@ -1995,6 +2008,13 @@ export function StrategyStudioWorkspace({
       {/* Mode 4: 行业轮动复现 (Q19/Q584) */}
       {topMode === 'sector_rotation' ? (
         <div className="rsi-studio-section">
+          <Suspense fallback={null}>
+            <LazyLiveDataBridgeBar
+              mode="sector"
+              onLoadSectorPanel={handleLoadLiveSectorPanel}
+              fetchJson={fetchJson}
+            />
+          </Suspense>
           <form
             className="rsi-studio-inline-strip"
             onSubmit={(e) => void handleRunSectorRotation(e)}
@@ -2085,6 +2105,30 @@ export function StrategyStudioWorkspace({
                   <span className="rsi-studio-kpi-sub">
                     等权基准 {formatPct(srResult.benchmark_metrics.cumulative_return)}
                   </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-s2a-trigger="strategy-sector-kpi"
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setS2aAnchor({ top: rect.bottom + 6, left: rect.left });
+                      setS2aTarget({
+                        sourceModule: 'strategy_studio',
+                        selectionKind: 'metric_cell',
+                        label: `行业轮动 Top-${srResult.top_k} 策略回测表现`,
+                        metrics: {
+                          累计净值收益: formatPct(srResult.strategy_metrics.cumulative_return),
+                          年化收益率: formatPct(srResult.strategy_metrics.annualized_return),
+                          最大回撤: formatPct(srResult.strategy_metrics.max_drawdown),
+                          夏普比率: formatDecimal(srResult.strategy_metrics.sharpe_ratio, 2),
+                        },
+                      });
+                    }}
+                  >
+                    <ShellIcon name="spark" />
+                    <span>划选即问</span>
+                  </Button>
                 </div>
                 <div className="rsi-studio-kpi">
                   <span className="rsi-studio-kpi-label">年化收益率</span>
@@ -2258,8 +2302,21 @@ export function StrategyStudioWorkspace({
           )}
         </div>
       ) : null}
+      {s2aTarget ? (
+        <Suspense fallback={null}>
+          <LazySelectToAskPopover
+            open={Boolean(s2aTarget)}
+            target={s2aTarget}
+            anchor={s2aAnchor}
+            onClose={() => setS2aTarget(null)}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }
+
+const LazyLiveDataBridgeBar = lazy(() => import('../vibe/LiveDataBridgeBar'));
+const LazySelectToAskPopover = lazy(() => import('../vibe/SelectToAskPopover'));
 
 export default StrategyStudioWorkspace;

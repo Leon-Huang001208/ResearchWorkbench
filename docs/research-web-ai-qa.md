@@ -1,5 +1,7 @@
 # FinGPT
 
+> **2027-01-01 Vibe Investing Batch 1（RSI-600 本地 MCP 16 工具 + 持久化工作空间分栏 + 划选即问）**：`fingpt_harness/mcp_bridge_parts/local_router.py` 在 `/mcp/harness` 的 `tools/list` 与 `tools/call` 中接入 `rsi600_tools.py` 全部 16 项租户隔离 RSI-600 工具（`owner_scoped=True`、`live_execution_enabled=False`，空/未识别 `owner` 失败关闭 `owner_required`）；`FinGPTTerminal.tsx` 与 `FinGPTWorkspace.tsx` 接入懒加载 `VibeWorkspaceSplitPane` 分栏切换与 `subscribeSelectToAsk` 划选预填总线。
+
 > **2026-12-31 阶段 C 资产/基准单一注册表收口**：`fingpt_harness/compare_prefetch.py` 的 `_OVERSEAS_INDEX_META` 与 `_BENCHMARK_DISPLAY_NAMES` 改由纯标准库 L0 单一注册表 `core/asset_registry.py` 统一派生，消除与 DataHub / 离线引擎之间的重复维护，不改变 `/compare` 协议、工具目录或交互流程。
 
 <!-- architecture-review {"group":"alphadesk-qa","structure":"unchanged","reason":"compare_prefetch.py 仅将静态海外/基准指数名称映射改为读取 core/asset_registry.py 单一注册表，不改变 FinGPT 编排、路由、权限或快照边界。","diagrams":[]} -->

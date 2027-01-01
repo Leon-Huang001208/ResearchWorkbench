@@ -27,6 +27,40 @@
   min-height: 0;
   --fg-control: var(--space-7);
 }
+.fg-terminal[data-vibe-workspace='true'] {
+  grid-template-columns: minmax(22rem, 0.62fr) minmax(0, 1.38fr);
+}
+.fg-terminal[data-vibe-workspace='true'] > .fg-history {
+  display: none;
+}
+.fg-vibe-pane {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  border-inline-start: 1px solid var(--line);
+  padding: var(--space-3) var(--space-4);
+  background: var(--canvas);
+}
+.fg-vibe-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4) 0;
+}
+.fg-vibe-toggle-btn[aria-pressed='true'] {
+  color: var(--text);
+  border: 1px solid var(--color-text-primary, var(--text));
+}
+@media (max-width: 65.625rem) {
+  .fg-terminal[data-vibe-workspace='true'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fg-vibe-pane {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--line);
+  }
+}
 .fg-terminal :is(h1,p,ol), .fg-tasks p, .fg-dialog :is(h3,p,ol) { margin: 0; }
 .fg-terminal small, .fg-dialog small, .fg-tasks small {
   color: var(--muted);

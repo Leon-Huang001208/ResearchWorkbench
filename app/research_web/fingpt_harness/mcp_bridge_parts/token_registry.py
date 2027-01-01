@@ -31,6 +31,7 @@ class TurnTokenRecord:
     expires_at: float
     expires_at_mono: float
     allow_subagents: bool = False
+    owner: str | None = None
 
 
 class LocalMCPTokenRegistry:
@@ -64,6 +65,7 @@ class LocalMCPTokenRegistry:
         ttl_seconds: float | None = None,
         raw_token: str | None = None,
         allow_subagents: bool = False,
+        owner: str | None = None,
     ) -> tuple[str, TurnTokenRecord]:
         token = (
             raw_token.strip()
@@ -84,6 +86,7 @@ class LocalMCPTokenRegistry:
             expires_at=now_wall + ttl,
             expires_at_mono=now_mono + ttl,
             allow_subagents=bool(allow_subagents),
+            owner=owner,
         )
         with self._lock:
             self._prune_expired_locked(now_mono, now_wall)

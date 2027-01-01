@@ -161,6 +161,10 @@ HTTP、入站 MCP、CLI 和 DSH 共用十域 48 项规范业务工具。下段�
 
 `app/research_web/main_parts/routers.py` 继续挂接 Batch B 四组账号隔离 FastAPI 路由（共 41 项，均复用 `resolve_request_principal` 失败关闭 403、`Cache-Control: private, no-store` 与纯标准库 WAL SQLite）：`app/research_web/rsi_deep_research/routes.py`（`/api/research/rsi-deep/*`，7 项：总览、宏观四周期与本土化时钟分析、五类行业景气模板/档案、三表核平估值/隐含预期反推、重复与补充合同订单去重核查）；`app/research_web/rsi_portfolio/routes.py`（`/api/research/rsi-portfolio/*`，12 项：总览、模拟与个人只读账户建账/事件账本/快照/跨日缺口对账，严格 `live_execution_enabled=False`、多层穿透风控与最优减仓方案、机会池与强制反证不可变决策书、TWR/MWR 分层人机归因）；`app/research_web/rsi_personal_exam/routes.py`（`/api/research/rsi-personal/*`，20 项：总览、分层投资手册/硬红线豁免拦截/事前检查、可撤销长期记忆及派生传播清理、三池独立盲评考场/退库与成对盲评、个人投研流程模板创建/三阶干跑/分支局部对比）；`app/research_web/rsi_matrix/routes.py`（`/api/research/rsi-matrix/*`，2 项只读接口：`GET /audit` 八大支柱与 `mode=ro` SQLite 实时租户自检、`GET /questions` Q1–Q600 分页检索台账）。全部接口与新增参数说明同步登记至 `api_parameter_docs.py`、`architecture-map.json` 与文档中心。
 
+## Vibe Investing Batch 1 路由家族（2027-01-01）
+
+`app/research_web/main_parts/routers.py` 新增挂接两组账号隔离 FastAPI 路由（共 15 项，均复用 `resolve_request_principal` 失败关闭 403、`Cache-Control: private, no-store` 与纯标准库 SQLite，零新增第三方依赖）：`app/research_web/vibe_workspace/routes.py`（`/api/research/vibe-workspace/*`，11 项：持久化工作区列表/创建/详情/论点更新、路径隔离产物与只读脚本读写、并行子代理登记/状态更新/原文插话纠偏、零外链沙箱 HTML 仪表盘编译、按需 Skill 路由与预算节省估算）；`app/research_web/rsi_live_bridge/routes.py`（`/api/research/rsi-live-bridge/*`，4 项只读接口：本地 PIT 湖/月度库状态探测、三表估值真数预填、T-1 真实行业轮动面板回测与预测核销人工确认提示 `auto_settled=False`）。全部接口与新增参数 `query:kind` 同步登记至 `api_parameter_docs.py`、`architecture-map.json` 与文档中心。
+
 ## 常驻状态与网关健康解耦（2026-12-02）
 
 18088 开发预览的 `GET /api/research/resident` 另提供 [报告活动诊断](../../research-web-dev-preview.md#18088-报告活动诊断)。`report_activity_witness.state` 在持久等待时为 `waiting`。执行中、证据不足或旧服务未返回此字段时，维护方须保留现场。此字段不改变全局活动判定、报告状态或发布准入。

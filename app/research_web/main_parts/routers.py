@@ -59,6 +59,7 @@ from ..research_draft_routes import router as research_draft_router
 from ..rsi_autopilot.routes import router as rsi_autopilot_router
 from ..rsi_deep_research.routes import router as rsi_deep_research_router
 from ..rsi_knowledge.routes import router as rsi_knowledge_router
+from ..rsi_live_bridge.routes import router as rsi_live_bridge_router
 from ..rsi_matrix.routes import router as rsi_matrix_router
 from ..rsi_personal_exam.routes import router as rsi_personal_exam_router
 from ..rsi_portfolio.routes import router as rsi_portfolio_router
@@ -67,6 +68,7 @@ from ..rsi_today.routes import router as rsi_today_router
 from ..specialists.routes import router as specialists_router
 from ..strategy_experiments import router as strategy_experiments_router
 from ..strategy_validation.routes import router as strategy_validation_router
+from ..vibe_workspace.routes import router as vibe_workspace_router
 from ..wave6_platform_routes import router as wave6_platform_router
 from ..workbench import router as workbench_router
 
@@ -123,6 +125,8 @@ def register_routers(app: FastAPI, *, service_only: bool = False) -> None:
     app.include_router(rsi_portfolio_router)
     app.include_router(rsi_personal_exam_router)
     app.include_router(rsi_matrix_router)
+    app.include_router(rsi_live_bridge_router)
+    app.include_router(vibe_workspace_router)
     app.include_router(workbench_router)
     app.include_router(operations_router)
     app.include_router(architecture_topology_router)

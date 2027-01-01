@@ -343,7 +343,9 @@
         "app/research_web/rsi_deep_research/",
         "app/research_web/rsi_portfolio/",
         "app/research_web/rsi_personal_exam/",
-        "app/research_web/rsi_matrix/"
+        "app/research_web/rsi_matrix/",
+        "app/research_web/rsi_live_bridge/",
+        "app/research_web/vibe_workspace/"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
@@ -11273,6 +11275,111 @@
       "source": "app/research_web/rsi_matrix/routes.py",
       "declaredPath": "/questions",
       "prefix": "/api/research/rsi-matrix"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-live-bridge/status",
+      "source": "app/research_web/rsi_live_bridge/routes.py",
+      "declaredPath": "/status",
+      "prefix": "/api/research/rsi-live-bridge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-live-bridge/company/prefill",
+      "source": "app/research_web/rsi_live_bridge/routes.py",
+      "declaredPath": "/company/prefill",
+      "prefix": "/api/research/rsi-live-bridge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-live-bridge/sector-rotation/live",
+      "source": "app/research_web/rsi_live_bridge/routes.py",
+      "declaredPath": "/sector-rotation/live",
+      "prefix": "/api/research/rsi-live-bridge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-live-bridge/forecasts/settlement-hints",
+      "source": "app/research_web/rsi_live_bridge/routes.py",
+      "declaredPath": "/forecasts/settlement-hints",
+      "prefix": "/api/research/rsi-live-bridge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/vibe-workspace/workspaces",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/vibe-workspace/workspaces",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}/artifacts",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}/artifacts",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}/artifacts/{artifact_id}",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}/artifacts/{artifact_id}",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}/subagents",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}/subagents",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}/subagents/{run_id}",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}/subagents/{run_id}",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}/subagents/{run_id}/steer",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}/subagents/{run_id}/steer",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}/html-report",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}/html-report",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/vibe-workspace/skills/route",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/skills/route",
+      "prefix": "/api/research/vibe-workspace"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

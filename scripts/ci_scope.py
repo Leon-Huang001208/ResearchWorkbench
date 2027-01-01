@@ -916,6 +916,8 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_fingpt_v2_m1_mcp_and_skills.py",
             "test_fingpt_v3_m2_deep_research_and_mentions.py",
             "test_mcp_harness_pit_tools.py",
+            "test_vibe_rsi600_mcp_tools.py",
+            "test_vibe_batch1_integration.py",
             "test_wave6_be_splits_fingpt_rep.py",
         ),
     ),
@@ -942,6 +944,8 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_fingpt_terminal.py",
             "test_session_search.py",
             "test_v2_lake_dq_and_readthrough.py",
+            "test_vibe_batch1_integration.py",
+            "test_vibe_rsi600_mcp_tools.py",
             "test_wave6_be_splits_fingpt_rep.py",
         ),
     ),
@@ -1208,6 +1212,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_rsi_",
             "test_rsi600_",
+            "test_vibe_live_data_bridge.py",
             "test_claw_projects.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
@@ -1227,6 +1232,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_rsi600_today_command.py",
             "test_rsi600_batch_a_integration.py",
+            "test_vibe_rsi600_mcp_tools.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
         ),
@@ -1245,6 +1251,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_rsi600_knowledge_graph.py",
             "test_rsi600_batch_a_integration.py",
+            "test_vibe_rsi600_mcp_tools.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
         ),
@@ -1254,6 +1261,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_rsi600_deep_research.py",
             "test_rsi600_batch_b_integration.py",
+            "test_vibe_live_data_bridge.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
         ),
@@ -1263,6 +1271,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_rsi600_portfolio.py",
             "test_rsi600_batch_b_integration.py",
+            "test_vibe_rsi600_mcp_tools.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
         ),
@@ -1272,6 +1281,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_rsi600_personal_exam.py",
             "test_rsi600_batch_b_integration.py",
+            "test_vibe_rsi600_mcp_tools.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
         ),
@@ -1281,6 +1291,24 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_rsi600_matrix.py",
             "test_rsi600_batch_b_integration.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+        ),
+    ),
+    (
+        "app/research_web/rsi_live_bridge/",
+        (
+            "test_vibe_live_data_bridge.py",
+            "test_vibe_batch1_integration.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+        ),
+    ),
+    (
+        "app/research_web/vibe_workspace/",
+        (
+            "test_vibe_workspace.py",
+            "test_vibe_batch1_integration.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
         ),

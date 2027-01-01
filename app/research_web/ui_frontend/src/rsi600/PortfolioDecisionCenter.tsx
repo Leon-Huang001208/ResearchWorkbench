@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Badge, Button, GlassModal, RefreshButton, StateView, StatusBanner } from '../components';
 import { ShellIcon } from '../icons';
+import type { SelectToAskAnchor, SelectToAskTarget } from '../vibe/SelectToAskPopover';
 import '../styles/rsi600-portfolio.css';
 
 export type PortfolioTabKey = 'ledger' | 'risk' | 'decisions' | 'attribution';
@@ -459,6 +460,8 @@ export function PortfolioDecisionCenter({
   fetchJson = defaultFetchJson,
 }: PortfolioDecisionCenterProps) {
   const [activeTab, setActiveTab] = useState<PortfolioTabKey>(initialTab);
+  const [s2aTarget, setS2aTarget] = useState<SelectToAskTarget | null>(null);
+  const [s2aAnchor, setS2aAnchor] = useState<SelectToAskAnchor | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -1086,6 +1089,7 @@ export function PortfolioDecisionCenter({
                           <th className="is-num">持仓市值</th>
                           <th className="is-num">浮盈亏</th>
                           <th className="is-num">组合权重</th>
+                          <th>交互</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1107,6 +1111,36 @@ export function PortfolioDecisionCenter({
                               {formatCurrency(pos.unrealized_pnl)}
                             </td>
                             <td className="is-num">{formatPlainPct(pos.weight)}</td>
+                            <td>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                data-s2a-trigger={`portfolio-row-${pos.security_id}`}
+                                onClick={(e) => {
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  setS2aAnchor({ top: rect.bottom + 6, left: Math.max(16, rect.left - 240) });
+                                  setS2aTarget({
+                                    sourceModule: 'portfolio',
+                                    selectionKind: 'table_row',
+                                    label: `${pos.name} (${pos.security_id}) 持仓分析`,
+                                    symbol: pos.security_id,
+                                    asOf: activeSnapshot.as_of,
+                                    metrics: {
+                                      持仓数量: pos.quantity,
+                                      持仓均价: formatCurrency(pos.avg_cost),
+                                      最新估值价: formatCurrency(pos.market_price),
+                                      持仓市值: formatCurrency(pos.market_value),
+                                      浮盈亏: formatCurrency(pos.unrealized_pnl),
+                                      组合权重: formatPlainPct(pos.weight),
+                                    },
+                                  });
+                                }}
+                              >
+                                <ShellIcon name="spark" />
+                                <span>划选即问</span>
+                              </Button>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -1789,8 +1823,20 @@ export function PortfolioDecisionCenter({
           </label>
         </div>
       </GlassModal>
+      {s2aTarget ? (
+        <Suspense fallback={null}>
+          <LazySelectToAskPopover
+            open={Boolean(s2aTarget)}
+            target={s2aTarget}
+            anchor={s2aAnchor}
+            onClose={() => setS2aTarget(null)}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }
+
+const LazySelectToAskPopover = lazy(() => import('../vibe/SelectToAskPopover'));
 
 export default PortfolioDecisionCenter;

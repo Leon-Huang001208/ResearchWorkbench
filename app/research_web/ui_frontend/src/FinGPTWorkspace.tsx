@@ -3,6 +3,9 @@ import { Badge, Button, GlassCard, StateView, StatusBanner, type Tone } from './
 import { ProjectTasks } from './ProjectTasks';
 import { ShellIcon } from './icons';
 import { FinGPTTerminal } from './FinGPTTerminal';
+import { subscribeSelectToAsk } from './vibe/selectToAskBus';
+
+const LazyVibeWorkspaceSplitPane = React.lazy(() => import('./vibe/VibeWorkspaceSplitPane'));
 import type {
   FinGPTApprovalItem,
   FinGPTArtifactItem,
@@ -876,6 +879,26 @@ function ConversationWorkspace(props: FinGPTWorkspaceProps) {
   const isComposingRef = useRef(false);
   const [asOfDraft, setAsOfDraft] = useState(researchAsOf);
   const [slashFilter, setSlashFilter] = useState(slashQuery);
+  const [vibeWorkspaceOpen, setVibeWorkspaceOpen] = useState<boolean>(() =>
+    Boolean(
+      typeof window !== 'undefined' &&
+        typeof window.location?.hash === 'string' &&
+        window.location.hash.includes('vibe_workspace=1'),
+    ),
+  );
+
+  useEffect(() => {
+    return subscribeSelectToAsk(
+      (detail) => {
+        if (promptRef.current) {
+          promptRef.current.value = detail.prompt;
+          promptRef.current.focus();
+        }
+        onPromptChange?.(detail.prompt);
+      },
+      { consumePending: true },
+    );
+  }, [onPromptChange]);
 
   useEffect(() => {
     setAsOfDraft(researchAsOf);
@@ -957,6 +980,17 @@ function ConversationWorkspace(props: FinGPTWorkspaceProps) {
             <Button
               type="button"
               variant="ghost"
+              size="sm"
+              aria-pressed={vibeWorkspaceOpen}
+              data-vibe-workspace-toggle="true"
+              onClick={() => setVibeWorkspaceOpen((prev) => !prev)}
+            >
+              <ShellIcon name="layers" />
+              <span>{vibeWorkspaceOpen ? '收起工作空间' : '研究工作空间'}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
               data-new=""
               onClick={onNewSession ? () => onNewSession() : undefined}
             >
@@ -965,6 +999,14 @@ function ConversationWorkspace(props: FinGPTWorkspaceProps) {
             </Button>
           </div>
         </header>
+      ) : null}
+
+      {vibeWorkspaceOpen ? (
+        <div className="fg-vibe-pane" data-vibe-workspace-pane="true">
+          <React.Suspense fallback={null}>
+            <LazyVibeWorkspaceSplitPane />
+          </React.Suspense>
+        </div>
       ) : null}
 
       {notices.map((n, idx) => (

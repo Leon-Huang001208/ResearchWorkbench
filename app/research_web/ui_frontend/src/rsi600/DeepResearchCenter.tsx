@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Button, RefreshButton, StateView, StatusBanner } from '../components';
 import { ShellIcon } from '../icons';
+import type { SelectToAskAnchor, SelectToAskTarget } from '../vibe/SelectToAskPopover';
 import '../styles/rsi600-deep-research.css';
 
 export type DeepResearchTab = 'macro' | 'industry' | 'company' | 'orders';
@@ -609,6 +610,33 @@ export function DeepResearchCenter({
   const [companyForm, setCompanyForm] = useState<CompanyModelFormState>(() =>
     createDefaultCompanyForm(defaultSymbol),
   );
+  const [s2aTarget, setS2aTarget] = useState<SelectToAskTarget | null>(null);
+  const [s2aAnchor, setS2aAnchor] = useState<SelectToAskAnchor | null>(null);
+
+  const handlePrefillCompanyFromLive = useCallback((inputs: Record<string, unknown>) => {
+    setCompanyForm((prev) => {
+      const next = { ...prev };
+      const strField = (k: string) =>
+        typeof inputs[k] === 'string' && String(inputs[k]).trim() ? String(inputs[k]).trim() : null;
+      const numField = (k: string) =>
+        typeof inputs[k] === 'number' && Number.isFinite(inputs[k] as number)
+          ? String(inputs[k])
+          : null;
+      const sym = strField('symbol');
+      if (sym) next.symbol = sym;
+      const name = strField('company_name');
+      if (name) next.company_name = name;
+      const price = numField('current_price');
+      if (price) next.current_price = price;
+      const shares = numField('diluted_shares');
+      if (shares) next.diluted_shares = shares;
+      const margin = numField('gross_margin');
+      if (margin) next.gross_margin = margin;
+      const backlog = numField('order_backlog');
+      if (backlog) next.order_backlog = backlog;
+      return next;
+    });
+  }, []);
 
   // Order reconciliation form state
   const [orderSymbol, setOrderSymbol] = useState((defaultSymbol || '300750.SZ').toUpperCase());
@@ -1332,6 +1360,14 @@ export function DeepResearchCenter({
       {/* Tab 3: 个股三表与估值反推 */}
       {!loading && activeTab === 'company' ? (
         <div className="rsi-dr-section" role="tabpanel" aria-label="个股三表与估值反推">
+          <Suspense fallback={null}>
+            <LazyLiveDataBridgeBar
+              mode="company"
+              symbol={companyForm.symbol}
+              onPrefillCompany={handlePrefillCompanyFromLive}
+              fetchJson={fetchJson}
+            />
+          </Suspense>
           <div className="rsi-dr-block">
             <div className="rsi-dr-block-head">
               <h3 className="rsi-dr-block-title">三表联动盈利预测与估值反推运行器</h3>
@@ -1457,6 +1493,33 @@ export function DeepResearchCenter({
                   <h3 className="rsi-dr-block-title">
                     {companyResult.symbol} · {companyResult.company_name} 估值区间与双买价上限
                   </h3>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-s2a-trigger="deep-research-valuation"
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setS2aAnchor({ top: rect.bottom + 6, left: rect.left });
+                      setS2aTarget({
+                        sourceModule: 'deep_research',
+                        selectionKind: 'metric_cell',
+                        label: `${companyResult.symbol} ${companyResult.company_name} 三表估值区间`,
+                        symbol: companyResult.symbol,
+                        asOf: companyResult.as_of,
+                        metrics: {
+                          现价: companyResult.current_price,
+                          基准内在价值: companyResult.dcf_valuation.per_share_range.base,
+                          最终买价上限: companyResult.dual_price_ceiling.effective_buy_ceiling,
+                          相对基准空间: `${(companyResult.dual_price_ceiling.upside_to_base_pct * 100).toFixed(1)}%`,
+                          决策门禁: companyResult.dual_price_ceiling.action_gate_label,
+                        },
+                      });
+                    }}
+                  >
+                    <ShellIcon name="spark" />
+                    <span>划选即问</span>
+                  </Button>
                   <span
                     className={`rsi-dr-tag-text ${
                       companyResult.balance_check_ok ? 'rsi-dr-tone-success' : 'rsi-dr-tone-danger'
@@ -1779,8 +1842,21 @@ export function DeepResearchCenter({
           ) : null}
         </div>
       ) : null}
+      {s2aTarget ? (
+        <Suspense fallback={null}>
+          <LazySelectToAskPopover
+            open={Boolean(s2aTarget)}
+            target={s2aTarget}
+            anchor={s2aAnchor}
+            onClose={() => setS2aTarget(null)}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }
+
+const LazyLiveDataBridgeBar = lazy(() => import('../vibe/LiveDataBridgeBar'));
+const LazySelectToAskPopover = lazy(() => import('../vibe/SelectToAskPopover'));
 
 export default DeepResearchCenter;

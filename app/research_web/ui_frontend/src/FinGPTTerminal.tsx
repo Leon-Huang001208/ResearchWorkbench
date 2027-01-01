@@ -54,6 +54,9 @@ import { TerminalArtifactsPane, TerminalHistoryPane } from './fingpt/terminal/Te
 import { TerminalComposer } from './fingpt/terminal/TerminalComposer';
 import { TerminalMessageList } from './fingpt/terminal/TerminalMessageList';
 import { TerminalModals } from './fingpt/terminal/TerminalModals';
+import { subscribeSelectToAsk } from './vibe/selectToAskBus';
+
+const LazyVibeWorkspaceSplitPane = React.lazy(() => import('./vibe/VibeWorkspaceSplitPane'));
 
 export type { FormProps, TerminalModel } from './fingpt/fingpt-types';
 
@@ -114,6 +117,13 @@ export function FinGPTTerminal(p: FormProps) {
   const [saving, setSaving] = useState('');
   const [exportError, setExportError] = useState('');
   const [promotingReport, setPromotingReport] = useState(false);
+  const [vibeWorkspaceOpen, setVibeWorkspaceOpen] = useState<boolean>(() =>
+    Boolean(
+      typeof window !== 'undefined' &&
+        typeof window.location?.hash === 'string' &&
+        window.location.hash.includes('vibe_workspace=1'),
+    ),
+  );
 
   const mainContainerRef = useRef<HTMLDivElement>(null);
   const composerAnchorRef = useRef<HTMLDivElement>(null);
@@ -140,6 +150,17 @@ export function FinGPTTerminal(p: FormProps) {
     setSelected(undefined);
     setRecord(undefined);
   }, [p.accountNamespace]);
+
+  useEffect(() => {
+    return subscribeSelectToAsk(
+      (detail) => {
+        setPlainDraft(detail.prompt);
+        syncDraftToHost(detail.prompt);
+        composerRef.current?.focus();
+      },
+      { consumePending: true },
+    );
+  }, []);
 
   const mode = researchModes.find((x) => x.value === p.researchDepth) || researchModes[0];
   const sessionLoading = Boolean((p.sessionId || t.loading) && (p.loading || t.loading));
@@ -1055,6 +1076,7 @@ export function FinGPTTerminal(p: FormProps) {
       data-layout={lifecycle.docked ? 'dock' : lifecycle.headerMode ? 'header' : lifecycle.layout}
       data-home={home}
       data-desk={deskOpen}
+      data-vibe-workspace={vibeWorkspaceOpen ? 'true' : undefined}
     >
       <aside className="fg-history" aria-label="研究任务">{history}</aside>
       <div
@@ -1101,6 +1123,20 @@ export function FinGPTTerminal(p: FormProps) {
         <div className="fg-mobile">
           <Button variant="ghost" onClick={() => setSide(true)}><ShellIcon name="sidebar" />研究记录</Button>
           <Button variant="ghost" onClick={startNew}><ShellIcon name="edit" />新建研究</Button>
+        </div>
+        <div className="fg-vibe-toggle-row">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="fg-vibe-toggle-btn"
+            aria-pressed={vibeWorkspaceOpen}
+            data-vibe-workspace-toggle="true"
+            onClick={() => setVibeWorkspaceOpen((prev) => !prev)}
+          >
+            <ShellIcon name="layers" />
+            <span>{vibeWorkspaceOpen ? '收起工作空间' : '研究工作空间'}</span>
+          </Button>
         </div>
         {p.notices
           ?.filter((n, i, a) => a.findIndex((x) => x.text === n.text) === i)
@@ -1224,6 +1260,17 @@ export function FinGPTTerminal(p: FormProps) {
       </div>
       {sharedDesk && p.referenceHost && createPortal(desk, p.referenceHost)}
       {deskOpen && <aside className="fg-desk" aria-label="研究工作台">{desk}</aside>}
+      {vibeWorkspaceOpen && (
+        <aside
+          className="fg-vibe-pane"
+          data-vibe-workspace-pane="true"
+          aria-label="持久化投研工作空间"
+        >
+          <React.Suspense fallback={null}>
+            <LazyVibeWorkspaceSplitPane />
+          </React.Suspense>
+        </aside>
+      )}
       <TerminalModals
         t={t}
         sessionId={p.sessionId}

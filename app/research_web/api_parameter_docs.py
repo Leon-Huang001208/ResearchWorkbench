@@ -129,6 +129,7 @@ DEFAULTS: dict[str, str] = {
     "query:include_revoked": "是否包含已撤销的授权或数据绑定记录（默认 false）",
     "query:index_id": "指数标识：SSE、CSI300、CHINEXT、SP500、NASDAQ 等",
     "query:issuer": "OAuth issuer",
+    "query:kind": "按持久化投研工作区类型筛选（company、thesis、strategy、portfolio）",
     "query:lifecycle": "事件生命周期：announced、occurred、ongoing 等",
     "query:limit": "返回条数上限",
     "query:node_id": "可选关联架构模块 ID，用于过滤该模块的近期只读日志",

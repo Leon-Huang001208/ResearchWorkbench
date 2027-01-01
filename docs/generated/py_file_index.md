@@ -12619,6 +12619,7 @@ Imports:
 - `local_library`
 - `os`
 - `pydantic`
+- `rsi600_tools`
 - `source_extraction`
 - `store`
 - `tenant_policy`
@@ -12632,9 +12633,77 @@ Functions:
 - `_negotiate_protocol`
 - `_extract_bearer`
 - `_local_mcp_access_allowed`
+- `_resolve_local_mcp_owner`
+  - Resolve authenticated tenant owner for RSI-600 MCP dispatch (fail-closed).
 - `_dispatch_local_tool_call`
 - `create_local_mcp_harness_router`
   - Create the controlled single-user `/mcp/harness` Streamable HTTP router for main.py.
+
+
+## `app/research_web/fingpt_harness/mcp_bridge_parts/rsi600_tools.py`
+
+Module docstring:
+> Permission-checked, tenant-isolated MCP tool registry & dispatcher for all 8 RSI-600 pillars.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `copy`
+- `datetime`
+- `logging`
+- `math`
+- `pathlib`
+- `re`
+- `research_rsi`
+- `rsi_deep_research.company_valuation`
+- `rsi_deep_research.macro_clock`
+- `rsi_knowledge`
+- `rsi_matrix`
+- `rsi_personal_exam`
+- `rsi_portfolio.decision_center`
+- `rsi_portfolio.ledger`
+- `rsi_portfolio.lookthrough_risk`
+- `rsi_strategy_studio.schema`
+- `rsi_strategy_studio.sector_rotation`
+- `rsi_today`
+- `typing`
+
+Functions:
+- `list_rsi600_mcp_tools`
+  - Return a defensive copy of all 16 RSI-600 MCP tool definitions.
+- `is_rsi600_mcp_tool`
+  - Return True if `tool_name` is a registered RSI-600 MCP tool.
+- `_validate_owner`
+- `_resolve_store_root`
+- `_require`
+- `_require_non_empty_str`
+- `_optional_str`
+- `_optional_bool`
+- `_optional_int`
+- `_optional_float`
+- `_require_float`
+- `_optional_dict`
+- `_require_list_of_dicts`
+- `_optional_list_of_dicts`
+- `_handle_handbook_check`
+- `_handle_memory_list_active`
+- `_handle_forecast_list`
+- `_handle_forecast_create`
+- `_handle_forecast_settle`
+- `_handle_deep_macro_analyze`
+- `_handle_deep_company_model`
+- `_handle_deep_orders_reconcile`
+- `_handle_knowledge_ingest`
+- `_handle_knowledge_propagate`
+- `_handle_studio_strategy_view`
+- `_handle_studio_sector_rotation`
+- `_validate_market_prices`
+- `_handle_portfolio_snapshot`
+- `_handle_portfolio_decision_memo`
+- `_handle_today_enqueue_decision`
+- `_handle_matrix_audit`
+- `dispatch_rsi600_mcp_tool`
+  - Validate permissions and arguments, then dispatch a registered RSI-600 MCP tool.
 
 
 ## `app/research_web/fingpt_harness/mcp_bridge_parts/source_extraction.py`
@@ -17617,7 +17686,7 @@ Imports:
 - `fingpt_harness.mcp_bridge`
 - `fingpt_harness.routes`
 - `frameworks.routes`
-- ... 36 more
+- ... 38 more
 
 Functions:
 - `register_routers`
@@ -28739,6 +28808,112 @@ Functions:
 - `import_obsidian_annotation_route`
 
 
+## `app/research_web/rsi_live_bridge/__init__.py`
+
+Module docstring:
+> Read-only local PIT lake & WorkDisk monthly data bridge for RSI-600 engines.
+
+Imports:
+- `__future__`
+- `pit_adapters`
+- `routes`
+
+
+## `app/research_web/rsi_live_bridge/pit_adapters.py`
+
+Module docstring:
+> 100% read-only local PIT lake & WorkDisk data adapters for RSI-600 engines.
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `datahub`
+- `datetime`
+- `inspect`
+- `json`
+- `logging`
+- `math`
+- `os`
+- `pathlib`
+- `re`
+- `rsi_strategy_studio`
+- `sqlite3`
+- `stat`
+- `typing`
+
+Functions:
+- `_utc_now_iso`
+- `_is_reparse`
+- `_store_root`
+- `_open_ro_sqlite`
+  - Open an existing local SQLite file strictly read-only without creating files.
+- `_list_tables`
+- `_require`
+- `_validate_iso_date`
+- `_validate_symbol`
+- `_validate_owner`
+- `_opt_finite_float`
+- `_first_finite_float`
+  - Return the first finite float among candidates without dropping legitimate 0.0 values.
+- `_normalize_margin_ratio`
+- `_resolve_candidate_pit_db_paths`
+  - Return ordered candidate read-only PIT lake SQLite paths and tenant-denied flag.
+- `_open_best_pit_connection`
+  - Open the first readable local PIT SQLite database strictly in read-only mode.
+- `_count_parquet_files`
+- `_probe_monthly_store`
+- `probe_live_data_sources`
+  - Probe available local PIT lake and monthly fact stores strictly read-only.
+- `_invoke_callable`
+  - Invoke an injectable callback with flexible keyword or positional support.
+- `_query_company_from_local_pit`
+  - Read real latest close price and disclosed financials from local PIT SQLite.
+- `prefill_company_valuation_from_local`
+  - Look up real local PIT close price & financials for P6 3-statement valuation.
+- `_load_sector_panels_from_local_store`
+  - Read real monthly sector panels from local PIT SQLite or monthly facts DB.
+- `_row_has_lookahead_leak`
+  - Reject any row whose disclosure timestamp lies strictly after the trade period.
+- `load_live_sector_rotation_panel`
+  - Load real monthly sector rotation panels, verify T-1 structure, and optionally backtest.
+- `_lookup_metric_from_local_pit`
+  - Strictly read-only PIT lookup for a forecast metric observed strictly after `after_date`.
+- `_is_strictly_after_creation`
+  - Enforce zero-lookahead & post-creation observation timing.
+- `scan_forecast_settlement_hints`
+  - Scan an owner's open forecasts and propose read-only settlement hints.
+
+
+## `app/research_web/rsi_live_bridge/routes.py`
+
+Module docstring:
+> FastAPI router for Read-Only Local Real Data Bridge (`/api/research/rsi-live-bridge`).
+
+Imports:
+- `__future__`
+- `fastapi`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `CompanyPrefillBody`
+- `SectorRotationLiveBody`
+  - methods: _reject_bool_number
+
+Functions:
+- `_resolve_store_and_owner`
+  - Fail-closed owner & store resolution matching `rsi_autopilot.routes`.
+- `get_live_bridge_status`
+- `post_company_prefill`
+- `post_sector_rotation_live`
+- `get_forecast_settlement_hints`
+
+
 ## `app/research_web/rsi_matrix/__init__.py`
 
 Module docstring:
@@ -32867,6 +33042,188 @@ Functions:
   - Only the explicit single-source bridge capability can execute this query.
 - `personal_valuation`
   - Validate the entire assistant response and reconstruct only approved scalar fields.
+
+
+## `app/research_web/vibe_workspace/__init__.py`
+
+Module docstring:
+> Vibe Investing Persistent Workspace, Sandboxed HTML Dashboard & On-Demand Skill Router.
+
+Imports:
+- `__future__`
+- `html_dashboard`
+- `routes`
+- `skill_router`
+- `store`
+
+
+## `app/research_web/vibe_workspace/html_dashboard.py`
+
+Module docstring:
+> LangAlpha-style sandboxed interactive HTML dashboard compiler (`/html-report`).
+
+Imports:
+- `__future__`
+- `hashlib`
+- `html`
+- `json`
+- `logging`
+- `re`
+- `typing`
+
+Functions:
+- `_safe_json_for_script`
+  - Serialize JSON safely for embedding inside `<script type='application/json'>`.
+- `_slugify`
+- `_coerce_float`
+- `_normalize_price_series`
+- `_normalize_events`
+- `_normalize_metrics`
+- `_normalize_citations`
+- `_build_svg_chart`
+  - Render a deterministic inline SVG curve with clickable event markers.
+- `generate_interactive_dashboard`
+  - Compile a deterministic, self-contained interactive HTML dashboard artifact.
+
+
+## `app/research_web/vibe_workspace/routes.py`
+
+Module docstring:
+> FastAPI router for Vibe Investing Persistent Workspace (`/api/research/vibe-workspace`).
+
+Imports:
+- `__future__`
+- `fastapi`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `WorkspaceCreateBody`
+  - methods: _no_bool_conviction
+- `WorkspacePatchBody`
+  - methods: _no_bool_conviction
+- `ArtifactCreateBody`
+- `SubagentCreateBody`
+  - methods: _no_bool_ints, _no_bool_cost
+- `SubagentUpdateBody`
+  - methods: _no_bool_ints, _no_bool_cost
+- `SubagentSteerBody`
+- `HtmlReportBody`
+- `SkillRouteBody`
+  - methods: _no_bool_max
+
+Functions:
+- `_resolve_store_and_owner`
+  - Fail-closed owner & store resolution matching `rsi_autopilot/routes.py`.
+- `_reject_bool_int`
+- `_reject_bool_num`
+- `list_vibe_workspaces`
+- `create_vibe_workspace`
+- `get_vibe_workspace`
+- `patch_vibe_workspace`
+- `create_vibe_artifact`
+- `read_vibe_artifact`
+- `create_vibe_subagent_run`
+- `patch_vibe_subagent_run`
+- `steer_vibe_subagent`
+- `generate_vibe_html_report`
+- `route_vibe_skills`
+
+
+## `app/research_web/vibe_workspace/skill_router.py`
+
+Module docstring:
+> Vibe-Trading On-Demand Skill Router.
+
+Imports:
+- `__future__`
+- `logging`
+- `re`
+- `typing`
+
+Functions:
+- `list_skill_catalog`
+  - Return a JSON-serializable snapshot of all available on-demand research skills.
+- `_score_skill`
+- `route_query_to_skills`
+  - Deterministically route a research query to only the minimal set of relevant skills.
+
+
+## `app/research_web/vibe_workspace/store.py`
+
+Module docstring:
+> Tenant-isolated SQLite WAL store & safe filesystem persistence for Vibe Workspaces.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `hashlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `stat`
+- `store`
+- `threading`
+- `typing`
+- `uuid`
+
+Functions:
+- `now_iso`
+- `require_owner`
+- `safe_owner_hash`
+- `_store_root`
+- `_store_lock`
+- `_harden_file`
+- `connect_db`
+  - Open the per-store WAL SQLite database with strict locking & transaction safety.
+- `_validate_workspace_id`
+- `_validate_conviction`
+- `_validate_kind`
+- `_validate_artifact_type`
+- `_validate_subagent_status`
+- `_normalize_string_list`
+- `_validate_relative_filename`
+  - Validate a workspace-relative artifact path and block all traversal attempts.
+- `_assert_no_symlink_components`
+  - Ensure neither base_dir nor any path component leading to target is a symlink.
+- `_resolve_workspace_dir`
+- `_resolve_safe_artifact_path`
+  - Return `(workspace_dir, resolved_target)` with strict containment & symlink checks.
+- `_decode_json_list`
+- `_decode_json_dict`
+- `_workspace_row_to_dict`
+- `_artifact_row_to_dict`
+- `_subagent_row_to_dict`
+- `_require_workspace_row`
+- `create_workspace`
+  - Create a new persistent investment workspace for `owner`.
+- `list_workspaces`
+  - List persistent workspaces owned by `owner` ordered by most recently updated.
+- `get_workspace`
+  - Load full workspace detail including persistent artifacts and parallel subagent runs.
+- `update_thesis`
+  - Update investment thesis, invalidation criteria, conviction, and linked drafts.
+- `save_artifact`
+  - Persist an artifact file safely under the tenant/workspace directory & index in SQLite.
+- `list_artifacts`
+  - List persisted artifacts belonging to a workspace.
+- `read_artifact`
+  - Read an artifact's metadata and content with symlink containment & SHA-256 verification.
+- `register_subagent_run`
+  - Register a parallel specialist subagent run card on a workspace.
+- `update_subagent_run`
+  - Update live metrics, status, or findings summary for a parallel subagent run.
+- `steer_subagent_run`
+  - Inject verbatim mid-run steering guidance into a parallel subagent run.
 
 
 ## `app/research_web/warehouse_diagnostics.py`
