@@ -4,6 +4,7 @@ import {
   Button,
   Field,
   GlassModal,
+  SegmentedControl,
   StateView,
   StatusBanner,
   Tabs,
@@ -12,36 +13,54 @@ import {
 import { ShellIcon } from '../icons';
 import { sanitizeHref } from '../workspace-utils';
 import '../styles/vibe-institute-org.css';
+import { formatRelativeTime } from './api';
 import type {
+  CreateCasePayload,
+  CreateGoalPayload,
+  CreateProjectPayload,
   CreateTaskPayload,
   InstituteAgent,
   InstituteArtifact,
   InstituteAuditLog,
+  InstituteCase,
   InstituteConnector,
   InstituteDecision,
+  InstituteGoal,
+  InstituteProject,
   InstituteRoutine,
+  InstituteRun,
   InstituteSkill,
+  InstituteSmokeStatus,
+  InstituteSystemStatus,
   InstituteTask,
   InstituteWorkspacePayload,
   SaveSkillPayload,
+  UpdateGoalPayload,
+  UpdateProjectPayload,
   UpdateTaskPayload,
 } from './types';
 
 export type InstituteOpsSection =
+  | 'status'
   | 'tasks'
+  | 'projects'
+  | 'routines'
+  | 'artifacts'
+  | 'cases'
+  | 'goals'
   | 'decisions'
   | 'skills'
   | 'connectors'
-  | 'routines'
-  | 'artifacts'
   | 'audit';
 
 export interface InstituteOpsViewsProps {
   section: InstituteOpsSection;
   data: InstituteWorkspacePayload;
   onOpenChat: (agentId: string) => void;
+  onOpenTask: (taskId: string) => void;
   onCreateTask: (payload: CreateTaskPayload) => Promise<void>;
   onUpdateTask: (taskId: string, payload: UpdateTaskPayload) => Promise<void>;
+  onRunTask: (taskId: string) => Promise<void>;
   onResolveDecision: (
     decisionId: string,
     decision: 'approve' | 'revise' | 'reject',
@@ -49,8 +68,17 @@ export interface InstituteOpsViewsProps {
   ) => Promise<void>;
   onSaveSkill: (payload: SaveSkillPayload) => Promise<void>;
   onToggleRoutine: (routineId: string, enabled: boolean) => Promise<void>;
+  onCreateProject: (payload: CreateProjectPayload) => Promise<void>;
+  onUpdateProject: (projectId: string, payload: UpdateProjectPayload) => Promise<void>;
+  onCreateGoal: (payload: CreateGoalPayload) => Promise<void>;
+  onUpdateGoal: (goalId: string, payload: UpdateGoalPayload) => Promise<void>;
+  onCreateCase: (payload: CreateCasePayload) => Promise<void>;
+  onRunSmoke: () => Promise<void>;
+  smokeRunning?: boolean;
   busy?: boolean;
 }
+
+const SKILL_TONES = ['accent', 'ocean', 'grove', 'iris', 'ember', 'rose'] as const;
 
 function formatTimestamp(raw?: string | null): string {
   if (!raw) return '--';
@@ -58,6 +86,24 @@ function formatTimestamp(raw?: string | null): string {
   if (!str) return '--';
   const normalized = str.replace('T', ' ').replace(/\.\d+Z?$/, '').replace(/Z$/, '');
   return normalized.length > 16 ? normalized.slice(0, 16) : normalized;
+}
+
+function formatDurationMs(ms?: number | null): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '--';
+  if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`;
+  return `${Math.round(ms)}ms`;
+}
+
+function formatEngineLabel(mode?: string | null): string {
+  const m = String(mode || '').toLowerCase();
+  if (m === 'llm' || m.includes('openai') || m.includes('cloud')) return 'LLM';
+  return '本机 PIT';
+}
+
+function getInitialChar(name?: string | null): string {
+  const s = String(name || '').trim();
+  if (!s) return 'S';
+  return s.slice(0, 1).toUpperCase();
 }
 
 function normalizeEvidenceMetrics(raw: unknown): Array<{ label: string; value: string }> {
@@ -126,11 +172,67 @@ function getTaskStatusMeta(status: string): {
   return { label: '待办', tone: 'warning', icon: 'clock' };
 }
 
-function getPriorityMeta(priority: string): { label: string; tone: 'danger' | 'warning' | 'neutral' } {
+function getPriorityMeta(priority: string): {
+  label: string;
+  tone: 'danger' | 'warning' | 'neutral';
+} {
   const p = String(priority || '').toLowerCase();
   if (p === 'high' || p === 'urgent') return { label: '高', tone: 'danger' };
   if (p === 'medium' || p === 'normal') return { label: '中', tone: 'warning' };
   return { label: '低', tone: 'neutral' };
+}
+
+function getProjectStatusMeta(status?: string | null): {
+  label: string;
+  tone: 'success' | 'info' | 'warning' | 'neutral';
+} {
+  const s = String(status || '').toLowerCase();
+  if (s === 'completed' || s === 'done') return { label: '已完成', tone: 'success' };
+  if (s === 'paused' || s === 'planned') return { label: '已暂停', tone: 'warning' };
+  return { label: '进行中', tone: 'info' };
+}
+
+function getGoalStatusMeta(status?: string | null): {
+  label: string;
+  tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral';
+} {
+  const s = String(status || '').toLowerCase();
+  if (s === 'achieved' || s === 'done') return { label: '已达成', tone: 'success' };
+  if (s === 'at_risk') return { label: '存在风险', tone: 'danger' };
+  if (s === 'paused') return { label: '已暂停', tone: 'warning' };
+  return { label: '正常推进', tone: 'info' };
+}
+
+function getCaseVerdictMeta(verdict?: string | null): {
+  label: string;
+  tone: 'success' | 'danger' | 'warning' | 'neutral';
+} {
+  const v = String(verdict || '').toLowerCase();
+  if (v === 'validated' || v.includes('验证') || v.includes('有效')) {
+    return { label: '已验证', tone: 'success' };
+  }
+  if (v === 'rejected' || v.includes('淘汰') || v.includes('否决')) {
+    return { label: '已淘汰', tone: 'danger' };
+  }
+  return { label: '观察中', tone: 'warning' };
+}
+
+function getSmokeCheckMeta(status?: string | null): {
+  label: string;
+  tone: 'success' | 'warning' | 'danger' | 'neutral';
+  icon: string;
+} {
+  const s = String(status || '').toLowerCase();
+  if (s === 'passed' || s === 'ok' || s === 'ready' || s === 'succeeded') {
+    return { label: '通过', tone: 'success', icon: 'checkCircle' };
+  }
+  if (s === 'degraded' || s === 'warning' || s === 'pending') {
+    return { label: '降级 / 待配置', tone: 'warning', icon: 'warning' };
+  }
+  if (s === 'failed' || s === 'error') {
+    return { label: '失败', tone: 'danger', icon: 'errorCircle' };
+  }
+  return { label: '未运行', tone: 'neutral', icon: 'clock' };
 }
 
 function getConnectorMeta(conn: InstituteConnector): {
@@ -198,6 +300,7 @@ function getAuditIcon(action: string): string {
   if (a.includes('task')) return 'listChecks';
   if (a.includes('routine')) return 'calendarClock';
   if (a.includes('message') || a.includes('chat')) return 'chat';
+  if (a.includes('smoke')) return 'flask';
   return 'history';
 }
 
@@ -208,7 +311,269 @@ function bumpNextVersion(version?: string): string {
   return `v${match[1]}.${Number(match[2]) + 1}`;
 }
 
-/* ── 1. Decisions Sub-view ─────────────────────────────────────────────────── */
+function isWithinTimeWindow(iso: string | null | undefined, windowKey: 'all' | 'today' | '7d' | 'month'): boolean {
+  if (windowKey === 'all') return true;
+  const ts = Date.parse(String(iso || ''));
+  if (!Number.isFinite(ts)) return false;
+  const diffMs = Date.now() - ts;
+  if (windowKey === 'today') return diffMs <= 24 * 3600 * 1000;
+  if (windowKey === '7d') return diffMs <= 7 * 24 * 3600 * 1000;
+  return diffMs <= 31 * 24 * 3600 * 1000;
+}
+
+/* ── 1. Status & Integration Smoke Sub-view ────────────────────────────────── */
+
+function StatusView({
+  smokeStatus,
+  systemStatus,
+  recentRuns,
+  onOpenChat,
+  onOpenTask,
+  onRunSmoke,
+  smokeRunning,
+  busy,
+}: {
+  smokeStatus?: InstituteSmokeStatus;
+  systemStatus?: InstituteSystemStatus;
+  recentRuns: InstituteRun[];
+  onOpenChat: (agentId: string) => void;
+  onOpenTask: (taskId: string) => void;
+  onRunSmoke: () => Promise<void>;
+  smokeRunning?: boolean;
+  busy?: boolean;
+}) {
+  const checks = useMemo(() => {
+    if (Array.isArray(smokeStatus?.checks) && smokeStatus.checks.length > 0) {
+      return smokeStatus.checks;
+    }
+    return [
+      { id: 'workdisk', name: 'WorkDisk Bronze 数据湖', status: 'idle', detail: '等待运行自检验证表可读性', duration_ms: 0 },
+      { id: 'pilot', name: 'Pilot A/B 实证引擎', status: 'idle', detail: '等待核验锁仓与防未来函数基线', duration_ms: 0 },
+      { id: 'f5', name: 'F5 0-Token 标注引擎', status: 'idle', detail: '等待核验 K 线结构标注服务', duration_ms: 0 },
+      { id: 'runtime', name: 'RWB 模型运行时', status: 'idle', detail: '等待核验本机与云端 Profile 配置', duration_ms: 0 },
+    ];
+  }, [smokeStatus]);
+
+  const smokeMeta = getSmokeCheckMeta(smokeStatus?.status);
+
+  return (
+    <section className="inst-ops-view" aria-label="运行状态与集成自检">
+      <header className="inst-ops-header">
+        <div className="inst-ops-header-copy">
+          <h2 className="inst-ops-title">运行状态 Status</h2>
+          <p className="inst-ops-subtitle">
+            实时巡检 WorkDisk 数据湖、Pilot A/B 实证、F5 标注与 RWB 模型运行时，并追踪全所执行流水。
+          </p>
+        </div>
+        <div className="inst-ops-header-actions">
+          <Button
+            variant="primary"
+            size="sm"
+            pending={smokeRunning}
+            disabled={busy}
+            data-testid="inst-run-smoke-btn"
+            onClick={() => void onRunSmoke()}
+          >
+            <ShellIcon name="flask" className="inst-ops-icon" />
+            <span>运行集成自检 (Integration Smoke)</span>
+          </Button>
+        </div>
+      </header>
+
+      {/* 4 System Health Strip Cards */}
+      <div className="inst-ops-status-kpis">
+        <article className="inst-ops-status-kpi-card">
+          <div className="inst-ops-status-kpi-head">
+            <span>实盘交易锁</span>
+            <ShellIcon name="shield" className="inst-ops-icon" />
+          </div>
+          <div className="inst-ops-status-kpi-val">
+            {(systemStatus?.live_execution_enabled ?? 0) === 0 ? '已锁定 (只读)' : '已开启'}
+          </div>
+          <div className="inst-ops-status-kpi-sub">
+            live_execution_enabled = {systemStatus?.live_execution_enabled ?? 0}
+          </div>
+        </article>
+
+        <article className="inst-ops-status-kpi-card">
+          <div className="inst-ops-status-kpi-head">
+            <span>模型运行时</span>
+            <ShellIcon name="cpu" className="inst-ops-icon" />
+          </div>
+          <div className="inst-ops-status-kpi-val" data-tooltip={systemStatus?.llm_model_label || '本机 PIT'}>
+            {systemStatus?.llm_model_label || '本机 PIT 引擎'}
+          </div>
+          <div className="inst-ops-status-kpi-sub">
+            模式：{formatEngineLabel(systemStatus?.llm_runtime_mode)}
+          </div>
+        </article>
+
+        <article className="inst-ops-status-kpi-card">
+          <div className="inst-ops-status-kpi-head">
+            <span>WorkDisk 数据湖</span>
+            <ShellIcon name="database" className="inst-ops-icon" />
+          </div>
+          <div className="inst-ops-status-kpi-val">
+            {systemStatus?.workdisk_ready ? '已就绪' : '待挂载'}
+          </div>
+          <div className="inst-ops-status-kpi-sub inst-ops-num">
+            {systemStatus?.workdisk_table_count ?? 0} 张数据表
+          </div>
+        </article>
+
+        <article className="inst-ops-status-kpi-card">
+          <div className="inst-ops-status-kpi-head">
+            <span>24h 执行概况</span>
+            <ShellIcon name="activity" className="inst-ops-icon" />
+          </div>
+          <div className="inst-ops-status-kpi-val inst-ops-num">
+            {systemStatus?.runs_24h ?? recentRuns.length} 次
+          </div>
+          <div className="inst-ops-status-kpi-sub inst-ops-num">
+            均值 {formatDurationMs(systemStatus?.avg_run_ms)} · {systemStatus?.agent_active_count ?? 0} 位活跃
+          </div>
+        </article>
+      </div>
+
+      {/* 4 Integration Smoke Cards */}
+      <div className="inst-ops-section-block">
+        <div className="inst-ops-section-head">
+          <div className="inst-ops-section-title-wrap">
+            <h3 className="inst-ops-section-title">引擎集成自检 (4 项实检)</h3>
+            <span className="inst-org-status-chip" data-tone={smokeMeta.tone}>
+              <ShellIcon name={smokeMeta.icon} className="inst-org-status-icon" />
+              <span>
+                {smokeStatus?.ran_at
+                  ? `${smokeStatus.passed_count}/${smokeStatus.total_count} 通过 · ${formatDurationMs(smokeStatus.duration_ms)}`
+                  : '尚未运行'}
+              </span>
+            </span>
+          </div>
+          <span className="inst-ops-audit-time">
+            {smokeStatus?.ran_at ? `上次自检 ${formatRelativeTime(smokeStatus.ran_at)}` : '--'}
+          </span>
+        </div>
+
+        <div className="inst-ops-smoke-grid">
+          {checks.map((ck) => {
+            const cm = getSmokeCheckMeta(ck.status);
+            return (
+              <article key={ck.id} className="inst-ops-smoke-card">
+                <div className="inst-ops-smoke-head">
+                  <span className="inst-ops-smoke-name">{ck.name}</span>
+                  <span className="inst-org-status-chip" data-tone={cm.tone}>
+                    <ShellIcon name={cm.icon} className="inst-org-status-icon" />
+                    <span>{cm.label}</span>
+                  </span>
+                </div>
+                <p className="inst-ops-smoke-detail">{ck.detail}</p>
+                <div className="inst-ops-smoke-foot inst-ops-num">
+                  耗时 {ck.duration_ms > 0 ? formatDurationMs(ck.duration_ms) : '--'}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Recent Runs Live Stream Table */}
+      <div className="inst-ops-section-block">
+        <div className="inst-ops-section-head">
+          <h3 className="inst-ops-section-title">近期全所运行流水 Runs ({recentRuns.length})</h3>
+        </div>
+
+        {recentRuns.length === 0 ? (
+          <StateView
+            variant="empty"
+            title="尚无执行流水"
+            icon={<ShellIcon name="activity" className="ui-icon" />}
+          >
+            运行集成自检、在工单中点击“立即执行”或与研究员对话后，将在此实时记录。
+          </StateView>
+        ) : (
+          <div className="inst-ops-table-scroll">
+            <table className="inst-ops-table">
+              <thead>
+                <tr>
+                  <th>研究员</th>
+                  <th>关联工单</th>
+                  <th>触发来源</th>
+                  <th>引擎与模型</th>
+                  <th>状态</th>
+                  <th className="is-num">耗时</th>
+                  <th>产出摘要</th>
+                  <th className="is-num">时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recentRuns.map((run) => {
+                  const rm = getSmokeCheckMeta(run.status);
+                  return (
+                    <tr key={run.id}>
+                      <td>
+                        <button
+                          type="button"
+                          className="inst-ops-agent-link"
+                          onClick={() => onOpenChat(run.agent_id)}
+                        >
+                          <ShellIcon name="chat" className="inst-ops-icon" />
+                          <span>{run.agent_name || run.agent_id}</span>
+                        </button>
+                      </td>
+                      <td>
+                        {run.task_id ? (
+                          <button
+                            type="button"
+                            className="inst-org-inline-link inst-ops-code"
+                            onClick={() => onOpenTask(run.task_id!)}
+                          >
+                            {run.task_code || run.task_id}
+                          </button>
+                        ) : (
+                          <span className="inst-ops-code">--</span>
+                        )}
+                      </td>
+                      <td>
+                        <Badge tone="neutral" size="sm">
+                          {run.trigger || 'task'}
+                        </Badge>
+                      </td>
+                      <td>
+                        <div className="inst-ops-cell-primary">
+                          <span className="inst-ops-cell-title">
+                            {formatEngineLabel(run.engine_mode)}
+                          </span>
+                          <span className="inst-ops-cell-sub" data-tooltip={run.model_label}>
+                            {run.model_label || '--'}
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <span className="inst-org-status-chip" data-tone={rm.tone}>
+                          <ShellIcon name={rm.icon} className="inst-org-status-icon" />
+                          <span>{rm.label}</span>
+                        </span>
+                      </td>
+                      <td className="is-num">{formatDurationMs(run.duration_ms)}</td>
+                      <td>
+                        <span className="inst-ops-cell-sub" data-tooltip={run.summary}>
+                          {run.summary || '--'}
+                        </span>
+                      </td>
+                      <td className="is-num">{formatRelativeTime(run.finished_at || run.started_at)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/* ── 2. Decisions Queue Sub-view (1:1 Paperclip Queue Layout) ──────────────── */
 
 function DecisionsView({
   decisions,
@@ -221,35 +586,31 @@ function DecisionsView({
   onResolveDecision: InstituteOpsViewsProps['onResolveDecision'];
   busy?: boolean;
 }) {
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'revised' | 'rejected'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'resolved'>('pending');
+  const [timeFilter, setTimeFilter] = useState<'all' | 'today' | '7d' | 'month'>('all');
+  const [autoSeedOn, setAutoSeedOn] = useState(true);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
 
   const counts = useMemo(() => {
     let pending = 0;
-    let approved = 0;
-    let revised = 0;
-    let rejected = 0;
+    let resolved = 0;
     for (const d of decisions) {
-      const m = getDecisionStatusMeta(d.status);
-      if (m.isPending) pending += 1;
-      else if (m.tone === 'success') approved += 1;
-      else if (m.tone === 'info') revised += 1;
-      else if (m.tone === 'danger') rejected += 1;
+      if (getDecisionStatusMeta(d.status).isPending) pending += 1;
+      else resolved += 1;
     }
-    return { all: decisions.length, pending, approved, revised, rejected };
+    return { all: decisions.length, pending, resolved };
   }, [decisions]);
 
   const filtered = useMemo(() => {
-    if (statusFilter === 'all') return decisions;
     return decisions.filter((d) => {
       const m = getDecisionStatusMeta(d.status);
-      if (statusFilter === 'pending') return m.isPending;
-      if (statusFilter === 'approved') return m.tone === 'success';
-      if (statusFilter === 'revised') return m.tone === 'info';
-      return m.tone === 'danger';
+      if (statusFilter === 'pending' && !m.isPending) return false;
+      if (statusFilter === 'resolved' && m.isPending) return false;
+      if (!isWithinTimeWindow(d.created_at, timeFilter)) return false;
+      return true;
     });
-  }, [decisions, statusFilter]);
+  }, [decisions, statusFilter, timeFilter]);
 
   const handleAction = async (decisionId: string, action: 'approve' | 'revise' | 'reject') => {
     setSubmittingKey(`${decisionId}:${action}`);
@@ -262,14 +623,19 @@ function DecisionsView({
     }
   };
 
+  const activeCrumb =
+    statusFilter === 'pending' ? '待拍板' : statusFilter === 'resolved' ? '已处理' : '全部议案';
+
   return (
-    <section className="inst-ops-view" aria-label="待拍板决策">
+    <section className="inst-ops-view" aria-label="决策队列">
       <header className="inst-ops-header">
         <div className="inst-ops-header-copy">
+          <div className="inst-ops-crumb-row">
+            <span className="inst-ops-crumb-muted">决策队列</span>
+            <ShellIcon name="chevronRight" className="inst-org-status-icon" />
+            <span className="inst-ops-crumb-active">{activeCrumb}</span>
+          </div>
           <h2 className="inst-ops-title">待拍板决策</h2>
-          <p className="inst-ops-subtitle">
-            审阅投研团队与买方红队提交的关键策略、锁仓与因子升级议案，审批记录实时写入审计流水。
-          </p>
         </div>
         <div className="inst-ops-header-actions">
           <Badge tone={counts.pending > 0 ? 'warning' : 'success'}>
@@ -278,37 +644,99 @@ function DecisionsView({
         </div>
       </header>
 
-      <div className="inst-ops-filter-bar">
-        <Tabs
-          label="决策状态筛选"
-          gliding
-          value={statusFilter}
-          onChange={(v) => setStatusFilter(v as typeof statusFilter)}
-          items={[
-            { value: 'all', label: '全部', badge: counts.all },
-            { value: 'pending', label: '待拍板', badge: counts.pending },
-            { value: 'approved', label: '已批准', badge: counts.approved },
-            { value: 'revised', label: '退回补证', badge: counts.revised },
-            { value: 'rejected', label: '已拒绝', badge: counts.rejected },
-          ]}
-        />
+      {/* Dual-row compact filter chips */}
+      <div className="inst-ops-chip-bars">
+        <div className="inst-ops-chip-row" role="group" aria-label="按处理状态筛选">
+          {(
+            [
+              { id: 'all', label: `全部 ${counts.all}` },
+              { id: 'pending', label: `待拍板 ${counts.pending}` },
+              { id: 'resolved', label: `已处理 ${counts.resolved}` },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`inst-ops-filter-chip${statusFilter === item.id ? ' is-active' : ''}`}
+              aria-pressed={statusFilter === item.id}
+              onClick={() => setStatusFilter(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="inst-ops-chip-row" role="group" aria-label="按时间窗口筛选">
+          {(
+            [
+              { id: 'all', label: '全部时间' },
+              { id: 'today', label: '今天' },
+              { id: '7d', label: '近 7 天' },
+              { id: 'month', label: '本月' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`inst-ops-filter-chip${timeFilter === item.id ? ' is-active' : ''}`}
+              aria-pressed={timeFilter === item.id}
+              onClick={() => setTimeFilter(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Auto-seeding rule card */}
+      <div className="inst-ops-autoseed-card">
+        <div className="inst-ops-autoseed-left">
+          <span className="inst-ops-autoseed-icon" aria-hidden="true">
+            <ShellIcon name="spark" className="inst-ops-icon" />
+          </span>
+          <div className="inst-ops-autoseed-copy">
+            <div className="inst-ops-autoseed-title">
+              {autoSeedOn
+                ? '自动入队规则已开启（Auto-seeding is on）'
+                : '自动入队规则已暂停（Auto-seeding is off）'}
+            </div>
+            <p className="inst-ops-autoseed-sub">
+              Pilot 候选策略晋升、锁仓参数变更与买方红队反证触发时，将自动生成实证议案进入待拍板队列。
+            </p>
+          </div>
+        </div>
+        <div className="inst-ops-autoseed-right">
+          <ToggleSwitch
+            label=""
+            aria-label="切换自动入队规则"
+            checked={autoSeedOn}
+            onChange={(e) => setAutoSeedOn(e.currentTarget.checked)}
+          />
+        </div>
       </div>
 
       {filtered.length === 0 ? (
-        <StateView
-          variant="empty"
-          title="当前筛选下暂无决策议案"
-          icon={<ShellIcon name="checkCircle" className="ui-icon" />}
-          action={
-            statusFilter !== 'all' ? (
-              <Button variant="secondary" size="sm" onClick={() => setStatusFilter('all')}>
-                查看全部
-              </Button>
-            ) : undefined
-          }
-        >
-          当研究员提交回测实证或红队风控议案时，会在此呈现量化证据供你拍板。
-        </StateView>
+        <div className="inst-ops-dashed-empty">
+          <ShellIcon name="checkCircle" className="inst-ops-empty-icon" />
+          <div className="inst-ops-empty-title">当前队列暂无待处理议案</div>
+          <p className="inst-ops-empty-sub">
+            {statusFilter === 'pending'
+              ? '所有待拍板决策均已处理完毕，可切换查看「已处理」记录。'
+              : '调整状态或时间筛选以查看历史决策记录。'}
+          </p>
+          {statusFilter !== 'all' || timeFilter !== 'all' ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setStatusFilter('all');
+                setTimeFilter('all');
+              }}
+            >
+              查看全部议案
+            </Button>
+          ) : null}
+        </div>
       ) : (
         <div className="inst-ops-decision-list">
           {filtered.map((item) => {
@@ -426,37 +854,55 @@ function DecisionsView({
   );
 }
 
-/* ── 2. Tasks Sub-view ─────────────────────────────────────────────────────── */
+/* ── 3. Tasks Sub-view (List + Kanban + Inline Run + TaskDetailModal) ──────── */
 
 function TasksView({
   tasks,
   agents,
+  projects,
+  goals,
   onOpenChat,
+  onOpenTask,
   onCreateTask,
   onUpdateTask,
+  onRunTask,
   busy,
 }: {
   tasks: InstituteTask[];
   agents: InstituteAgent[];
+  projects: InstituteProject[];
+  goals: InstituteGoal[];
   onOpenChat: (agentId: string) => void;
+  onOpenTask: (taskId: string) => void;
   onCreateTask: InstituteOpsViewsProps['onCreateTask'];
   onUpdateTask: InstituteOpsViewsProps['onUpdateTask'];
+  onRunTask: InstituteOpsViewsProps['onRunTask'];
   busy?: boolean;
 }) {
+  const [displayMode, setDisplayMode] = useState<'list' | 'kanban'>('list');
   const [statusFilter, setStatusFilter] = useState<'all' | 'in_progress' | 'open' | 'done' | 'blocked'>('all');
   const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
+  const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
 
   // Create task modal state
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [agentId, setAgentId] = useState(agents[0]?.id || '');
   const [priority, setPriority] = useState<'high' | 'medium' | 'low'>('medium');
+  const [projectId, setProjectId] = useState('');
+  const [goalId, setGoalId] = useState('');
   const [symbol, setSymbol] = useState('');
   const [drillHref, setDrillHref] = useState('');
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const projectById = useMemo(() => {
+    const map = new Map<string, InstituteProject>();
+    projects.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [projects]);
 
   const counts = useMemo(() => {
     const c = { all: tasks.length, in_progress: 0, open: 0, done: 0, blocked: 0 };
@@ -472,7 +918,9 @@ function TasksView({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return tasks.filter((t) => {
-      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+      if (displayMode === 'list' && statusFilter !== 'all' && t.status !== statusFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         String(t.code || '').toLowerCase().includes(q) ||
@@ -481,7 +929,23 @@ function TasksView({
         String(t.symbol || '').toLowerCase().includes(q)
       );
     });
-  }, [tasks, statusFilter, query]);
+  }, [tasks, statusFilter, query, displayMode]);
+
+  const kanbanColumns = useMemo(
+    () =>
+      (
+        [
+          { key: 'open', label: '待办', icon: 'clock', tone: 'warning' },
+          { key: 'in_progress', label: '进行中', icon: 'activity', tone: 'info' },
+          { key: 'blocked', label: '阻塞', icon: 'warning', tone: 'danger' },
+          { key: 'done', label: '已完成', icon: 'checkCircle', tone: 'success' },
+        ] as const
+      ).map((col) => ({
+        ...col,
+        items: filtered.filter((t) => t.status === col.key),
+      })),
+    [filtered],
+  );
 
   const handleStatusChange = async (
     taskId: string,
@@ -492,6 +956,16 @@ function TasksView({
       await onUpdateTask(taskId, { status: nextStatus });
     } finally {
       setUpdatingTaskId(null);
+    }
+  };
+
+  const handleInlineRun = async (taskId: string) => {
+    if (runningTaskId) return;
+    setRunningTaskId(taskId);
+    try {
+      await onRunTask(taskId);
+    } finally {
+      setRunningTaskId(null);
     }
   };
 
@@ -514,11 +988,15 @@ function TasksView({
         description: description.trim() || undefined,
         agent_id: targetAgent,
         priority,
+        project_id: projectId || undefined,
+        goal_id: goalId || undefined,
         symbol: symbol.trim() || undefined,
         drill_href: drillHref.trim() || undefined,
       });
       setTitle('');
       setDescription('');
+      setProjectId('');
+      setGoalId('');
       setSymbol('');
       setDrillHref('');
       setPriority('medium');
@@ -534,12 +1012,23 @@ function TasksView({
     <section className="inst-ops-view" aria-label="研究所任务工单">
       <header className="inst-ops-header">
         <div className="inst-ops-header-copy">
-          <h2 className="inst-ops-title">任务工单</h2>
+          <h2 className="inst-ops-title">任务工单 Tasks</h2>
           <p className="inst-ops-subtitle">
-            追踪各组研究员的专题派单、回测验真与跟踪工单，支持行内切状态与一键穿透标的。
+            点击任意工单进入完整详情与评论流，或直接行内派发研究员执行。
           </p>
         </div>
         <div className="inst-ops-header-actions">
+          <SegmentedControl
+            label="任务视图切换"
+            hideLegend
+            size="sm"
+            value={displayMode}
+            onChange={(val) => setDisplayMode(val as 'list' | 'kanban')}
+            options={[
+              { value: 'list', label: '列表' },
+              { value: 'kanban', label: '看板' },
+            ]}
+          />
           <Button
             variant="primary"
             size="sm"
@@ -557,19 +1046,25 @@ function TasksView({
       </header>
 
       <div className="inst-ops-filter-bar">
-        <Tabs
-          label="按工单状态筛选"
-          gliding
-          value={statusFilter}
-          onChange={(v) => setStatusFilter(v as typeof statusFilter)}
-          items={[
-            { value: 'all', label: '全部', badge: counts.all },
-            { value: 'in_progress', label: '进行中', badge: counts.in_progress },
-            { value: 'open', label: '待办', badge: counts.open },
-            { value: 'done', label: '已完成', badge: counts.done },
-            { value: 'blocked', label: '阻塞', badge: counts.blocked },
-          ]}
-        />
+        {displayMode === 'list' ? (
+          <Tabs
+            label="按工单状态筛选"
+            gliding
+            value={statusFilter}
+            onChange={(v) => setStatusFilter(v as typeof statusFilter)}
+            items={[
+              { value: 'all', label: '全部', badge: counts.all },
+              { value: 'in_progress', label: '进行中', badge: counts.in_progress },
+              { value: 'open', label: '待办', badge: counts.open },
+              { value: 'done', label: '已完成', badge: counts.done },
+              { value: 'blocked', label: '阻塞', badge: counts.blocked },
+            ]}
+          />
+        ) : (
+          <span className="inst-ops-code">
+            共 {filtered.length} 张工单 · 看板按状态自动分列
+          </span>
+        )}
         <div className="inst-ops-search-wrap">
           <input
             type="search"
@@ -601,6 +1096,78 @@ function TasksView({
         >
           可重置搜索条件，或点击右上角“新建任务”向研究员派发新工单。
         </StateView>
+      ) : displayMode === 'kanban' ? (
+        <div className="inst-ops-kanban" role="region" aria-label="工单看板">
+          {kanbanColumns.map((col) => (
+            <div key={col.key} className="inst-ops-kanban-col">
+              <div className="inst-ops-kanban-col-head">
+                <span className="inst-org-status-chip" data-tone={col.tone}>
+                  <ShellIcon name={col.icon} className="inst-org-status-icon" />
+                  <span>{col.label}</span>
+                </span>
+                <span className="inst-ops-kanban-count">{col.items.length}</span>
+              </div>
+
+              <div className="inst-ops-kanban-cards">
+                {col.items.map((task) => {
+                  const pri = getPriorityMeta(task.priority);
+                  const proj = task.project_id ? projectById.get(task.project_id) : null;
+                  const isRunning = runningTaskId === task.id;
+                  return (
+                    <article
+                      key={task.id}
+                      className="inst-ops-kanban-card"
+                      data-task-id={task.id}
+                      onClick={() => onOpenTask(task.id)}
+                    >
+                      <div className="inst-ops-kanban-card-top">
+                        <span className="inst-ops-code">{task.code}</span>
+                        <Badge tone={pri.tone} size="sm">
+                          {pri.label}
+                        </Badge>
+                      </div>
+                      <h4 className="inst-ops-kanban-card-title" data-tooltip={task.title}>
+                        {task.title}
+                      </h4>
+                      {proj || task.symbol ? (
+                        <div className="inst-ops-kanban-tags">
+                          {proj ? <span className="inst-ops-kanban-tag">{proj.name}</span> : null}
+                          {task.symbol ? <span className="inst-ops-code">{task.symbol}</span> : null}
+                        </div>
+                      ) : null}
+                      <div
+                        className="inst-ops-kanban-card-foot"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          className="inst-ops-agent-link"
+                          onClick={() => onOpenChat(task.agent_id)}
+                        >
+                          <span>{task.agent_name || task.agent_id}</span>
+                        </button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          pending={isRunning}
+                          disabled={busy || Boolean(runningTaskId)}
+                          data-tooltip="立即派发负责人执行"
+                          onClick={() => void handleInlineRun(task.id)}
+                        >
+                          <ShellIcon name="play" className="inst-ops-icon" />
+                          <span>Run</span>
+                        </Button>
+                      </div>
+                    </article>
+                  );
+                })}
+                {col.items.length === 0 ? (
+                  <div className="inst-ops-kanban-empty">暂无工单</div>
+                ) : null}
+              </div>
+            </div>
+          ))}
+        </div>
       ) : (
         <div className="inst-ops-table-scroll">
           <table className="inst-ops-table">
@@ -612,7 +1179,7 @@ function TasksView({
                 <th>优先级</th>
                 <th>状态</th>
                 <th>标的 / 穿透</th>
-                <th className="is-num">更新时间</th>
+                <th className="is-num">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -620,8 +1187,15 @@ function TasksView({
                 const pri = getPriorityMeta(task.priority);
                 const statusMeta = getTaskStatusMeta(task.status);
                 const safeHref = sanitizeHref(task.drill_href);
+                const proj = task.project_id ? projectById.get(task.project_id) : null;
+                const isRunning = runningTaskId === task.id;
                 return (
-                  <tr key={task.id}>
+                  <tr
+                    key={task.id}
+                    className="inst-ops-clickable-row"
+                    data-task-id={task.id}
+                    onClick={() => onOpenTask(task.id)}
+                  >
                     <td>
                       <span className="inst-ops-code">{task.code}</span>
                     </td>
@@ -630,14 +1204,13 @@ function TasksView({
                         <span className="inst-ops-cell-title" data-tooltip={task.title}>
                           {task.title}
                         </span>
-                        {task.description ? (
-                          <span className="inst-ops-cell-sub" data-tooltip={task.description}>
-                            {task.description}
-                          </span>
-                        ) : null}
+                        <span className="inst-ops-cell-sub" data-tooltip={task.description || proj?.name}>
+                          {proj ? `${proj.name} · ` : ''}
+                          {task.description || formatRelativeTime(task.updated_at)}
+                        </span>
                       </div>
                     </td>
-                    <td>
+                    <td onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
                         className="inst-ops-agent-link"
@@ -653,7 +1226,7 @@ function TasksView({
                         {pri.label}
                       </Badge>
                     </td>
-                    <td>
+                    <td onClick={(e) => e.stopPropagation()}>
                       <div className="inst-org-node-meta-row">
                         <ShellIcon name={statusMeta.icon} className="inst-org-status-icon" />
                         <select
@@ -681,7 +1254,7 @@ function TasksView({
                         </select>
                       </div>
                     </td>
-                    <td>
+                    <td onClick={(e) => e.stopPropagation()}>
                       {safeHref ? (
                         <a className="inst-ops-link" href={safeHref}>
                           <ShellIcon name="externalLink" className="inst-ops-icon" />
@@ -693,7 +1266,28 @@ function TasksView({
                         <span className="inst-ops-code">--</span>
                       )}
                     </td>
-                    <td className="is-num">{formatTimestamp(task.updated_at)}</td>
+                    <td className="is-num" onClick={(e) => e.stopPropagation()}>
+                      <div className="inst-ops-row-actions">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          pending={isRunning}
+                          disabled={busy || Boolean(runningTaskId)}
+                          data-tooltip="派发负责人立即执行"
+                          onClick={() => void handleInlineRun(task.id)}
+                        >
+                          <ShellIcon name="play" className="inst-ops-icon" />
+                          <span>Run</span>
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => onOpenTask(task.id)}
+                        >
+                          <span>详情</span>
+                        </Button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })}
@@ -735,7 +1329,12 @@ function TasksView({
           }}
         >
           <div className="inst-org-form-grid">
-            <Field label="任务标题" required error={formError && !title.trim() ? formError : undefined} className="inst-org-form-full">
+            <Field
+              label="任务标题"
+              required
+              error={formError && !title.trim() ? formError : undefined}
+              className="inst-org-form-full"
+            >
               {(attrs) => (
                 <input
                   {...attrs}
@@ -774,6 +1373,40 @@ function TasksView({
                   <option value="high">高</option>
                   <option value="medium">中</option>
                   <option value="low">低</option>
+                </select>
+              )}
+            </Field>
+            <Field label="关联项目（可选）">
+              {(attrs) => (
+                <select
+                  {...attrs}
+                  className="inst-org-select"
+                  value={projectId}
+                  onChange={(e) => setProjectId(e.currentTarget.value)}
+                >
+                  <option value="">不关联项目</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="关联目标（可选）">
+              {(attrs) => (
+                <select
+                  {...attrs}
+                  className="inst-org-select"
+                  value={goalId}
+                  onChange={(e) => setGoalId(e.currentTarget.value)}
+                >
+                  <option value="">不关联目标</option>
+                  {goals.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.code} · {g.title}
+                    </option>
+                  ))}
                 </select>
               )}
             </Field>
@@ -822,7 +1455,1122 @@ function TasksView({
   );
 }
 
-/* ── 3. Skills Pool & Version Changelog Sub-view ───────────────────────────── */
+/* ── 4. Projects Sub-view (1:1 Paperclip Clean Unified List) ───────────────── */
+
+function ProjectsView({
+  projects,
+  tasks,
+  agents,
+  goals,
+  onOpenChat,
+  onOpenTask,
+  onCreateProject,
+  onUpdateProject,
+  busy,
+}: {
+  projects: InstituteProject[];
+  tasks: InstituteTask[];
+  agents: InstituteAgent[];
+  goals: InstituteGoal[];
+  onOpenChat: (agentId: string) => void;
+  onOpenTask: (taskId: string) => void;
+  onCreateProject: InstituteOpsViewsProps['onCreateProject'];
+  onUpdateProject: InstituteOpsViewsProps['onUpdateProject'];
+  busy?: boolean;
+}) {
+  const [sortBy, setSortBy] = useState<'updated' | 'progress' | 'tasks'>('updated');
+  const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+
+  // Create form state
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [leadAgentId, setLeadAgentId] = useState(agents[0]?.id || '');
+  const [goalId, setGoalId] = useState('');
+  const [targetDate, setTargetDate] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const sorted = useMemo(() => {
+    const arr = [...projects];
+    if (sortBy === 'progress') {
+      arr.sort((a, b) => (b.progress_pct || 0) - (a.progress_pct || 0));
+    } else if (sortBy === 'tasks') {
+      arr.sort((a, b) => (b.task_count || 0) - (a.task_count || 0));
+    } else {
+      arr.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+    }
+    return arr;
+  }, [projects, sortBy]);
+
+  const tasksByProject = useMemo(() => {
+    const map = new Map<string, InstituteTask[]>();
+    for (const t of tasks) {
+      if (!t.project_id) continue;
+      const list = map.get(t.project_id) || [];
+      list.push(t);
+      map.set(t.project_id, list);
+    }
+    return map;
+  }, [tasks]);
+
+  const handleStatusChange = async (projectId: string, status: string) => {
+    setUpdatingId(projectId);
+    try {
+      await onUpdateProject(projectId, { status });
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleCreate = async (event?: React.FormEvent) => {
+    event?.preventDefault();
+    if (!name.trim()) {
+      setFormError('请输入项目名称');
+      return;
+    }
+    setFormError(null);
+    setCreating(true);
+    try {
+      await onCreateProject({
+        name: name.trim(),
+        description: description.trim() || undefined,
+        lead_agent_id: leadAgentId || undefined,
+        goal_id: goalId || undefined,
+        target_date: targetDate.trim() || undefined,
+      });
+      setName('');
+      setDescription('');
+      setGoalId('');
+      setTargetDate('');
+      setCreateOpen(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : '新建研究项目失败');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <section className="inst-ops-view" aria-label="研究项目 Projects">
+      <header className="inst-ops-header">
+        <div className="inst-ops-header-copy">
+          <h2 className="inst-ops-title">研究项目 Projects</h2>
+          <p className="inst-ops-subtitle">
+            按专题聚合研究员、目标与工单进度，点击项目行展开关联工单。
+          </p>
+        </div>
+        <div className="inst-ops-header-actions">
+          <select
+            aria-label="项目排序"
+            className="inst-ops-inline-select"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.currentTarget.value as typeof sortBy)}
+          >
+            <option value="updated">排序：最近更新</option>
+            <option value="progress">排序：完成进度</option>
+            <option value="tasks">排序：关联任务数</option>
+          </select>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              setLeadAgentId(agents[0]?.id || '');
+              setFormError(null);
+              setCreateOpen(true);
+            }}
+          >
+            <ShellIcon name="plus" className="inst-ops-icon" />
+            <span>新建项目</span>
+          </Button>
+        </div>
+      </header>
+
+      <div className="inst-ops-section-head">
+        <h3 className="inst-ops-section-title">研究项目</h3>
+        <span className="inst-ops-code">{sorted.length} 个项目</span>
+      </div>
+
+      {sorted.length === 0 ? (
+        <StateView
+          variant="empty"
+          title="尚无研究项目"
+          icon={<ShellIcon name="folder" className="ui-icon" />}
+          action={
+            <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+              新建项目
+            </Button>
+          }
+        >
+          创建一个研究专题以组织跨组研究员协同与工单交付。
+        </StateView>
+      ) : (
+        <div className="inst-ops-project-list-card">
+          {sorted.map((project) => {
+            const st = getProjectStatusMeta(project.status);
+            const linkedTasks = tasksByProject.get(project.id) || [];
+            const taskCount = Math.max(project.task_count || 0, linkedTasks.length);
+            const doneCount =
+              project.done_task_count ||
+              linkedTasks.filter((t) => t.status === 'done').length;
+            const expanded = expandedProjectId === project.id;
+
+            return (
+              <div
+                key={project.id}
+                className={`inst-ops-project-row-wrap${expanded ? ' is-expanded' : ''}`}
+              >
+                <div
+                  className="inst-ops-project-row"
+                  onClick={() =>
+                    setExpandedProjectId((prev) => (prev === project.id ? null : project.id))
+                  }
+                >
+                  <div className="inst-ops-project-left">
+                    <span className="inst-ops-project-icon" aria-hidden="true">
+                      <ShellIcon name="folder" className="inst-ops-icon" />
+                    </span>
+                    <div className="inst-ops-project-copy">
+                      <div className="inst-ops-project-title-line">
+                        <span className="inst-ops-project-name">{project.name}</span>
+                        <span className="inst-ops-code">{project.code}</span>
+                      </div>
+                      <p className="inst-ops-project-desc" data-tooltip={project.description}>
+                        {project.description || '暂无项目简介'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    className="inst-ops-project-right"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {project.lead_agent_id ? (
+                      <button
+                        type="button"
+                        className="inst-ops-agent-link"
+                        onClick={() => onOpenChat(project.lead_agent_id!)}
+                      >
+                        <span>{project.lead_agent_name || project.lead_agent_id}</span>
+                      </button>
+                    ) : null}
+
+                    <div className="inst-ops-project-progress-mini">
+                      <div className="inst-ops-progress-track" aria-hidden="true">
+                        <div
+                          className="inst-ops-progress-fill"
+                          style={{ width: `${Math.min(100, Math.max(0, project.progress_pct || 0))}%` }}
+                        />
+                      </div>
+                      <span className="inst-ops-num">{project.progress_pct ?? 0}%</span>
+                    </div>
+
+                    <span className="inst-ops-project-tasks-count">
+                      {doneCount}/{taskCount} 个任务
+                    </span>
+
+                    <select
+                      aria-label={`修改项目 ${project.name} 状态`}
+                      className="inst-ops-inline-select inst-ops-project-status-select"
+                      data-tone={st.tone}
+                      value={project.status || 'active'}
+                      disabled={busy || updatingId === project.id}
+                      onChange={(e) => void handleStatusChange(project.id, e.currentTarget.value)}
+                    >
+                      <option value="active">进行中</option>
+                      <option value="paused">已暂停</option>
+                      <option value="completed">已完成</option>
+                    </select>
+                  </div>
+                </div>
+
+                {expanded ? (
+                  <div className="inst-ops-project-expand">
+                    <div className="inst-ops-project-expand-meta">
+                      <span>目标节点：{project.target_date || '持续滚动'}</span>
+                      <span>更新时间：{formatRelativeTime(project.updated_at)}</span>
+                    </div>
+                    {linkedTasks.length === 0 ? (
+                      <p className="inst-ops-project-expand-empty">
+                        该项目下暂无已关联工单，可在「任务工单」中新建并关联本项目。
+                      </p>
+                    ) : (
+                      <ul className="inst-org-recent-task-list">
+                        {linkedTasks.map((t) => {
+                          const tm = getTaskStatusMeta(t.status);
+                          return (
+                            <li key={t.id}>
+                              <button
+                                type="button"
+                                className="inst-org-recent-task-row"
+                                onClick={() => onOpenTask(t.id)}
+                              >
+                                <span className="inst-ops-code">{t.code}</span>
+                                <span className="inst-org-recent-task-title">{t.title}</span>
+                                <Badge tone={tm.tone} size="sm">
+                                  {tm.label}
+                                </Badge>
+                                <span className="inst-ops-audit-time">{t.agent_name}</span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <GlassModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="新建研究项目"
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setCreateOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              pending={creating}
+              disabled={busy}
+              onClick={() => void handleCreate()}
+            >
+              创建
+            </Button>
+          </>
+        }
+      >
+        <form className="inst-org-modal-form" onSubmit={(e) => void handleCreate(e)}>
+          <div className="inst-org-form-grid">
+            <Field
+              label="项目名称"
+              required
+              error={formError && !name.trim() ? formError : undefined}
+              className="inst-org-form-full"
+            >
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  data-autofocus="true"
+                  className="inst-org-input"
+                  placeholder="例如：中证红利 PIT 自进化专题"
+                  value={name}
+                  onChange={(e) => setName(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+            <Field label="牵头研究员">
+              {(attrs) => (
+                <select
+                  {...attrs}
+                  className="inst-org-select"
+                  value={leadAgentId}
+                  onChange={(e) => setLeadAgentId(e.currentTarget.value)}
+                >
+                  {agents.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} · {a.division}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="目标日期（可选）">
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  type="date"
+                  className="inst-org-input"
+                  value={targetDate}
+                  onChange={(e) => setTargetDate(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+            <Field label="对齐研究目标 OKR（可选）" className="inst-org-form-full">
+              {(attrs) => (
+                <select
+                  {...attrs}
+                  className="inst-org-select"
+                  value={goalId}
+                  onChange={(e) => setGoalId(e.currentTarget.value)}
+                >
+                  <option value="">暂不关联</option>
+                  {goals.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.code} · {g.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="研究范围与目标说明" className="inst-org-form-full">
+              {(attrs) => (
+                <textarea
+                  {...attrs}
+                  className="inst-org-textarea"
+                  placeholder="写明专题核心问题、数据底座与交付标准…"
+                  value={description}
+                  onChange={(e) => setDescription(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+          </div>
+          {formError && name.trim() ? (
+            <small className="rwb-field-error" role="alert">
+              {formError}
+            </small>
+          ) : null}
+        </form>
+      </GlassModal>
+    </section>
+  );
+}
+
+/* ── 5. Goals OKR Tree Sub-view ────────────────────────────────────────────── */
+
+function GoalsView({
+  goals,
+  agents,
+  onOpenChat,
+  onCreateGoal,
+  onUpdateGoal,
+  busy,
+}: {
+  goals: InstituteGoal[];
+  agents: InstituteAgent[];
+  onOpenChat: (agentId: string) => void;
+  onCreateGoal: InstituteOpsViewsProps['onCreateGoal'];
+  onUpdateGoal: InstituteOpsViewsProps['onUpdateGoal'];
+  busy?: boolean;
+}) {
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [parentId, setParentId] = useState('');
+  const [ownerAgentId, setOwnerAgentId] = useState(agents[0]?.id || '');
+  const [targetMetric, setTargetMetric] = useState('');
+  const [progressPct, setProgressPct] = useState('25');
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  // Flatten goals into deterministic parent-child indented list
+  const orderedGoals = useMemo(() => {
+    const byId = new Map<string, InstituteGoal>();
+    goals.forEach((g) => byId.set(g.id, g));
+    const childrenMap = new Map<string, InstituteGoal[]>();
+    const roots: InstituteGoal[] = [];
+
+    for (const g of goals) {
+      if (g.parent_id && g.parent_id !== g.id && byId.has(g.parent_id)) {
+        const list = childrenMap.get(g.parent_id) || [];
+        list.push(g);
+        childrenMap.set(g.parent_id, list);
+      } else {
+        roots.push(g);
+      }
+    }
+
+    const out: Array<{ goal: InstituteGoal; depth: number }> = [];
+    const seen = new Set<string>();
+    const walk = (g: InstituteGoal, depth: number) => {
+      if (seen.has(g.id)) return;
+      seen.add(g.id);
+      out.push({ goal: g, depth });
+      for (const child of childrenMap.get(g.id) || []) {
+        walk(child, Math.min(depth + 1, 3));
+      }
+    };
+    roots.forEach((r) => walk(r, 0));
+    goals.forEach((g) => {
+      if (!seen.has(g.id)) walk(g, 0);
+    });
+    return out;
+  }, [goals]);
+
+  const handlePatchGoal = async (goalId: string, patch: UpdateGoalPayload) => {
+    setUpdatingId(goalId);
+    try {
+      await onUpdateGoal(goalId, patch);
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleCreate = async (event?: React.FormEvent) => {
+    event?.preventDefault();
+    if (!title.trim()) {
+      setFormError('请输入目标标题');
+      return;
+    }
+    setFormError(null);
+    setCreating(true);
+    try {
+      const pct = Math.min(100, Math.max(0, Number(progressPct) || 0));
+      await onCreateGoal({
+        title: title.trim(),
+        description: description.trim() || undefined,
+        parent_id: parentId || null,
+        owner_agent_id: ownerAgentId || undefined,
+        target_metric: targetMetric.trim() || undefined,
+        progress_pct: pct,
+      });
+      setTitle('');
+      setDescription('');
+      setParentId('');
+      setTargetMetric('');
+      setProgressPct('25');
+      setCreateOpen(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : '新建目标失败');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <section className="inst-ops-view" aria-label="研究目标 OKR">
+      <header className="inst-ops-header">
+        <div className="inst-ops-header-copy">
+          <h2 className="inst-ops-title">研究目标 Goals</h2>
+          <p className="inst-ops-subtitle">
+            以层级 OKR 对齐研究所长期投研目标、量化达标口径与实时进度。
+          </p>
+        </div>
+        <div className="inst-ops-header-actions">
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              setOwnerAgentId(agents[0]?.id || '');
+              setFormError(null);
+              setCreateOpen(true);
+            }}
+          >
+            <ShellIcon name="plus" className="inst-ops-icon" />
+            <span>新建目标</span>
+          </Button>
+        </div>
+      </header>
+
+      {orderedGoals.length === 0 ? (
+        <StateView
+          variant="empty"
+          title="尚无研究目标"
+          icon={<ShellIcon name="milestones" className="ui-icon" />}
+          action={
+            <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+              新建目标
+            </Button>
+          }
+        >
+          设定北极星目标并拆解子目标，让各研究员任务清晰对齐。
+        </StateView>
+      ) : (
+        <div className="inst-ops-goal-tree">
+          {orderedGoals.map(({ goal, depth }) => {
+            const st = getGoalStatusMeta(goal.status);
+            const pct = Math.min(100, Math.max(0, goal.progress_pct || 0));
+            const isUpdating = updatingId === goal.id;
+            return (
+              <article
+                key={goal.id}
+                className={`inst-ops-goal-card${depth > 0 ? ' is-child' : ''}`}
+                data-depth={depth}
+              >
+                <div className="inst-ops-goal-top">
+                  <div className="inst-ops-goal-ident">
+                    <span className="inst-ops-code">{goal.code}</span>
+                    <h3 className="inst-ops-goal-title">{goal.title}</h3>
+                    {goal.target_metric ? (
+                      <span className="inst-ops-goal-metric">
+                        <ShellIcon name="gauge" className="inst-org-status-icon" />
+                        <span>{goal.target_metric}</span>
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="inst-ops-goal-controls">
+                    <select
+                      aria-label={`修改目标 ${goal.code} 状态`}
+                      className="inst-ops-inline-select"
+                      data-tone={st.tone}
+                      value={goal.status || 'on_track'}
+                      disabled={busy || isUpdating}
+                      onChange={(e) =>
+                        void handlePatchGoal(goal.id, { status: e.currentTarget.value })
+                      }
+                    >
+                      <option value="on_track">正常推进</option>
+                      <option value="at_risk">存在风险</option>
+                      <option value="achieved">已达成</option>
+                      <option value="paused">已暂停</option>
+                    </select>
+                  </div>
+                </div>
+
+                {goal.description ? (
+                  <p className="inst-ops-goal-desc">{goal.description}</p>
+                ) : null}
+
+                <div className="inst-ops-goal-foot">
+                  <div className="inst-ops-goal-progress-wrap">
+                    <div className="inst-ops-progress-track" aria-hidden="true">
+                      <div className="inst-ops-progress-fill" style={{ width: `${pct}%` }} />
+                    </div>
+                    <span className="inst-ops-num inst-ops-goal-pct">{pct}%</span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy || isUpdating || pct <= 0}
+                      aria-label="减少 10% 进度"
+                      onClick={() =>
+                        void handlePatchGoal(goal.id, { progress_pct: Math.max(0, pct - 10) })
+                      }
+                    >
+                      -10%
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy || isUpdating || pct >= 100}
+                      aria-label="增加 10% 进度"
+                      onClick={() =>
+                        void handlePatchGoal(goal.id, { progress_pct: Math.min(100, pct + 10) })
+                      }
+                    >
+                      +10%
+                    </Button>
+                  </div>
+
+                  <div className="inst-ops-goal-meta">
+                    {goal.owner_agent_id ? (
+                      <button
+                        type="button"
+                        className="inst-ops-agent-link"
+                        onClick={() => onOpenChat(goal.owner_agent_id!)}
+                      >
+                        <ShellIcon name="user" className="inst-org-status-icon" />
+                        <span>{goal.owner_agent_name || goal.owner_agent_id}</span>
+                      </button>
+                    ) : null}
+                    <span className="inst-ops-audit-time">{formatRelativeTime(goal.updated_at)}</span>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      <GlassModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="新建研究目标 OKR"
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setCreateOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              pending={creating}
+              disabled={busy}
+              onClick={() => void handleCreate()}
+            >
+              创建
+            </Button>
+          </>
+        }
+      >
+        <form className="inst-org-modal-form" onSubmit={(e) => void handleCreate(e)}>
+          <div className="inst-org-form-grid">
+            <Field
+              label="目标标题"
+              required
+              error={formError && !title.trim() ? formError : undefined}
+              className="inst-org-form-full"
+            >
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  data-autofocus="true"
+                  className="inst-org-input"
+                  placeholder="例如：建立无未来函数 PIT 全市场宽基择时基线"
+                  value={title}
+                  onChange={(e) => setTitle(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+            <Field label="父级目标（可选）">
+              {(attrs) => (
+                <select
+                  {...attrs}
+                  className="inst-org-select"
+                  value={parentId}
+                  onChange={(e) => setParentId(e.currentTarget.value)}
+                >
+                  <option value="">顶层目标</option>
+                  {goals.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.code} · {g.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="负责研究员">
+              {(attrs) => (
+                <select
+                  {...attrs}
+                  className="inst-org-select"
+                  value={ownerAgentId}
+                  onChange={(e) => setOwnerAgentId(e.currentTarget.value)}
+                >
+                  {agents.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} · {a.division}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="量化考核指标 Target Metric">
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  className="inst-org-input"
+                  placeholder="例如：样本外 Sharpe ≥ 1.2 · 最大回撤 ≤ 12%"
+                  value={targetMetric}
+                  onChange={(e) => setTargetMetric(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+            <Field label="初始进度 (%)">
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  type="number"
+                  min={0}
+                  max={100}
+                  className="inst-org-input inst-ops-num"
+                  value={progressPct}
+                  onChange={(e) => setProgressPct(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+            <Field label="目标说明" className="inst-org-form-full">
+              {(attrs) => (
+                <textarea
+                  {...attrs}
+                  className="inst-org-textarea"
+                  placeholder="写明关键里程碑与验收标准…"
+                  value={description}
+                  onChange={(e) => setDescription(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+          </div>
+          {formError && title.trim() ? (
+            <small className="rwb-field-error" role="alert">
+              {formError}
+            </small>
+          ) : null}
+        </form>
+      </GlassModal>
+    </section>
+  );
+}
+
+/* ── 6. Cases Sub-view (PIT Historical Case Library) ───────────────────────── */
+
+function CasesView({
+  cases,
+  agents,
+  onOpenChat,
+  onCreateCase,
+  busy,
+}: {
+  cases: InstituteCase[];
+  agents: InstituteAgent[];
+  onOpenChat: (agentId: string) => void;
+  onCreateCase: InstituteOpsViewsProps['onCreateCase'];
+  busy?: boolean;
+}) {
+  const [verdictFilter, setVerdictFilter] = useState<'all' | 'validated' | 'rejected' | 'observing'>('all');
+  const [query, setQuery] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+
+  const [title, setTitle] = useState('');
+  const [eventDate, setEventDate] = useState('');
+  const [symbol, setSymbol] = useState('');
+  const [marketRegime, setMarketRegime] = useState('');
+  const [verdict, setVerdict] = useState<'validated' | 'rejected' | 'observing'>('validated');
+  const [agentId, setAgentId] = useState(agents[0]?.id || '');
+  const [drillHref, setDrillHref] = useState('');
+  const [summary, setSummary] = useState('');
+  const [lesson, setLesson] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const counts = useMemo(() => {
+    const c = { all: cases.length, validated: 0, rejected: 0, observing: 0 };
+    for (const item of cases) {
+      if (item.verdict === 'validated') c.validated += 1;
+      else if (item.verdict === 'rejected') c.rejected += 1;
+      else c.observing += 1;
+    }
+    return c;
+  }, [cases]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return cases.filter((item) => {
+      if (verdictFilter !== 'all' && item.verdict !== verdictFilter) return false;
+      if (!q) return true;
+      return (
+        String(item.title || '').toLowerCase().includes(q) ||
+        String(item.symbol || '').toLowerCase().includes(q) ||
+        String(item.market_regime || '').toLowerCase().includes(q) ||
+        String(item.summary || '').toLowerCase().includes(q) ||
+        String(item.lesson || '').toLowerCase().includes(q)
+      );
+    });
+  }, [cases, verdictFilter, query]);
+
+  const handleCreate = async (event?: React.FormEvent) => {
+    event?.preventDefault();
+    if (!title.trim()) {
+      setFormError('请输入复盘案例标题');
+      return;
+    }
+    if (!eventDate.trim()) {
+      setFormError('请输入历史节点日期');
+      return;
+    }
+    if (!summary.trim()) {
+      setFormError('请填写事实复盘摘要');
+      return;
+    }
+    setFormError(null);
+    setCreating(true);
+    try {
+      await onCreateCase({
+        title: title.trim(),
+        event_date: eventDate.trim(),
+        symbol: symbol.trim() || undefined,
+        market_regime: marketRegime.trim() || undefined,
+        verdict,
+        summary: summary.trim(),
+        lesson: lesson.trim() || undefined,
+        agent_id: agentId || undefined,
+        drill_href: drillHref.trim() || undefined,
+      });
+      setTitle('');
+      setEventDate('');
+      setSymbol('');
+      setMarketRegime('');
+      setDrillHref('');
+      setSummary('');
+      setLesson('');
+      setCreateOpen(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : '新建复盘案例失败');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <section className="inst-ops-view" aria-label="复盘案例库 Cases">
+      <header className="inst-ops-header">
+        <div className="inst-ops-header-copy">
+          <h2 className="inst-ops-title">复盘案例库 Cases</h2>
+          <p className="inst-ops-subtitle">
+            沉淀真实历史市场拐点与 PIT 策略反证教训，固化机构记忆防止重蹈覆辙。
+          </p>
+        </div>
+        <div className="inst-ops-header-actions">
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              setAgentId(agents[0]?.id || '');
+              setFormError(null);
+              setCreateOpen(true);
+            }}
+          >
+            <ShellIcon name="plus" className="inst-ops-icon" />
+            <span>新建复盘案例</span>
+          </Button>
+        </div>
+      </header>
+
+      <div className="inst-ops-filter-bar">
+        <Tabs
+          label="按裁决筛选复盘案例"
+          gliding
+          value={verdictFilter}
+          onChange={(v) => setVerdictFilter(v as typeof verdictFilter)}
+          items={[
+            { value: 'all', label: '全部', badge: counts.all },
+            { value: 'validated', label: '已验证', badge: counts.validated },
+            { value: 'rejected', label: '已淘汰', badge: counts.rejected },
+            { value: 'observing', label: '观察中', badge: counts.observing },
+          ]}
+        />
+        <div className="inst-ops-search-wrap">
+          <input
+            type="search"
+            className="inst-ops-search-input"
+            placeholder="搜索拐点标题、标的、市场体制或教训…"
+            value={query}
+            onChange={(e) => setQuery(e.currentTarget.value)}
+          />
+        </div>
+      </div>
+
+      {filtered.length === 0 ? (
+        <StateView
+          variant="empty"
+          title="暂无匹配的复盘案例"
+          icon={<ShellIcon name="book" className="ui-icon" />}
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setVerdictFilter('all');
+                setQuery('');
+              }}
+            >
+              重置筛选
+            </Button>
+          }
+        >
+          记录真实历史行情拐点与策略验证结论，持续扩充研究所案例库。
+        </StateView>
+      ) : (
+        <div className="inst-ops-case-grid">
+          {filtered.map((item) => {
+            const vm = getCaseVerdictMeta(item.verdict);
+            const safeHref = sanitizeHref(item.drill_href);
+            return (
+              <article key={item.id} className="inst-ops-case-card">
+                <div className="inst-ops-case-top">
+                  <div className="inst-ops-case-badges">
+                    <span className="inst-ops-code">{item.code}</span>
+                    <span className="inst-ops-case-date inst-ops-num">{item.event_date}</span>
+                    {item.symbol ? <span className="inst-ops-code">{item.symbol}</span> : null}
+                    {item.market_regime ? (
+                      <Badge tone="neutral" size="sm">
+                        {item.market_regime}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <Badge tone={vm.tone} size="sm">
+                    {vm.label}
+                  </Badge>
+                </div>
+
+                <h3 className="inst-ops-case-title">{item.title}</h3>
+                <p className="inst-ops-case-summary">{item.summary}</p>
+
+                {item.lesson ? (
+                  <div className="inst-ops-case-lesson">
+                    <span className="inst-ops-case-lesson-label">核心教训</span>
+                    <p className="inst-ops-case-lesson-text">{item.lesson}</p>
+                  </div>
+                ) : null}
+
+                <div className="inst-ops-case-foot">
+                  {item.agent_id ? (
+                    <button
+                      type="button"
+                      className="inst-ops-agent-link"
+                      onClick={() => onOpenChat(item.agent_id!)}
+                    >
+                      <ShellIcon name="chat" className="inst-ops-icon" />
+                      <span>{item.agent_name || item.agent_id}</span>
+                    </button>
+                  ) : (
+                    <span className="inst-ops-code">研究所归档</span>
+                  )}
+
+                  {safeHref ? (
+                    <a className="inst-ops-link" href={safeHref}>
+                      <ShellIcon name="externalLink" className="inst-ops-icon" />
+                      <span>穿透复盘标的</span>
+                    </a>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      <GlassModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="新建复盘案例"
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setCreateOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              pending={creating}
+              disabled={busy}
+              onClick={() => void handleCreate()}
+            >
+              创建
+            </Button>
+          </>
+        }
+      >
+        <form className="inst-org-modal-form" onSubmit={(e) => void handleCreate(e)}>
+          <div className="inst-org-form-grid">
+            <Field label="案例标题" required className="inst-org-form-full">
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  data-autofocus="true"
+                  className="inst-org-input"
+                  placeholder="例如：2025-04 关税冲击宽基 ETF 逆势净流入护盘拐点"
+                  value={title}
+                  onChange={(e) => setTitle(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+            <Field label="事件日期" required>
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  className="inst-org-input"
+                  placeholder="例如：2025-04-08"
+                  value={eventDate}
+                  onChange={(e) => setEventDate(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+            <Field label="复盘裁决">
+              {(attrs) => (
+                <select
+                  {...attrs}
+                  className="inst-org-select"
+                  value={verdict}
+                  onChange={(e) =>
+                    setVerdict(e.currentTarget.value as 'validated' | 'rejected' | 'observing')
+                  }
+                >
+                  <option value="validated">已验证</option>
+                  <option value="rejected">已淘汰</option>
+                  <option value="observing">观察中</option>
+                </select>
+              )}
+            </Field>
+            <Field label="关联标的（可选）">
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  className="inst-org-input"
+                  placeholder="例如：510300.SH"
+                  value={symbol}
+                  onChange={(e) => setSymbol(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+            <Field label="市场体制（可选）">
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  className="inst-org-input"
+                  placeholder="例如：流动性冲击 / 存量震荡"
+                  value={marketRegime}
+                  onChange={(e) => setMarketRegime(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+            <Field label="复盘研究员">
+              {(attrs) => (
+                <select
+                  {...attrs}
+                  className="inst-org-select"
+                  value={agentId}
+                  onChange={(e) => setAgentId(e.currentTarget.value)}
+                >
+                  {agents.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="穿透链接（可选）">
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  className="inst-org-input"
+                  placeholder="#/assets?symbol=510300.SH"
+                  value={drillHref}
+                  onChange={(e) => setDrillHref(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+            <Field label="事实复盘摘要" required className="inst-org-form-full">
+              {(attrs) => (
+                <textarea
+                  {...attrs}
+                  className="inst-org-textarea"
+                  placeholder="记录当时的宏观背景、资金流/筹码数据与策略实际表现…"
+                  value={summary}
+                  onChange={(e) => setSummary(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+            <Field label="核心教训与纪律更新" className="inst-org-form-full">
+              {(attrs) => (
+                <textarea
+                  {...attrs}
+                  className="inst-org-textarea"
+                  placeholder="沉淀可复用的规则边界或过拟合警示…"
+                  value={lesson}
+                  onChange={(e) => setLesson(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+          </div>
+          {formError ? (
+            <small className="rwb-field-error" role="alert">
+              {formError}
+            </small>
+          ) : null}
+        </form>
+      </GlassModal>
+    </section>
+  );
+}
+
+/* ── 7. Skills Pool (1:1 Paperclip 2-Col Sidebar + 3-Col Card Grid) ────────── */
 
 function SkillsView({
   skills,
@@ -837,9 +2585,11 @@ function SkillsView({
   onSaveSkill: InstituteOpsViewsProps['onSaveSkill'];
   busy?: boolean;
 }) {
-  const [scopeFilter, setScopeFilter] = useState<'all' | 'shared' | 'agent_specific'>('all');
+  const [navTab, setNavTab] = useState<'installed' | 'discover' | 'sources' | 'my_skills'>('installed');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'shared' | 'agent_specific'>('all');
+  const [sortBy, setSortBy] = useState<'updated' | 'name' | 'usage'>('updated');
   const [query, setQuery] = useState('');
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [inspectSkill, setInspectSkill] = useState<InstituteSkill | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
   // Skill create/upgrade form state
@@ -859,20 +2609,31 @@ function SkillsView({
     return map;
   }, [agents]);
 
-  const counts = useMemo(() => {
-    let shared = 0;
-    let specific = 0;
-    for (const s of skills) {
-      if (s.scope === 'shared') shared += 1;
-      else specific += 1;
+  const usageCountBySkill = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const a of agents) {
+      for (const sid of a.skill_ids || []) {
+        map.set(sid, (map.get(sid) || 0) + 1);
+      }
     }
-    return { all: skills.length, shared, agent_specific: specific };
+    return map;
+  }, [agents]);
+
+  const categories = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const s of skills) {
+      const cat = s.category || '投研方法论';
+      map.set(cat, (map.get(cat) || 0) + 1);
+    }
+    return Array.from(map.entries());
   }, [skills]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return skills.filter((s) => {
-      if (scopeFilter !== 'all' && s.scope !== scopeFilter) return false;
+    const list = skills.filter((s) => {
+      if (navTab === 'my_skills' && s.scope !== 'agent_specific') return false;
+      if (navTab === 'discover' && s.scope !== 'shared') return false;
+      if (sourceFilter !== 'all' && s.scope !== sourceFilter) return false;
       if (!q) return true;
       return (
         String(s.name || '').toLowerCase().includes(q) ||
@@ -880,12 +2641,23 @@ function SkillsView({
         String(s.description || '').toLowerCase().includes(q)
       );
     });
-  }, [skills, scopeFilter, query]);
+    const sorted = [...list];
+    if (sortBy === 'name') {
+      sorted.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'));
+    } else if (sortBy === 'usage') {
+      sorted.sort(
+        (a, b) => (usageCountBySkill.get(b.id) || 0) - (usageCountBySkill.get(a.id) || 0),
+      );
+    } else {
+      sorted.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+    }
+    return sorted;
+  }, [skills, navTab, sourceFilter, sortBy, query, usageCountBySkill]);
 
   const openCreateModal = () => {
     setEditingSkill(null);
     setSkillName('');
-    setSkillScope('shared');
+    setSkillScope(navTab === 'my_skills' ? 'agent_specific' : 'shared');
     setSkillCategory('投研方法论');
     setSkillDesc('');
     setOwnerIds([]);
@@ -895,6 +2667,7 @@ function SkillsView({
   };
 
   const openUpgradeModal = (skill: InstituteSkill) => {
+    setInspectSkill(null);
     setEditingSkill(skill);
     setSkillName(skill.name);
     setSkillScope(skill.scope === 'agent_specific' ? 'agent_specific' : 'shared');
@@ -930,9 +2703,6 @@ function SkillsView({
           changeSummary.trim() ||
           (editingSkill ? `升级至 ${bumpNextVersion(editingSkill.version)}` : '初始沉淀版本'),
       });
-      if (editingSkill) {
-        setExpandedIds((prev) => ({ ...prev, [editingSkill.id]: true }));
-      }
       setModalOpen(false);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : '保存技能失败');
@@ -941,179 +2711,311 @@ function SkillsView({
     }
   };
 
-  return (
-    <section className="inst-ops-view" aria-label="研究所技能池">
-      <header className="inst-ops-header">
-        <div className="inst-ops-header-copy">
-          <h2 className="inst-ops-title">技能池与版本演进</h2>
-          <p className="inst-ops-subtitle">
-            沉淀公有投研规范与研究员专属技能，持续迭代新版本并保留完整 Changelog 演进轨迹。
-          </p>
-        </div>
-        <div className="inst-ops-header-actions">
-          <Button variant="primary" size="sm" disabled={busy} onClick={openCreateModal}>
-            <ShellIcon name="plus" className="inst-ops-icon" />
-            <span>新建 Skill</span>
-          </Button>
-        </div>
-      </header>
+  const navHeading =
+    navTab === 'installed'
+      ? '已安装技能 Installed'
+      : navTab === 'discover'
+        ? '发现公有技能 Discover'
+        : navTab === 'sources'
+          ? '技能来源与分类 Sources'
+          : '我的专属技能 My Skills';
 
-      <div className="inst-ops-filter-bar">
-        <Tabs
-          label="按技能归属筛选"
-          gliding
-          value={scopeFilter}
-          onChange={(v) => setScopeFilter(v as typeof scopeFilter)}
-          items={[
-            { value: 'all', label: '全部', badge: counts.all },
-            { value: 'shared', label: '公有技能', badge: counts.shared },
-            { value: 'agent_specific', label: '研究员专属技能', badge: counts.agent_specific },
-          ]}
-        />
-        <div className="inst-ops-search-wrap">
-          <input
-            type="search"
-            className="inst-ops-search-input"
-            placeholder="搜索技能名称、分类或描述…"
-            value={query}
-            onChange={(e) => setQuery(e.currentTarget.value)}
-          />
+  return (
+    <section className="inst-ops-skills-shell" aria-label="研究所技能库">
+      {/* Left Paperclip Skills Secondary Nav */}
+      <nav className="inst-ops-skills-nav" aria-label="技能库分类导航">
+        <div className="inst-org-detail-nav-group">
+          <div className="inst-org-detail-nav-heading">SKILLS</div>
+          <ul className="inst-org-detail-nav-list">
+            <li>
+              <button
+                type="button"
+                className={`inst-org-detail-nav-item${navTab === 'installed' ? ' is-active' : ''}`}
+                onClick={() => setNavTab('installed')}
+              >
+                <ShellIcon name="spark" className="inst-org-btn-icon" />
+                <span>已安装 Installed</span>
+                <span className="inst-org-detail-nav-count">{skills.length}</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                className={`inst-org-detail-nav-item${navTab === 'discover' ? ' is-active' : ''}`}
+                onClick={() => setNavTab('discover')}
+              >
+                <ShellIcon name="globe" className="inst-org-btn-icon" />
+                <span>发现 Discover</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                className={`inst-org-detail-nav-item${navTab === 'sources' ? ' is-active' : ''}`}
+                onClick={() => setNavTab('sources')}
+              >
+                <ShellIcon name="layers" className="inst-org-btn-icon" />
+                <span>来源 Sources</span>
+                <span className="inst-org-detail-nav-count">{categories.length}</span>
+              </button>
+            </li>
+          </ul>
         </div>
+
+        <div className="inst-org-detail-nav-group">
+          <div className="inst-org-detail-nav-heading">AUTHOR</div>
+          <ul className="inst-org-detail-nav-list">
+            <li>
+              <button
+                type="button"
+                className={`inst-org-detail-nav-item${navTab === 'my_skills' ? ' is-active' : ''}`}
+                onClick={() => setNavTab('my_skills')}
+              >
+                <ShellIcon name="user" className="inst-org-btn-icon" />
+                <span>我的技能 My Skills</span>
+                <span className="inst-org-detail-nav-count">
+                  {skills.filter((s) => s.scope === 'agent_specific').length}
+                </span>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </nav>
+
+      {/* Right Main Area */}
+      <div className="inst-ops-skills-main">
+        <header className="inst-ops-skills-topbar">
+          <h2 className="inst-ops-title">{navHeading}</h2>
+          <div className="inst-ops-skills-controls">
+            <input
+              type="search"
+              className="inst-ops-search-input inst-ops-skills-search"
+              placeholder="搜索技能名称、分类或说明…"
+              value={query}
+              onChange={(e) => setQuery(e.currentTarget.value)}
+            />
+            <select
+              aria-label="技能排序"
+              className="inst-ops-inline-select"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.currentTarget.value as typeof sortBy)}
+            >
+              <option value="updated">Sort: 最近更新</option>
+              <option value="usage">Sort: 启用人数</option>
+              <option value="name">Sort: 名称</option>
+            </select>
+            <select
+              aria-label="技能来源筛选"
+              className="inst-ops-inline-select"
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.currentTarget.value as typeof sourceFilter)}
+            >
+              <option value="all">Source: 全部</option>
+              <option value="shared">Source: 公有技能</option>
+              <option value="agent_specific">Source: 专属技能</option>
+            </select>
+            <Button variant="primary" size="sm" disabled={busy} onClick={openCreateModal}>
+              <ShellIcon name="plus" className="inst-ops-icon" />
+              <span>新建</span>
+            </Button>
+          </div>
+        </header>
+
+        {navTab === 'sources' ? (
+          <div className="inst-ops-skills-sources-grid">
+            {categories.map(([cat, count]) => (
+              <article key={cat} className="inst-ops-skill-card">
+                <div className="inst-ops-skill-card-head">
+                  <span className="inst-ops-skill-emblem" data-tone="accent" aria-hidden="true">
+                    {getInitialChar(cat)}
+                  </span>
+                  <div className="inst-ops-skill-card-ident">
+                    <h3 className="inst-ops-skill-card-name">{cat}</h3>
+                    <span className="inst-ops-skill-card-sub">本地 RWB 投研技能目录</span>
+                  </div>
+                </div>
+                <div className="inst-ops-skill-card-foot">
+                  <span className="inst-ops-num">{count} 项技能</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setQuery(cat);
+                      setNavTab('installed');
+                    }}
+                  >
+                    浏览 →
+                  </Button>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <StateView
+            variant="empty"
+            title="暂无匹配的技能"
+            icon={<ShellIcon name="spark" className="ui-icon" />}
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setSourceFilter('all');
+                  setQuery('');
+                  setNavTab('installed');
+                }}
+              >
+                重置筛选
+              </Button>
+            }
+          >
+            点击右上角「新建」沉淀新的投研规范或研究员专属技能。
+          </StateView>
+        ) : (
+          <div className="inst-ops-skills-grid-3">
+            {filtered.map((skill, idx) => {
+              const tone = SKILL_TONES[idx % SKILL_TONES.length];
+              const usedCount =
+                usageCountBySkill.get(skill.id) || (skill.owner_agent_ids || []).length;
+              return (
+                <article
+                  key={skill.id}
+                  className="inst-ops-skill-card"
+                  data-skill-id={skill.id}
+                  onClick={() => setInspectSkill(skill)}
+                >
+                  <div className="inst-ops-skill-card-head">
+                    <span className="inst-ops-skill-emblem" data-tone={tone} aria-hidden="true">
+                      {getInitialChar(skill.name)}
+                    </span>
+                    <div className="inst-ops-skill-card-ident">
+                      <h3 className="inst-ops-skill-card-name" data-tooltip={skill.name}>
+                        {skill.name}
+                      </h3>
+                      <span className="inst-ops-skill-card-sub">
+                        {skill.version || 'v1.0'} · {skill.category || '投研方法论'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="inst-ops-skill-card-desc" data-tooltip={skill.description}>
+                    {skill.description}
+                  </p>
+
+                  <div className="inst-ops-skill-card-foot">
+                    <span className="inst-ops-skill-card-usage">
+                      已启用 {usedCount} 位研究员
+                    </span>
+                    <div className="inst-ops-skill-card-tags">
+                      <Badge tone="neutral" size="sm">
+                        已安装
+                      </Badge>
+                      <Badge tone="neutral" size="sm">
+                        {skill.scope === 'shared' ? '公有' : '专属'}
+                      </Badge>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {filtered.length === 0 ? (
-        <StateView
-          variant="empty"
-          title="暂无匹配的技能"
-          icon={<ShellIcon name="spark" className="ui-icon" />}
-          action={
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setScopeFilter('all');
-                setQuery('');
-              }}
-            >
-              重置筛选
-            </Button>
-          }
-        >
-          点击右上角“新建 Skill”沉淀你的最新投研工作流或风控规则。
-        </StateView>
-      ) : (
-        <div className="inst-ops-skill-list">
-          {filtered.map((skill) => {
-            const changelog = Array.isArray(skill.changelog) ? skill.changelog : [];
-            const isExpanded = Boolean(expandedIds[skill.id]);
-            const ownerList = Array.isArray(skill.owner_agent_ids) ? skill.owner_agent_ids : [];
-            return (
-              <article key={skill.id} className="inst-ops-skill-row" data-skill-id={skill.id}>
-                <div className="inst-ops-skill-top">
-                  <div className="inst-ops-skill-ident">
-                    <h3 className="inst-ops-skill-name">{skill.name}</h3>
-                    <span className="inst-ops-version-tag">{skill.version || 'v1.0'}</span>
-                    <Badge tone="neutral" size="sm">
-                      {skill.scope === 'shared' ? '公有技能' : '研究员专属'}
-                    </Badge>
-                    {skill.category ? (
-                      <Badge tone="neutral" size="sm">
-                        {skill.category}
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <div className="inst-ops-header-actions">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      pressed={isExpanded}
-                      onClick={() =>
-                        setExpandedIds((prev) => ({ ...prev, [skill.id]: !prev[skill.id] }))
-                      }
+      {/* Skill Detail & Changelog Modal */}
+      <GlassModal
+        open={Boolean(inspectSkill)}
+        onClose={() => setInspectSkill(null)}
+        title={inspectSkill ? `${inspectSkill.name} · ${inspectSkill.version || 'v1.0'}` : '技能详情'}
+        size="md"
+        footer={
+          inspectSkill ? (
+            <>
+              <Button variant="secondary" size="sm" onClick={() => setInspectSkill(null)}>
+                关闭
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy}
+                onClick={() => openUpgradeModal(inspectSkill)}
+              >
+                <ShellIcon name="spark" className="inst-ops-icon" />
+                <span>迭代升级</span>
+              </Button>
+            </>
+          ) : undefined
+        }
+      >
+        {inspectSkill ? (
+          <div className="inst-org-modal-form">
+            <div className="inst-ops-decision-badges">
+              <span className="inst-ops-version-tag">{inspectSkill.version || 'v1.0'}</span>
+              <Badge tone="neutral" size="sm">
+                {inspectSkill.scope === 'shared' ? '公有技能' : '研究员专属'}
+              </Badge>
+              {inspectSkill.category ? (
+                <Badge tone="neutral" size="sm">
+                  {inspectSkill.category}
+                </Badge>
+              ) : null}
+            </div>
+            <p className="inst-ops-skill-desc">{inspectSkill.description}</p>
+
+            <div className="inst-ops-owner-chips">
+              {(inspectSkill.owner_agent_ids || []).length > 0 ? (
+                inspectSkill.owner_agent_ids.map((aid) => {
+                  const ag = agentMap.get(aid);
+                  return (
+                    <button
+                      key={aid}
+                      type="button"
+                      className="inst-ops-owner-chip"
+                      onClick={() => {
+                        setInspectSkill(null);
+                        onOpenChat(aid);
+                      }}
                     >
-                      <ShellIcon name="history" className="inst-ops-icon" />
-                      <span>版本历史 ({Math.max(1, changelog.length)})</span>
-                      <ShellIcon
-                        name={isExpanded ? 'chevronUp' : 'chevronDown'}
-                        className="inst-ops-icon"
-                      />
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => openUpgradeModal(skill)}
+                      <ShellIcon name="user" className="inst-org-status-icon" />
+                      <span>{ag ? ag.name : aid}</span>
+                    </button>
+                  );
+                })
+              ) : (
+                <span className="inst-ops-code">全所公有复用</span>
+              )}
+            </div>
+
+            <div className="inst-ops-changelog">
+              <div className="inst-ops-changelog-head">版本演进历史 Changelog</div>
+              <ul className="inst-ops-changelog-list">
+                {Array.isArray(inspectSkill.changelog) && inspectSkill.changelog.length > 0 ? (
+                  inspectSkill.changelog.map((entry, idx) => (
+                    <li
+                      key={`${inspectSkill.id}-${entry.version}-${idx}`}
+                      className="inst-ops-changelog-item"
                     >
-                      <ShellIcon name="spark" className="inst-ops-icon" />
-                      <span>迭代升级</span>
-                    </Button>
-                  </div>
-                </div>
+                      <span className="inst-ops-changelog-ver">{entry.version}</span>
+                      <span className="inst-ops-changelog-date">{formatTimestamp(entry.date)}</span>
+                      <span className="inst-ops-changelog-summary">{entry.summary}</span>
+                    </li>
+                  ))
+                ) : (
+                  <li className="inst-ops-changelog-item">
+                    <span className="inst-ops-changelog-ver">{inspectSkill.version || 'v1.0'}</span>
+                    <span className="inst-ops-changelog-date">
+                      {formatTimestamp(inspectSkill.updated_at)}
+                    </span>
+                    <span className="inst-ops-changelog-summary">初始基线版本</span>
+                  </li>
+                )}
+              </ul>
+            </div>
+          </div>
+        ) : null}
+      </GlassModal>
 
-                <p className="inst-ops-skill-desc">{skill.description}</p>
-
-                <div className="inst-ops-skill-foot">
-                  <div className="inst-ops-owner-chips">
-                    {ownerList.length > 0 ? (
-                      ownerList.map((aid) => {
-                        const ag = agentMap.get(aid);
-                        return (
-                          <button
-                            key={aid}
-                            type="button"
-                            className="inst-ops-owner-chip"
-                            onClick={() => onOpenChat(aid)}
-                            data-tooltip={`与 ${ag?.name || aid} 对话`}
-                          >
-                            <ShellIcon name="user" className="inst-org-status-icon" />
-                            <span>{ag ? ag.name : aid}</span>
-                          </button>
-                        );
-                      })
-                    ) : (
-                      <span className="inst-ops-code">全所公有复用</span>
-                    )}
-                  </div>
-                  <span className="inst-ops-audit-time">
-                    更新于 {formatTimestamp(skill.updated_at)}
-                  </span>
-                </div>
-
-                {isExpanded ? (
-                  <div className="inst-ops-changelog" aria-label={`${skill.name} 版本演进历史`}>
-                    <div className="inst-ops-changelog-head">版本演进历史 Changelog</div>
-                    <ul className="inst-ops-changelog-list">
-                      {changelog.length > 0 ? (
-                        changelog.map((entry, idx) => (
-                          <li
-                            key={`${skill.id}-${entry.version}-${idx}`}
-                            className="inst-ops-changelog-item"
-                          >
-                            <span className="inst-ops-changelog-ver">{entry.version}</span>
-                            <span className="inst-ops-changelog-date">
-                              {formatTimestamp(entry.date)}
-                            </span>
-                            <span className="inst-ops-changelog-summary">{entry.summary}</span>
-                          </li>
-                        ))
-                      ) : (
-                        <li className="inst-ops-changelog-item">
-                          <span className="inst-ops-changelog-ver">{skill.version || 'v1.0'}</span>
-                          <span className="inst-ops-changelog-date">
-                            {formatTimestamp(skill.updated_at)}
-                          </span>
-                          <span className="inst-ops-changelog-summary">初始基线版本</span>
-                        </li>
-                      )}
-                    </ul>
-                  </div>
-                ) : null}
-              </article>
-            );
-          })}
-        </div>
-      )}
-
+      {/* Skill Create / Upgrade Modal */}
       <GlassModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -1151,7 +3053,11 @@ function SkillsView({
           }}
         >
           <div className="inst-org-form-grid">
-            <Field label="技能名称" required error={formError && !skillName.trim() ? formError : undefined}>
+            <Field
+              label="技能名称"
+              required
+              error={formError && !skillName.trim() ? formError : undefined}
+            >
               {(attrs) => (
                 <input
                   {...attrs}
@@ -1264,7 +3170,7 @@ function SkillsView({
   );
 }
 
-/* ── 4. Connectors Sub-view ────────────────────────────────────────────────── */
+/* ── 8. Connectors Sub-view ────────────────────────────────────────────────── */
 
 function ConnectorsView({
   connectors,
@@ -1287,7 +3193,7 @@ function ConnectorsView({
     <section className="inst-ops-view" aria-label="数据与工具连接">
       <header className="inst-ops-header">
         <div className="inst-ops-header-copy">
-          <h2 className="inst-ops-title">数据与工具连接</h2>
+          <h2 className="inst-ops-title">数据与工具连接 Connectors</h2>
           <p className="inst-ops-subtitle">
             如实展示本地数据湖、宏观 PIT、F5 标注引擎及外部适配器的真实就绪状态。
           </p>
@@ -1345,9 +3251,7 @@ function ConnectorsView({
                   </div>
                 ) : null}
 
-                {conn.detail ? (
-                  <p className="inst-ops-connector-detail">{conn.detail}</p>
-                ) : null}
+                {conn.detail ? <p className="inst-ops-connector-detail">{conn.detail}</p> : null}
 
                 <div className="inst-ops-connector-foot">
                   <span data-tooltip={conn.coverage || '--'}>覆盖：{conn.coverage || '--'}</span>
@@ -1362,7 +3266,7 @@ function ConnectorsView({
   );
 }
 
-/* ── 5. Routines Sub-view ──────────────────────────────────────────────────── */
+/* ── 9. Routines Sub-view ──────────────────────────────────────────────────── */
 
 function RoutinesView({
   routines,
@@ -1391,7 +3295,7 @@ function RoutinesView({
     <section className="inst-ops-view" aria-label="定时自进化巡检">
       <header className="inst-ops-header">
         <div className="inst-ops-header-copy">
-          <h2 className="inst-ops-title">定时自进化</h2>
+          <h2 className="inst-ops-title">定时自进化 Routines</h2>
           <p className="inst-ops-subtitle">
             管理夜间 PIT 巡检、盘后多维共振扫描与研报因子摄入等例行计划，支持一键启停。
           </p>
@@ -1462,7 +3366,7 @@ function RoutinesView({
   );
 }
 
-/* ── 6. Artifacts Sub-view ─────────────────────────────────────────────────── */
+/* ── 10. Artifacts Sub-view ────────────────────────────────────────────────── */
 
 function ArtifactsView({
   artifacts,
@@ -1490,7 +3394,7 @@ function ArtifactsView({
     <section className="inst-ops-view" aria-label="研究产物库">
       <header className="inst-ops-header">
         <div className="inst-ops-header-copy">
-          <h2 className="inst-ops-title">研究产物</h2>
+          <h2 className="inst-ops-title">研究产物 Artifacts</h2>
           <p className="inst-ops-subtitle">
             汇集试点 A/B 实证报告、F5 确定性标注与买方红队审查单，支持一键穿透原工作区。
           </p>
@@ -1579,7 +3483,7 @@ function ArtifactsView({
   );
 }
 
-/* ── 7. Audit Log Sub-view ─────────────────────────────────────────────────── */
+/* ── 11. Audit Log Sub-view ────────────────────────────────────────────────── */
 
 function AuditView({ auditLogs }: { auditLogs: InstituteAuditLog[] }) {
   const [query, setQuery] = useState('');
@@ -1603,9 +3507,9 @@ function AuditView({ auditLogs }: { auditLogs: InstituteAuditLog[] }) {
     <section className="inst-ops-view" aria-label="审计日志">
       <header className="inst-ops-header">
         <div className="inst-ops-header-copy">
-          <h2 className="inst-ops-title">审计日志</h2>
+          <h2 className="inst-ops-title">审计日志 Audit</h2>
           <p className="inst-ops-subtitle">
-            倒序记录研究所内的新建研究员、Skill 迭代升级、决策拍板与任务派发流水。
+            倒序记录研究所内的新建研究员、Skill 迭代升级、决策拍板、任务派发与集成自检流水。
           </p>
         </div>
         <div className="inst-ops-search-wrap">
@@ -1660,22 +3564,48 @@ function AuditView({ auditLogs }: { auditLogs: InstituteAuditLog[] }) {
   );
 }
 
-/* ── Unified Dispatcher ────────────────────────────────────────────────────── */
+/* ── Unified 11-View Dispatcher ────────────────────────────────────────────── */
 
 export function InstituteOpsViews({
   section,
   data,
   onOpenChat,
+  onOpenTask,
   onCreateTask,
   onUpdateTask,
+  onRunTask,
   onResolveDecision,
   onSaveSkill,
   onToggleRoutine,
+  onCreateProject,
+  onUpdateProject,
+  onCreateGoal,
+  onUpdateGoal,
+  onCreateCase,
+  onRunSmoke,
+  smokeRunning = false,
   busy = false,
 }: InstituteOpsViewsProps) {
   const agents = data.agents || [];
+  const tasks = data.tasks || [];
+  const projects = data.projects || [];
+  const goals = data.goals || [];
+  const cases = data.cases || [];
 
   switch (section) {
+    case 'status':
+      return (
+        <StatusView
+          smokeStatus={data.smoke_status}
+          systemStatus={data.system_status}
+          recentRuns={data.recent_runs || []}
+          onOpenChat={onOpenChat}
+          onOpenTask={onOpenTask}
+          onRunSmoke={onRunSmoke}
+          smokeRunning={smokeRunning}
+          busy={busy}
+        />
+      );
     case 'decisions':
       return (
         <DecisionsView
@@ -1688,11 +3618,50 @@ export function InstituteOpsViews({
     case 'tasks':
       return (
         <TasksView
-          tasks={data.tasks || []}
+          tasks={tasks}
           agents={agents}
+          projects={projects}
+          goals={goals}
           onOpenChat={onOpenChat}
+          onOpenTask={onOpenTask}
           onCreateTask={onCreateTask}
           onUpdateTask={onUpdateTask}
+          onRunTask={onRunTask}
+          busy={busy}
+        />
+      );
+    case 'projects':
+      return (
+        <ProjectsView
+          projects={projects}
+          tasks={tasks}
+          agents={agents}
+          goals={goals}
+          onOpenChat={onOpenChat}
+          onOpenTask={onOpenTask}
+          onCreateProject={onCreateProject}
+          onUpdateProject={onUpdateProject}
+          busy={busy}
+        />
+      );
+    case 'goals':
+      return (
+        <GoalsView
+          goals={goals}
+          agents={agents}
+          onOpenChat={onOpenChat}
+          onCreateGoal={onCreateGoal}
+          onUpdateGoal={onUpdateGoal}
+          busy={busy}
+        />
+      );
+    case 'cases':
+      return (
+        <CasesView
+          cases={cases}
+          agents={agents}
+          onOpenChat={onOpenChat}
+          onCreateCase={onCreateCase}
           busy={busy}
         />
       );
