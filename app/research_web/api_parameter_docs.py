@@ -799,6 +799,24 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
         "/api/research/institute/",
         "投研研究所待拍板决策 ID",
     ),
+    (
+        "path",
+        "message_id",
+        "/api/research/institute/",
+        "投研研究所 1v1 对话消息 ID",
+    ),
+    (
+        "path",
+        "project_id",
+        "/api/research/institute/",
+        "投研研究所研究项目 ID",
+    ),
+    (
+        "path",
+        "goal_id",
+        "/api/research/institute/",
+        "投研研究所 OKR 研究目标 ID",
+    ),
 )
 
 

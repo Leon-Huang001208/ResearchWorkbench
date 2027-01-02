@@ -62,9 +62,10 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     items: [
       { id: 'dashboard', label: '总览', href: '#/institute?section=dashboard', icon: 'gauge' },
       { id: 'chat', label: '团队对话', href: '#/institute?section=chat', icon: 'chat' },
+      { id: 'tasks', label: '任务工单', href: '#/institute?section=tasks', icon: 'listChecks' },
+      { id: 'projects', label: '研究项目', href: '#/institute?section=projects', icon: 'folder' },
       { id: 'agents', label: '组织架构', href: '#/institute?section=agents', icon: 'network' },
       { id: 'skills', label: '技能池', href: '#/institute?section=skills', icon: 'spark' },
-      { id: 'decisions', label: '待拍板', href: '#/institute?section=decisions', icon: 'listChecks' },
     ],
   },
   {

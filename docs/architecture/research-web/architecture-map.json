@@ -11508,6 +11508,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/institute/agents/{agent_id}/runs",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/agents/{agent_id}/runs",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/institute/agents/{agent_id}/messages",
       "source": "app/research_web/rsi_institute/routes.py",
       "declaredPath": "/agents/{agent_id}/messages",
@@ -11518,6 +11525,27 @@
       "path": "/api/research/institute/agents/{agent_id}/messages",
       "source": "app/research_web/rsi_institute/routes.py",
       "declaredPath": "/agents/{agent_id}/messages",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/institute/agents/{agent_id}/messages",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/agents/{agent_id}/messages",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/messages/{message_id}/feedback",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/messages/{message_id}/feedback",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/messages/{message_id}/to-task",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/messages/{message_id}/to-task",
       "prefix": "/api/research/institute"
     },
     {
@@ -11528,10 +11556,31 @@
       "prefix": "/api/research/institute"
     },
     {
+      "method": "GET",
+      "path": "/api/research/institute/tasks/{task_id}",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/tasks/{task_id}",
+      "prefix": "/api/research/institute"
+    },
+    {
       "method": "PATCH",
       "path": "/api/research/institute/tasks/{task_id}",
       "source": "app/research_web/rsi_institute/routes.py",
       "declaredPath": "/tasks/{task_id}",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/tasks/{task_id}/comments",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/tasks/{task_id}/comments",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/tasks/{task_id}/run",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/tasks/{task_id}/run",
       "prefix": "/api/research/institute"
     },
     {
@@ -11553,6 +11602,48 @@
       "path": "/api/research/institute/routines/{routine_id}",
       "source": "app/research_web/rsi_institute/routes.py",
       "declaredPath": "/routines/{routine_id}",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/projects",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/projects",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/institute/projects/{project_id}",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/projects/{project_id}",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/goals",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/goals",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/institute/goals/{goal_id}",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/goals/{goal_id}",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/cases",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/cases",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/smoke",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/smoke",
       "prefix": "/api/research/institute"
     },
     {

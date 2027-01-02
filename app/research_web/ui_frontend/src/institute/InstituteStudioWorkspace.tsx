@@ -1116,6 +1116,7 @@ export function InstituteStudioWorkspace({
                 connectors={workspace.connectors}
                 runs={workspace.recent_runs || []}
                 availableModels={workspace.available_models || []}
+                tasks={workspace.tasks}
                 initialAgentId={orgInitialAgentId}
                 onClearInitialAgent={handleClearInitialAgent}
                 onOpenChat={handleOpenChat}

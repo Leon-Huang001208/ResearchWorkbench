@@ -221,6 +221,23 @@ function classifyShellChunk(id) {
   }
 
   // Vibe Investing Batch 2 isolated lazy chunks (each strictly <190 KiB, zero cycles).
+  // Acyclic institute DAG: ws-institute-studio -> {ws-institute-org, ws-institute-ops} -> ws-institute-core
+  if (
+    norm.includes('/src/institute/api') ||
+    norm.includes('/src/institute/types')
+  ) {
+    return 'ws-institute-core';
+  }
+  if (
+    norm.includes('/src/institute/InstituteOrgView') ||
+    norm.includes('/src/institute/TaskDetailModal') ||
+    norm.includes('/src/styles/vibe-institute-org')
+  ) {
+    return 'ws-institute-org';
+  }
+  if (norm.includes('/src/institute/InstituteOpsViews')) {
+    return 'ws-institute-ops';
+  }
   if (
     norm.includes('/src/institute/') ||
     norm.includes('/src/styles/vibe-institute-')

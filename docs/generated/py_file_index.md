@@ -29078,8 +29078,17 @@ Classes:
 - `CreateAgentBody`
 - `UpdateAgentBody`
 - `SendMessageBody`
+- `MessageFeedbackBody`
+- `MessageToTaskBody`
 - `CreateTaskBody`
 - `UpdateTaskBody`
+- `TaskCommentBody`
+- `RunTaskBody`
+- `CreateProjectBody`
+- `UpdateProjectBody`
+- `CreateGoalBody`
+- `UpdateGoalBody`
+- `CreateCaseBody`
 - `SaveSkillBody`
 - `ResolveDecisionBody`
 - `ToggleRoutineBody`
@@ -29095,20 +29104,93 @@ Functions:
   - Create a custom researcher agent (`built_in=false`).
 - `update_institute_agent`
   - Update an agent's status, metadata, parent_id, or skill/connector bindings.
+- `get_institute_agent_runs`
+  - Return execution run history for a specific agent.
 - `get_institute_agent_messages`
   - Return 1v1 message history with an agent (seeding 1 opening message on first open).
 - `post_institute_agent_message`
   - Send a 1v1 message to an agent, receive a grounded reply, and optionally create a task.
+- `delete_institute_agent_messages`
+  - Clear an agent's 1v1 message history and seed a fresh opening greeting.
+- `post_institute_message_feedback`
+  - Record thumbs-up/down/clear feedback for a chat message.
+- `convert_institute_message_to_task`
+  - Convert a chat message into a persisted research task.
 - `create_institute_task`
   - Create a new research task (`RWB-xxx`).
+- `get_institute_task_detail`
+  - Return task detail with comment stream and run history.
 - `update_institute_task`
   - Update an existing research task.
+- `post_institute_task_comment`
+  - Add a comment to a task and optionally trigger immediate agent execution.
+- `run_institute_task`
+  - Dispatch the task's assigned researcher agent via runtime_bridge.
 - `save_institute_skill`
   - Create a new Skill (`v1.0`) or bump version & changelog on an existing Skill.
 - `resolve_institute_decision`
   - Resolve an investment committee decision (`approve` / `revise` / `reject`).
 - `toggle_institute_routine`
   - Toggle a scheduled research routine on or off.
+- `create_institute_project`
+  - Create a research project (`PRJ-xxx`).
+- `update_institute_project`
+  - Update a research project.
+- `create_institute_goal`
+  - Create a hierarchical OKR research goal (`OKR-xxx`).
+- `update_institute_goal`
+  - Update an OKR research goal.
+- `create_institute_case`
+  - Create a historical PIT review case (`CASE-xxx`).
+- `run_institute_integration_smoke`
+  - Execute 4 lightweight real engine checks and persist the smoke status.
+
+
+## `app/research_web/rsi_institute/runtime_bridge.py`
+
+Module docstring:
+> Real RWB LLM runtime bridge with honest deterministic PIT fallback.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `dataclasses`
+- `datetime`
+- `harness_registry`
+- `httpx`
+- `logging`
+- `os`
+- `pathlib`
+- `time`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `RuntimeProfile`
+  - Internal resolved OpenAI-compatible runtime profile (token kept in memory only).
+  - methods: label
+- `BridgeExecutionResult`
+  - Normalized execution output returned by `execute_agent_turn`.
+
+Functions:
+- `_now_iso`
+- `_is_loopback_url`
+- `_safe_validate_url`
+- `_clean_output_text`
+- `_discover_profiles`
+  - Read configured `openai_compatible` profiles from local store/registry without probing.
+- `list_available_models`
+  - Return selectable model options for Workspace & Agent config UI.
+- `summarize_runtime_status`
+  - Summarize RWB LLM runtime readiness statically without external probing.
+- `resolve_llm_profile`
+  - Resolve an active RuntimeProfile for `model_id`, or return `(None, reason)`.
+- `_build_grounding_context`
+  - Build compact, strictly truthful local PIT/WorkDisk/Pilot/F5 context for system prompt.
+- `_call_openai_chat`
+  - Call an OpenAI-compatible `/chat/completions` endpoint with strict <= 20s timeout.
+- `execute_agent_turn`
+  - Execute one agent research turn via RWB LLM profile or deterministic PIT fallback.
 
 
 ## `app/research_web/rsi_institute/service.py`
@@ -29143,6 +29225,8 @@ Functions:
 - `_db_path`
 - `_store_lock`
 - `_harden_db_file`
+- `_migrate_schema`
+  - Idempotently add v2 columns to pre-existing `rsi_institute.sqlite3` tables.
 - `connect_db`
   - Open the per-store WAL SQLite database with strict transaction discipline.
 - `_safe_json_loads`
@@ -29170,18 +29254,29 @@ Functions:
 - `_build_connectors`
   - Summarize real local connectors without any active external probing.
 - `_append_audit_conn`
+- `_seed_v2_modules_conn`
+  - Idempotently seed preset goals, projects, cases, and backfill agent system prompts.
 - `_ensure_seeded`
-  - Idempotently seed the 15-agent institute workspace for a new owner.
+  - Idempotently seed the 15-agent institute workspace and v2 modules for an owner.
 - `_serialize_agent`
 - `_serialize_task`
 - `_serialize_decision`
 - `_serialize_skill`
 - `_serialize_routine`
 - `_serialize_message`
+- `_serialize_run`
+- `_serialize_task_comment`
+- `_serialize_project`
+- `_serialize_goal`
+- `_serialize_case`
+- `_serialize_persisted_artifact`
+- `_default_smoke_status`
+- `_serialize_smoke_row`
 - `_serialize_audit`
 - `_build_artifacts`
 - `_build_dashboard`
 - `_load_agent_task_stats`
+- `_compute_project_task_stats`
 - `get_workspace`
   - Return full Research Institute Studio workspace payload.
 - `create_agent`
@@ -29189,6 +29284,8 @@ Functions:
 - `_has_parent_cycle`
 - `update_agent`
   - Update an agent's status, metadata, parent_id, or skill/connector bindings.
+- `get_agent_runs`
+  - Return execution run history for a specific researcher agent.
 - `_default_drill_href_for_agent`
 - `_build_opening_message`
   - Build a real, grounded opening readiness message for an agent.
@@ -29198,19 +29295,50 @@ Functions:
   - Generate a grounded, domain-specific research reply from real local facts.
 - `get_agent_messages`
   - Return 1v1 message history for an agent (idempotently seeding 1 opening message).
+- `_next_seq_conn`
 - `_next_task_seq_conn`
+- `_load_bound_skills_conn`
+- `_summarize_pilots_map`
+- `_insert_run_conn`
 - `post_agent_message`
-  - Persist user message, generate grounded reply, and optionally create a linked task.
+  - Persist user message, run agent via runtime_bridge, record run, and optionally create task.
+- `set_message_feedback`
+  - Persist thumbs-up/down/clear feedback on an assistant/chat message.
+- `clear_agent_messages`
+  - Clear an agent's 1v1 chat history and re-seed 1 concise readiness greeting.
+- `convert_message_to_task`
+  - Convert an existing chat message into a persisted research task (`RWB-xxx`).
 - `create_task`
   - Create a new institute research task with auto-incrementing `RWB-xxx` code.
 - `update_task`
-  - Update a task's status, assignee, priority, or title and write an audit log.
+  - Update a task's status, assignee, priority, title, description, project, or goal.
+- `get_task_detail`
+  - Return full task details along with its comment stream and execution runs.
+- `run_task`
+  - Dispatch the task's assigned agent via runtime_bridge, record run, comment & artifact.
+- `add_task_comment`
+  - Append a user comment to a task and optionally trigger immediate agent execution.
 - `save_skill`
   - Create a new Skill (`v1.0`) or bump minor version & changelog on existing Skill.
 - `resolve_decision`
   - Resolve an investment committee decision (`approve` | `revise` | `reject`).
 - `toggle_routine`
   - Toggle a scheduled research routine on or off and record an audit entry.
+- `_load_project_task_stats_conn`
+- `_load_agent_name_map_conn`
+- `create_project`
+  - Create a research project (`PRJ-xxx`) and persist in SQLite.
+- `update_project`
+  - Update an existing research project's metadata, status, progress, or lead.
+- `_has_goal_parent_cycle`
+- `create_goal`
+  - Create a hierarchical OKR research goal (`OKR-xxx`).
+- `update_goal`
+  - Update an existing OKR research goal.
+- `create_case`
+  - Create a historical PIT review case (`CASE-xxx`).
+- `run_integration_smoke`
+  - Run 4 real lightweight engine checks (zero external 8443 probing) and persist result.
 
 
 ## `app/research_web/rsi_kline_annotator/__init__.py`

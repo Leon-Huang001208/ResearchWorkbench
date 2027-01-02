@@ -1901,8 +1901,13 @@
 }
 
 .inst-task-detail-prop-select {
-  block-size: var(--space-7);
+  block-size: var(--space-8);
+  padding-block: 0;
   font-size: var(--text-xs);
+  line-height: var(--space-8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .inst-task-detail-prop-val {
