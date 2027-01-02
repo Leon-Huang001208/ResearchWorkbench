@@ -35,7 +35,8 @@ COMPANY_DESCRIPTION = (
     "（只读投研模式，严格隔离研发工作区）"
 )
 
-PREFERRED_ADAPTERS = ("codex_local", "claude_local", "gemini_local", "cursor", "opencode_local")
+DEFAULT_WORKSPACE_DIR = Path.home() / ".research-workbench" / "paperclip-workspace"
+PREFERRED_ADAPTERS = ("claude_local", "codex_local", "gemini_local", "cursor", "opencode_local")
 
 log = logging.getLogger("scripts.paperclip_institute_seed")
 
@@ -562,7 +563,8 @@ def _select_adapter(client: PaperclipClient) -> tuple[str, dict[str, Any]]:
             f"No active local adapter found in /api/adapters: {list(available)}"
         )
 
-    adapter_config: dict[str, Any] = {"timeoutSec": 180}
+    DEFAULT_WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+    adapter_config: dict[str, Any] = {"cwd": str(DEFAULT_WORKSPACE_DIR)}
     return chosen, adapter_config
 
 

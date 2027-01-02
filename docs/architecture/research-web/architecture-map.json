@@ -11761,6 +11761,27 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/paperclip/mcp",
+      "source": "app/research_web/paperclip_embed/rwb_mcp.py",
+      "declaredPath": "/mcp",
+      "prefix": "/api/research/paperclip"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/paperclip/mcp/tools",
+      "source": "app/research_web/paperclip_embed/rwb_mcp.py",
+      "declaredPath": "/mcp/tools",
+      "prefix": "/api/research/paperclip"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/paperclip/mcp",
+      "source": "app/research_web/paperclip_embed/rwb_mcp.py",
+      "declaredPath": "/mcp",
+      "prefix": "/api/research/paperclip"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/f5-kline/{symbol}/ai-draw",
       "source": "app/research_web/rsi_kline_annotator/routes.py",
       "declaredPath": "/{symbol}/ai-draw",

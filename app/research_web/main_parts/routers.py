@@ -48,6 +48,7 @@ from ..mcp_runtime.routes import router as mcp_runtime_router
 from ..operations import router as operations_router
 from ..p3_platform.routes import router as p3_platform_router
 from ..paperclip_embed.routes import router as paperclip_embed_router
+from ..paperclip_embed.rwb_mcp import router as paperclip_rwb_mcp_router
 from ..pit_cockpit_routes import router as pit_cockpit_router
 from ..plugin_routes import router as plugin_router
 from ..plugins.runtime_restart import router as plugin_runtime_router
@@ -138,6 +139,7 @@ def register_routers(app: FastAPI, *, service_only: bool = False) -> None:
     app.include_router(rsi_agent_hud_router)
     app.include_router(rsi_institute_router)
     app.include_router(paperclip_embed_router)
+    app.include_router(paperclip_rwb_mcp_router)
     app.include_router(rsi_kline_annotator_router)
     app.include_router(rsi_shadow_router)
     app.include_router(vibe_workspace_router)

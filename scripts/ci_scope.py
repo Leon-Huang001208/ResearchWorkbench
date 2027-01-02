@@ -1333,6 +1333,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "app/research_web/paperclip_embed/",
         (
             "test_paperclip_embed.py",
+            "test_rwb_paperclip_mcp.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
         ),

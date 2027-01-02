@@ -17686,7 +17686,7 @@ Imports:
 - `fingpt_harness.mcp_bridge`
 - `fingpt_harness.routes`
 - `frameworks.routes`
-- ... 45 more
+- ... 46 more
 
 Functions:
 - `register_routers`
@@ -21945,6 +21945,87 @@ Functions:
   - Proxy `/paperclip-app/{path}` HTTP requests to Paperclip upstream.
 - `proxy_paperclip_websocket`
   - Bidirectional WebSocket relay for Paperclip real-time event streams.
+
+
+## `app/research_web/paperclip_embed/rwb_mcp.py`
+
+Module docstring:
+> Read-only RWB Research MCP Server (Streamable HTTP JSON-RPC 2.0) & unified tool registry.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `dataclasses`
+- `datetime`
+- `fastapi`
+- `fastapi.responses`
+- `hmac`
+- `json`
+- `logging`
+- `math`
+- `os`
+- `pathlib`
+- `re`
+- `routes`
+- `rsi_evolution_lab.pilot_a_dividend`
+- `rsi_evolution_lab.pilot_b_national_etf`
+- `rsi_kline_annotator.engine`
+- `secrets`
+- `store`
+- `typing`
+
+Classes:
+- `McpDataPaths`
+  - Resolved WorkDisk paths for RWB read-only research tools (injectable for tests).
+  - methods: bars_daily_raw, index_daily_bars, macro_series_pit, etf_shares_pit, dim_assets, market_regime_daily, csi_dividend_csv, rates_csv, to_kline_paths
+- `McpToolSpec`
+  - methods: to_mcp_descriptor
+
+Functions:
+- `resolve_mcp_data_paths`
+  - Resolve effective WorkDisk data paths (respecting optional test env overrides).
+- `ensure_mcp_bearer_token`
+  - Return the local loopback MCP bearer token, creating a 0o600 token file if absent.
+- `_is_loopback_request`
+- `_authenticate_mcp_request`
+  - Enforce loopback + (Bearer token OR authenticated RWB primary principal).
+- `_iso_mtime`
+- `_coerce_int`
+- `_coerce_float`
+- `_round_opt`
+- `_unavailable`
+- `tool_workdisk_catalog`
+  - Scan WorkDisk bronze parquet tables and hsscsoy-timing directory.
+- `tool_query_ohlcv`
+  - Lazy-load OHLCV from bars_daily_raw.parquet / index_daily_bars.parquet with strict PIT cutoff.
+- `tool_query_macro`
+  - Query strict-PIT macro series from macro_series_pit.parquet.
+- `tool_query_national_etf_flow`
+  - Aggregate 8 core National-Team broad-based ETF shares & net flow with strict PIT cutoff.
+- `tool_f5_kline_annotate`
+  - Run deterministic 0-Token F5 K-line geometry & 750-bar PIT accuracy stats (compact summary).
+- `_compact_pilot_payload`
+- `tool_run_pilot_a_dividend`
+  - Run Pilot A CSI Dividend (H00922.CSI) strict T-1 locked Vault empirical proof.
+- `tool_run_pilot_b_national_etf`
+  - Run Pilot B National-Team Broad-ETF net-flow strict T-1 locked Vault empirical proof.
+- `_lookup_latest_real_date`
+  - Return ``(latest_trade_date, source_table)`` from local WorkDisk parquet if reachable.
+- `tool_institute_pit_audit`
+  - Buy-side red-team compliance & anti-lookahead self-audit.
+- `list_mcp_tools`
+  - Return MCP-standard descriptor dicts for all registered read-only tools.
+- `execute_mcp_tool`
+  - Execute a registered read-only RWB MCP tool deterministically.
+- `_jsonrpc_response`
+- `_auth_error_response`
+- `get_paperclip_mcp_info`
+  - Loopback + auth protected MCP server metadata endpoint.
+- `get_paperclip_mcp_tools`
+  - Read-only diagnostic listing of registered RWB MCP tools.
+- `post_paperclip_mcp_rpc`
+  - Standard MCP Streamable HTTP JSON-RPC 2.0 endpoint.
 
 
 ## `app/research_web/paperclip_embed/theme_bridge.py`
@@ -38216,6 +38297,57 @@ Functions:
 - `main`
 
 
+## `scripts/paperclip_rwb_wire.py`
+
+Module docstring:
+> Idempotent wiring of Research Workbench (RWB) capabilities into local Paperclip (127.0.0.1:8090).
+
+Imports:
+- `__future__`
+- `argparse`
+- `dataclasses`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `stat`
+- `sys`
+- `time`
+- `typing`
+- `urllib.error`
+- `urllib.parse`
+- `urllib.request`
+
+Classes:
+- `PaperclipWireError`
+  - Fail-closed error raised during Paperclip RWB capability wiring.
+- `RwbSkillSpec`
+  - methods: render_markdown
+- `PaperclipClient`
+  - Minimal stdlib JSON HTTP client for local Paperclip API.
+  - methods: __init__, request, get, post, patch, put
+
+Functions:
+- `_configure_logging`
+- `_validate_loopback_url`
+- `_validate_workspace_dir`
+- `_write_text_idempotent`
+- `_provision_workspace`
+- `_resolve_company`
+- `_list_active_agents`
+- `_verify_claude_local_env`
+- `_agent_needs_adapter_upgrade`
+- `_upgrade_and_resume_agents`
+- `_ensure_skills`
+- `_sync_agent_skills`
+- `_read_local_mcp_token`
+- `_ensure_mcp_secret`
+- `_ensure_mcp_connector`
+- `wire_rwb_to_paperclip`
+- `_build_parser`
+- `main`
+
+
 ## `scripts/paperclip_service.py`
 
 Module docstring:
@@ -38877,6 +39009,27 @@ Functions:
 - `_print_result`
 - `_dispatch_subcommand`
 - `build_parser`
+- `main`
+
+
+## `scripts/rwb_research_tool.py`
+
+Module docstring:
+> Local read-only CLI wrapper over the unified RWB MCP research tool registry.
+
+Imports:
+- `__future__`
+- `app.research_web.paperclip_embed.rwb_mcp`
+- `argparse`
+- `json`
+- `logging`
+- `pathlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_emit_json`
+- `_build_parser`
 - `main`
 
 
