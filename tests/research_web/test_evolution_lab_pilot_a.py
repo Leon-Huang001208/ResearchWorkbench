@@ -76,9 +76,13 @@ def _write_deterministic_fixture(tmp_path: Path) -> tuple[Path, Path]:
             cyc = math.sin(idx / 110.0) * 0.0085 + math.cos(idx / 43.0) * 0.004
             daily_r = 0.0003 + cyc
             if d_str.startswith(("2024-06", "2024-07")):
-                daily_r = -0.0035
+                daily_r = -0.0045
+            elif d_str.startswith("2024-08"):
+                daily_r = -0.0025
+            elif "2024-09-18" <= d_str <= "2024-10-08":
+                daily_r = 0.014
             elif d_str.startswith("2024-09"):
-                daily_r = 0.0065
+                daily_r = -0.0015
             close = max(1200.0, close * (1.0 + daily_r))
             tri = max(1500.0, tri * (1.0 + daily_r + 0.00015))
             csi_all = max(1500.0, csi_all * (1.0 + daily_r * 0.8 + 0.001 * math.sin(idx / 55.0)))
@@ -86,6 +90,8 @@ def _write_deterministic_fixture(tmp_path: Path) -> tuple[Path, Path]:
             dy = 4.6 - 0.8 * math.sin(idx / 160.0)
             if d_str == "2024-07-12":
                 dy += 1.2  # simulate ex-dividend single-day spike
+            elif "2024-07-15" <= d_str <= "2024-09-25":
+                dy -= 1.35  # post-dividend yield compression pushes V1 out before Sept rally
             cgb10 = 3.2 - 0.00045 * idx + 0.25 * math.cos(idx / 190.0)
             cgb1 = max(0.8, cgb10 - 0.55)
             div_writer.writerow(

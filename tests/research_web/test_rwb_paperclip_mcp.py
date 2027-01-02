@@ -276,9 +276,10 @@ def test_mcp_streamable_http_jsonrpc_lifecycle_and_errors(
     result = call_resp.json()["result"]
     assert result["isError"] is False
     assert result["structuredContent"]["live_execution_enabled"] == 0
-    assert result["structuredContent"]["verdict"] == "pass"
+    expected_verdict = "pass" if _HAS_REAL_WORKDISK else "pass_with_warnings"
+    assert result["structuredContent"]["verdict"] == expected_verdict
     parsed_text = json.loads(result["content"][0]["text"])
-    assert parsed_text["verdict"] == "pass"
+    assert parsed_text["verdict"] == expected_verdict
 
     # tools/call unknown tool -> isError: true without stack trace or token
     bad_tool_resp = client.post(

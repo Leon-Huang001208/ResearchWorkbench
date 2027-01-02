@@ -1817,7 +1817,7 @@ def build_architecture_git_history(limit: int = 6) -> dict[str, Any]:
             cwd=str(_REPO_ROOT),
             capture_output=True,
             text=True,
-            timeout=2.0,
+            timeout=8.0,
             check=False,
         )
     except Exception as exc:  # noqa: BLE001

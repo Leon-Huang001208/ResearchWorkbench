@@ -12640,6 +12640,22 @@ Functions:
   - Create the controlled single-user `/mcp/harness` Streamable HTTP router for main.py.
 
 
+## `app/research_web/fingpt_harness/mcp_bridge_parts/rsi600_tool_specs.py`
+
+Module docstring:
+> Static MCP JSON-Schema tool specifications for the 16 RSI-600 pillar tools.
+
+Imports:
+- `__future__`
+- `research_rsi`
+- `rsi_knowledge`
+- `rsi_matrix`
+- `rsi_personal_exam`
+- `rsi_portfolio.decision_center`
+- `rsi_today`
+- `typing`
+
+
 ## `app/research_web/fingpt_harness/mcp_bridge_parts/rsi600_tools.py`
 
 Module docstring:
@@ -12655,6 +12671,7 @@ Imports:
 - `pathlib`
 - `re`
 - `research_rsi`
+- `rsi600_tool_specs`
 - `rsi_deep_research.company_valuation`
 - `rsi_deep_research.macro_clock`
 - `rsi_knowledge`

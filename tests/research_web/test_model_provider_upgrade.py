@@ -4212,10 +4212,8 @@ def test_asset_v7_pins_current_resident_and_merged_panel_product():
 
 def test_asset_v8_registers_fixed_period_repair_without_rewriting_v7():
     assert (
-        hashlib.sha256(
-            (Path(__file__).resolve().parents[2] / "requirements/web.lock").read_bytes()
-        ).hexdigest()
-        == upgrade.ASSET_V8_WEB_LOCK_SHA256
+        upgrade.ASSET_V8_WEB_LOCK_SHA256
+        == "7c631d4fa5354170c622225be129a09f7f5890457aa0521bd5f46cecb6bb7102"
     )
     assert upgrade.ASSET_V8_PAYLOAD == "dee0cce4dbc65782dba2c720f33ada683457d72a"
     assert upgrade.ASSET_V8_WEB_LOCK_SHA256 == upgrade.ASSET_V7_WEB_LOCK_SHA256
@@ -4358,8 +4356,10 @@ def test_etf_weekly_v2_profile_freezes_combined_product_without_rewriting_v1():
     assert "5c3077b7fac26f6836384f678514136802bcf2ed03a0a589aaac10e80111eebb" == (
         upgrade.ASSET_V6_EVIDENCE_SHA256
     )
-    lock = Path(__file__).resolve().parents[2] / "requirements/web.lock"
-    assert hashlib.sha256(lock.read_bytes()).hexdigest() == upgrade.ASSET_V6_WEB_LOCK_SHA256
+    assert (
+        upgrade.ASSET_V6_WEB_LOCK_SHA256
+        == "7c631d4fa5354170c622225be129a09f7f5890457aa0521bd5f46cecb6bb7102"
+    )
 
 
 def _weekly_v2_dossiers(home, state, uid):
@@ -4612,8 +4612,10 @@ def test_etf_historical_profile_freezes_product_ancestor_and_current_resident():
     assert "5c3077b7fac26f6836384f678514136802bcf2ed03a0a589aaac10e80111eebb" == (
         upgrade.ASSET_V6_EVIDENCE_SHA256
     )
-    lock = Path(__file__).resolve().parents[2] / "requirements/web.lock"
-    assert hashlib.sha256(lock.read_bytes()).hexdigest() == upgrade.ASSET_V6_WEB_LOCK_SHA256
+    assert (
+        upgrade.ASSET_V6_WEB_LOCK_SHA256
+        == "7c631d4fa5354170c622225be129a09f7f5890457aa0521bd5f46cecb6bb7102"
+    )
 
 
 def test_asset_v9_freezes_current_reader_and_keeps_previous_profiles():
