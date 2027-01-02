@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, Header, Path, Request, Response
+from fastapi import APIRouter, Body, Header, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..report_workflows.draft_handoff import resolve_request_principal
@@ -24,6 +24,7 @@ from . import service
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/research/institute", tags=["rsi-institute"])
+_OPTIONAL_BODY = Body(default=None)
 
 
 def _resolve_store_and_owner(request: Request, response: Response) -> tuple[Any, str]:
@@ -77,6 +78,9 @@ class CreateAgentBody(BaseModel):
     avatar_tone: str = Field(default="accent", max_length=32)
     skill_ids: list[str] | None = Field(default=None, max_length=64)
     connector_ids: list[str] | None = Field(default=None, max_length=32)
+    system_prompt: str = Field(default="", max_length=6000)
+    model_id: str = Field(default="auto", max_length=120)
+    budget_limit_cny: float = Field(default=100.0, ge=0.0, le=1_000_000.0)
 
 
 class UpdateAgentBody(BaseModel):
@@ -87,6 +91,10 @@ class UpdateAgentBody(BaseModel):
     division: str | None = Field(default=None, min_length=1, max_length=60)
     parent_id: str | None = Field(default=None, max_length=64)
     bio: str | None = Field(default=None, max_length=1000)
+    runtime: str | None = Field(default=None, min_length=1, max_length=80)
+    system_prompt: str | None = Field(default=None, max_length=6000)
+    model_id: str | None = Field(default=None, min_length=1, max_length=120)
+    budget_limit_cny: float | None = Field(default=None, ge=0.0, le=1_000_000.0)
     skill_ids: list[str] | None = Field(default=None, max_length=64)
     connector_ids: list[str] | None = Field(default=None, max_length=32)
 
@@ -99,6 +107,19 @@ class SendMessageBody(BaseModel):
     symbol: str | None = Field(default=None, max_length=32)
 
 
+class MessageFeedbackBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    feedback: Literal["up", "down", "clear"]
+
+
+class MessageToTaskBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str | None = Field(default=None, max_length=200)
+    priority: Literal["high", "medium", "low"] = "medium"
+
+
 class CreateTaskBody(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -108,6 +129,8 @@ class CreateTaskBody(BaseModel):
     priority: Literal["high", "medium", "low"] = "medium"
     symbol: str = Field(default="", max_length=32)
     drill_href: str = Field(default="", max_length=300)
+    project_id: str | None = Field(default=None, max_length=64)
+    goal_id: str | None = Field(default=None, max_length=64)
 
 
 class UpdateTaskBody(BaseModel):
@@ -117,6 +140,87 @@ class UpdateTaskBody(BaseModel):
     agent_id: str | None = Field(default=None, min_length=1, max_length=64)
     priority: Literal["high", "medium", "low"] | None = None
     title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    symbol: str | None = Field(default=None, max_length=32)
+    drill_href: str | None = Field(default=None, max_length=300)
+    project_id: str | None = Field(default=None, max_length=64)
+    goal_id: str | None = Field(default=None, max_length=64)
+
+
+class TaskCommentBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    content: str = Field(min_length=1, max_length=4000)
+    trigger_run: bool = False
+
+
+class RunTaskBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    instruction: str = Field(default="", max_length=4000)
+    target_status: Literal["done", "in_progress", "open", "blocked", "cancelled"] | None = None
+
+
+class CreateProjectBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=160)
+    description: str = Field(default="", max_length=2000)
+    lead_agent_id: str | None = Field(default=None, max_length=64)
+    goal_id: str | None = Field(default=None, max_length=64)
+    target_date: str = Field(default="", max_length=32)
+    status: Literal["active", "paused", "completed"] = "active"
+    progress_pct: int = Field(default=0, ge=0, le=100)
+
+
+class UpdateProjectBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    status: Literal["active", "paused", "completed"] | None = None
+    progress_pct: int | None = Field(default=None, ge=0, le=100)
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=2000)
+    lead_agent_id: str | None = Field(default=None, min_length=1, max_length=64)
+    goal_id: str | None = Field(default=None, max_length=64)
+    target_date: str | None = Field(default=None, max_length=32)
+
+
+class CreateGoalBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=2000)
+    parent_id: str | None = Field(default=None, max_length=64)
+    owner_agent_id: str | None = Field(default=None, max_length=64)
+    target_metric: str = Field(default="", max_length=300)
+    progress_pct: int = Field(default=0, ge=0, le=100)
+    status: Literal["on_track", "at_risk", "achieved", "paused"] = "on_track"
+
+
+class UpdateGoalBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    status: Literal["on_track", "at_risk", "achieved", "paused"] | None = None
+    progress_pct: int | None = Field(default=None, ge=0, le=100)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    target_metric: str | None = Field(default=None, max_length=300)
+    parent_id: str | None = Field(default=None, max_length=64)
+    owner_agent_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class CreateCaseBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=200)
+    event_date: str = Field(min_length=1, max_length=32)
+    symbol: str = Field(default="", max_length=32)
+    market_regime: str = Field(default="", max_length=80)
+    verdict: Literal["validated", "rejected", "observing"] = "observing"
+    summary: str = Field(min_length=1, max_length=3000)
+    lesson: str = Field(default="", max_length=2000)
+    agent_id: str | None = Field(default=None, max_length=64)
+    drill_href: str = Field(default="", max_length=300)
 
 
 class SaveSkillBody(BaseModel):
@@ -173,6 +277,9 @@ def create_institute_agent(
         avatar_tone=body.avatar_tone,
         skill_ids=body.skill_ids,
         connector_ids=body.connector_ids,
+        system_prompt=body.system_prompt,
+        model_id=body.model_id,
+        budget_limit_cny=body.budget_limit_cny,
     )
 
 
@@ -189,6 +296,17 @@ def update_institute_agent(
     _require_user_action(x_research_user_action)
     fields = {k: getattr(body, k) for k in body.model_fields_set}
     return service.update_agent(store, owner=owner, agent_id=agent_id, fields=fields)
+
+
+@router.get("/agents/{agent_id}/runs")
+def get_institute_agent_runs(
+    request: Request,
+    response: Response,
+    agent_id: str = Path(min_length=1, max_length=64),
+) -> dict[str, Any]:
+    """Return execution run history for a specific agent."""
+    store, owner = _resolve_store_and_owner(request, response)
+    return service.get_agent_runs(store, owner=owner, agent_id=agent_id)
 
 
 @router.get("/agents/{agent_id}/messages")
@@ -223,6 +341,59 @@ def post_institute_agent_message(
     )
 
 
+@router.delete("/agents/{agent_id}/messages")
+def delete_institute_agent_messages(
+    request: Request,
+    response: Response,
+    agent_id: str = Path(min_length=1, max_length=64),
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+) -> dict[str, Any]:
+    """Clear an agent's 1v1 message history and seed a fresh opening greeting."""
+    store, owner = _resolve_store_and_owner(request, response)
+    _require_user_action(x_research_user_action)
+    return service.clear_agent_messages(store, owner=owner, agent_id=agent_id)
+
+
+@router.post("/messages/{message_id}/feedback")
+def post_institute_message_feedback(
+    body: MessageFeedbackBody,
+    request: Request,
+    response: Response,
+    message_id: str = Path(min_length=1, max_length=64),
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+) -> dict[str, Any]:
+    """Record thumbs-up/down/clear feedback for a chat message."""
+    store, owner = _resolve_store_and_owner(request, response)
+    _require_user_action(x_research_user_action)
+    return service.set_message_feedback(
+        store,
+        owner=owner,
+        message_id=message_id,
+        feedback=body.feedback,
+    )
+
+
+@router.post("/messages/{message_id}/to-task")
+def convert_institute_message_to_task(
+    request: Request,
+    response: Response,
+    message_id: str = Path(min_length=1, max_length=64),
+    body: MessageToTaskBody | None = _OPTIONAL_BODY,
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+) -> dict[str, Any]:
+    """Convert a chat message into a persisted research task."""
+    store, owner = _resolve_store_and_owner(request, response)
+    _require_user_action(x_research_user_action)
+    payload = body or MessageToTaskBody()
+    return service.convert_message_to_task(
+        store,
+        owner=owner,
+        message_id=message_id,
+        title=payload.title,
+        priority=payload.priority,
+    )
+
+
 @router.post("/tasks")
 def create_institute_task(
     body: CreateTaskBody,
@@ -242,7 +413,20 @@ def create_institute_task(
         priority=body.priority,
         symbol=body.symbol,
         drill_href=body.drill_href,
+        project_id=body.project_id,
+        goal_id=body.goal_id,
     )
+
+
+@router.get("/tasks/{task_id}")
+def get_institute_task_detail(
+    request: Request,
+    response: Response,
+    task_id: str = Path(min_length=1, max_length=64),
+) -> dict[str, Any]:
+    """Return task detail with comment stream and run history."""
+    store, owner = _resolve_store_and_owner(request, response)
+    return service.get_task_detail(store, owner=owner, task_id=task_id)
 
 
 @router.patch("/tasks/{task_id}")
@@ -258,6 +442,47 @@ def update_institute_task(
     _require_user_action(x_research_user_action)
     fields = {k: getattr(body, k) for k in body.model_fields_set}
     return service.update_task(store, owner=owner, task_id=task_id, fields=fields)
+
+
+@router.post("/tasks/{task_id}/comments")
+def post_institute_task_comment(
+    body: TaskCommentBody,
+    request: Request,
+    response: Response,
+    task_id: str = Path(min_length=1, max_length=64),
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+) -> dict[str, Any]:
+    """Add a comment to a task and optionally trigger immediate agent execution."""
+    store, owner = _resolve_store_and_owner(request, response)
+    _require_user_action(x_research_user_action)
+    return service.add_task_comment(
+        store,
+        owner=owner,
+        task_id=task_id,
+        content=body.content,
+        trigger_run=body.trigger_run,
+    )
+
+
+@router.post("/tasks/{task_id}/run")
+def run_institute_task(
+    request: Request,
+    response: Response,
+    task_id: str = Path(min_length=1, max_length=64),
+    body: RunTaskBody | None = _OPTIONAL_BODY,
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+) -> dict[str, Any]:
+    """Dispatch the task's assigned researcher agent via runtime_bridge."""
+    store, owner = _resolve_store_and_owner(request, response)
+    _require_user_action(x_research_user_action)
+    payload = body or RunTaskBody()
+    return service.run_task(
+        store,
+        owner=owner,
+        task_id=task_id,
+        instruction=payload.instruction,
+        target_status=payload.target_status,
+    )
 
 
 @router.post("/skills")
@@ -320,3 +545,116 @@ def toggle_institute_routine(
         routine_id=routine_id,
         enabled=body.enabled,
     )
+
+
+@router.post("/projects")
+def create_institute_project(
+    body: CreateProjectBody,
+    request: Request,
+    response: Response,
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+) -> dict[str, Any]:
+    """Create a research project (`PRJ-xxx`)."""
+    store, owner = _resolve_store_and_owner(request, response)
+    _require_user_action(x_research_user_action)
+    return service.create_project(
+        store,
+        owner=owner,
+        name=body.name,
+        description=body.description,
+        lead_agent_id=body.lead_agent_id,
+        goal_id=body.goal_id,
+        target_date=body.target_date,
+        status=body.status,
+        progress_pct=body.progress_pct,
+    )
+
+
+@router.patch("/projects/{project_id}")
+def update_institute_project(
+    body: UpdateProjectBody,
+    request: Request,
+    response: Response,
+    project_id: str = Path(min_length=1, max_length=64),
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+) -> dict[str, Any]:
+    """Update a research project."""
+    store, owner = _resolve_store_and_owner(request, response)
+    _require_user_action(x_research_user_action)
+    fields = {k: getattr(body, k) for k in body.model_fields_set}
+    return service.update_project(store, owner=owner, project_id=project_id, fields=fields)
+
+
+@router.post("/goals")
+def create_institute_goal(
+    body: CreateGoalBody,
+    request: Request,
+    response: Response,
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+) -> dict[str, Any]:
+    """Create a hierarchical OKR research goal (`OKR-xxx`)."""
+    store, owner = _resolve_store_and_owner(request, response)
+    _require_user_action(x_research_user_action)
+    return service.create_goal(
+        store,
+        owner=owner,
+        title=body.title,
+        description=body.description,
+        parent_id=body.parent_id,
+        owner_agent_id=body.owner_agent_id,
+        target_metric=body.target_metric,
+        progress_pct=body.progress_pct,
+        status=body.status,
+    )
+
+
+@router.patch("/goals/{goal_id}")
+def update_institute_goal(
+    body: UpdateGoalBody,
+    request: Request,
+    response: Response,
+    goal_id: str = Path(min_length=1, max_length=64),
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+) -> dict[str, Any]:
+    """Update an OKR research goal."""
+    store, owner = _resolve_store_and_owner(request, response)
+    _require_user_action(x_research_user_action)
+    fields = {k: getattr(body, k) for k in body.model_fields_set}
+    return service.update_goal(store, owner=owner, goal_id=goal_id, fields=fields)
+
+
+@router.post("/cases")
+def create_institute_case(
+    body: CreateCaseBody,
+    request: Request,
+    response: Response,
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+) -> dict[str, Any]:
+    """Create a historical PIT review case (`CASE-xxx`)."""
+    store, owner = _resolve_store_and_owner(request, response)
+    _require_user_action(x_research_user_action)
+    return service.create_case(
+        store,
+        owner=owner,
+        title=body.title,
+        event_date=body.event_date,
+        symbol=body.symbol,
+        market_regime=body.market_regime,
+        verdict=body.verdict,
+        summary=body.summary,
+        lesson=body.lesson,
+        agent_id=body.agent_id,
+        drill_href=body.drill_href,
+    )
+
+
+@router.post("/smoke")
+def run_institute_integration_smoke(
+    request: Request,
+    response: Response,
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+) -> dict[str, Any]:
+    """Execute 4 lightweight real engine checks and persist the smoke status."""
+    store, owner = _resolve_store_and_owner(request, response)
+    _require_user_action(x_research_user_action)
+    return service.run_integration_smoke(store, owner=owner)
