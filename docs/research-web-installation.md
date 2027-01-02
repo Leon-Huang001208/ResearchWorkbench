@@ -1,5 +1,7 @@
 # Research Web Native / Docker 安装与运行
 
+> **2027-01-01 Vibe Investing Batch 2 依赖锁更新（`polars>=1.20` → `polars==2.2.0`）**：经用户明确授权，在 `requirements/web.in` 新增 `polars>=1.20` 并通过 `uv pip compile --universal --python-version 3.12 --generate-hashes --no-strip-markers` 重编 `requirements/web.lock`（锁定 `polars==2.2.0` 与 `polars-runtime-32==2.2.0` 及其跨平台 wheel SHA-256 哈希），供 `app/research_web/rsi_alphapurify/` 使用。已核对 `./setup-web.sh`、`setup-web.cmd`、`scripts/setup_web.py` 与 `.github/workflows/research-web-bootstrap.yml` 无需修改入口流程；修改 `requirements/web.lock` 自动触发 `Clean Web install (macos-15)` 无缓存干净安装验证，不新增服务进程、端口或凭据通道。
+
 > **2026-12-25 V3-M1 全仓去内置化安装合同更新（纯 `8088` + 外置 Harness）**：
 > - 彻底移除内置 AlphaDesk QA（`qa_frontend` / `qa_worker` / `qa-dist` / `ai_qa`）、内置 DSH（`3081` 进程托管、`runtimes/research_web.json` 的 `dsh` 字段、`provision_dsh`、`docker/stage_dsh.py`、`scripts/dsh/`、`vendor/dsh-tabbit/`）及本地 `services/hot` Node 依赖安装。
 > - 公开入口 `./setup-web.sh`、`setup-web.cmd` 与 `python scripts/setup_web.py` 保持从干净 checkout 一键安装：创建受管 `.venv`（Python 3.12 + `requirements/web.lock` 哈希校验 + 离线 `cjpy`）、使用 Node 24 构建 `app/research_web/ui/shell-dist/`（随 wheel 打包）、按需安装可选 `services/ai_news` 依赖，并仅管理 `8088` 回环 Web 服务（无 `3081` 或 `qa_worker`）。

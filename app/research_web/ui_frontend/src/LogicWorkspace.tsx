@@ -286,7 +286,6 @@ export function LogicWorkspace({
         </StatusBanner>
       ) : null}
 
-      {/* Active Sub-View */}
       {subView === 'pulse' ? (
         <LogicPulseView
           refreshTick={refreshTick}

@@ -46,6 +46,21 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
       { keys: ['Esc'], label: '逐级关闭浮层、高亮或退出下钻' },
     ],
   },
+  'institute': {
+    id: 'institute',
+    module: '研究所',
+    title: '投研研究所',
+    tagline: '基于 Paperclip 协同编排与严格只读 PIT 研究湖的 15 席多 Agent 投研研究所工作区。',
+    modules: [
+      { name: '总览与组织架构', summary: '统一查看研究所运行 KPI、三级汇报架构、待拍板审批与研究项目进度。' },
+      { name: '团队对话与任务工单', summary: '直接与投委会、总量、六大产业、金工与红队研究员对话并派发可追溯任务工单。' },
+      { name: '研究员与技能池', summary: '管理研究员提示词、模型绑定、预算上限以及可复用的 PIT 投研技能版本。' },
+    ],
+    steps: [
+      '从左侧子导航切换总览、团队对话、任务工单、研究项目、组织架构、研究员与技能池。',
+      '所有只读 MCP 工具与实证引擎严格禁止实盘下单（live_execution_enabled = 0）。',
+    ],
+  },
   'fingpt-terminal': {
     id: 'fingpt-terminal',
     module: 'FinGPT',
@@ -720,6 +735,7 @@ export function resolvePageGuide(
   const asset = (params.get('asset') || '').trim();
 
   if (path === 'overview' || path === 'today') return PAGE_GUIDE_CATALOG['overview'];
+  if (path === 'institute' || path.startsWith('institute/')) return PAGE_GUIDE_CATALOG['institute'];
   if (path === 'fingpt' && view === 'projects') return PAGE_GUIDE_CATALOG['fingpt-projects'];
   if (path === 'fingpt' && view === 'ask') return PAGE_GUIDE_CATALOG['fingpt-terminal'];
   if (!path || path === 'market' || path.startsWith('market/')) {

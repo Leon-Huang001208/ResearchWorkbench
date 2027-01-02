@@ -47,6 +47,8 @@ from ..mcp_registry.routes import router as mcp_registry_router
 from ..mcp_runtime.routes import router as mcp_runtime_router
 from ..operations import router as operations_router
 from ..p3_platform.routes import router as p3_platform_router
+from ..paperclip_embed.routes import router as paperclip_embed_router
+from ..paperclip_embed.rwb_mcp import router as paperclip_rwb_mcp_router
 from ..pit_cockpit_routes import router as pit_cockpit_router
 from ..plugin_routes import router as plugin_router
 from ..plugins.runtime_restart import router as plugin_runtime_router
@@ -56,17 +58,25 @@ from ..report_routes import router as report_router
 from ..report_workflow_routes import router as report_workflow_router
 from ..research_bots import router as research_bots_router
 from ..research_draft_routes import router as research_draft_router
+from ..rsi_agent_hud.routes import router as rsi_agent_hud_router
+from ..rsi_alphapurify.routes import router as rsi_alphapurify_router
 from ..rsi_autopilot.routes import router as rsi_autopilot_router
 from ..rsi_deep_research.routes import router as rsi_deep_research_router
+from ..rsi_evolution_lab.routes import router as rsi_evolution_lab_router
+from ..rsi_institute.routes import router as rsi_institute_router
+from ..rsi_kline_annotator.routes import router as rsi_kline_annotator_router
 from ..rsi_knowledge.routes import router as rsi_knowledge_router
+from ..rsi_live_bridge.routes import router as rsi_live_bridge_router
 from ..rsi_matrix.routes import router as rsi_matrix_router
 from ..rsi_personal_exam.routes import router as rsi_personal_exam_router
 from ..rsi_portfolio.routes import router as rsi_portfolio_router
+from ..rsi_shadow.routes import router as rsi_shadow_router
 from ..rsi_strategy_studio.routes import router as rsi_strategy_studio_router
 from ..rsi_today.routes import router as rsi_today_router
 from ..specialists.routes import router as specialists_router
 from ..strategy_experiments import router as strategy_experiments_router
 from ..strategy_validation.routes import router as strategy_validation_router
+from ..vibe_workspace.routes import router as vibe_workspace_router
 from ..wave6_platform_routes import router as wave6_platform_router
 from ..workbench import router as workbench_router
 
@@ -123,6 +133,16 @@ def register_routers(app: FastAPI, *, service_only: bool = False) -> None:
     app.include_router(rsi_portfolio_router)
     app.include_router(rsi_personal_exam_router)
     app.include_router(rsi_matrix_router)
+    app.include_router(rsi_live_bridge_router)
+    app.include_router(rsi_alphapurify_router)
+    app.include_router(rsi_evolution_lab_router)
+    app.include_router(rsi_agent_hud_router)
+    app.include_router(rsi_institute_router)
+    app.include_router(paperclip_embed_router)
+    app.include_router(paperclip_rwb_mcp_router)
+    app.include_router(rsi_kline_annotator_router)
+    app.include_router(rsi_shadow_router)
+    app.include_router(vibe_workspace_router)
     app.include_router(workbench_router)
     app.include_router(operations_router)
     app.include_router(architecture_topology_router)

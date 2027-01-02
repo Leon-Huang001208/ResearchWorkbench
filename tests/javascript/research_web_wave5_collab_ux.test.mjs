@@ -13,7 +13,6 @@ const SHELL_DIST_ENTRY = path.join(ROOT, 'app/research_web/ui/shell-dist/shell.j
 
 const OWNED_TSX_FILES = [
   'app/research_web/ui_frontend/src/components/CommandPaletteModal.tsx',
-  'app/research_web/ui_frontend/src/components/OnboardingGuideCard.tsx',
   'app/research_web/ui_frontend/src/components/UndoToastHost.tsx',
   'app/research_web/ui_frontend/src/components/CollaborationPanels.tsx',
 ];
@@ -443,7 +442,6 @@ async function compileWave5Bundle(nodeModulesDir) {
     export * as React from 'react';
     export * as ReactDOMClient from 'react-dom/client';
     export * from ${JSON.stringify(path.join(UI_FRONTEND, 'src/components/CommandPaletteModal.tsx'))};
-    export * from ${JSON.stringify(path.join(UI_FRONTEND, 'src/components/OnboardingGuideCard.tsx'))};
     export * from ${JSON.stringify(path.join(UI_FRONTEND, 'src/components/UndoToastHost.tsx'))};
     export * from ${JSON.stringify(path.join(UI_FRONTEND, 'src/components/CollaborationPanels.tsx'))};
     `,
@@ -612,50 +610,7 @@ test('Wave 5 React UX & Collaboration components: live rendering, keyboard, time
     await flushReact();
   }
 
-  // --- 2. OnboardingGuideCard: readiness + 3 starters + dismiss ---
-  {
-    const container = dom.document.createElement('div');
-    dom.document.body.appendChild(container);
-    const root = ReactDOMClient.createRoot(container);
-    const clickedStarters = [];
-    let dismissedCount = 0;
-
-    root.render(
-      h(mod.OnboardingGuideCard, {
-        readiness: { ready: true, coverageCount: 5320, latestTradeDate: '2026-12-30' },
-        storageKey: 'rwb_test_onboarding_dismissed',
-        onSelectStarter: (starter) => clickedStarters.push(starter.title),
-        onDismiss: () => {
-          dismissedCount += 1;
-        },
-      }),
-    );
-    await flushReact();
-
-    const starterButtons = container.querySelectorAll('[data-starter-id]');
-    assert.equal(starterButtons.length, 3);
-    assert.deepEqual(
-      starterButtons.map((b) => b.querySelector('.rwb-onboarding-starter-title')?.textContent),
-      ['中证红利全收益择时', '个股 F9 诊断', '行业深度研报'],
-    );
-    starterButtons[0].click();
-    starterButtons[1].click();
-    starterButtons[2].click();
-    assert.deepEqual(clickedStarters, ['中证红利全收益择时', '个股 F9 诊断', '行业深度研报']);
-
-    const dismissBtn = container.querySelector('[data-onboarding-dismiss="true"]');
-    assert.ok(dismissBtn);
-    dismissBtn.click();
-    await flushReact();
-    assert.equal(dismissedCount, 1);
-    assert.equal(container.querySelector('[data-onboarding-guide="true"]'), null);
-    assert.equal(dom.window.localStorage.getItem('rwb_test_onboarding_dismissed'), '1');
-
-    root.unmount();
-    await flushReact();
-  }
-
-  // --- 3. UndoToastHost: 5s default, undo click cancels expiry, unmount clears timers ---
+  // --- 2. UndoToastHost: 5s default, undo click cancels expiry, unmount clears timers ---
   {
     assert.equal(mod.DEFAULT_UNDO_TOAST_DURATION_MS, 5000);
     const container = dom.document.createElement('div');

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ChipSettingsModal, IndicatorManagerModal } from './AssetChartModals';
 import { AssetChipPanel } from './AssetChipPanel';
 import { AnnotatePopover, BenchmarkPickerPopover } from './asset_chart_parts/ChartPopovers';
@@ -11,11 +11,16 @@ import {
   type OpenPopoverKind,
 } from './asset_chart_parts/chartDefaults';
 import { useVisibilityRafBatcher } from './asset_chart_parts/visibilityRaf';
+import { useKlineAiOverlays } from './asset_chart_parts/useKlineAiOverlays';
 import type {
   AssetChartActions,
   AssetChartControllerBridge,
   AssetChartViewModel,
 } from './workspace-types';
+
+const LazyKlineAiDrawBar = lazy(() =>
+  import('./vibe/KlineAiDrawBar').then((m) => ({ default: m.KlineAiDrawBar })),
+);
 
 export {
   buildAssetBootstrapUrl,
@@ -330,12 +335,14 @@ export interface AssetChartTerminalProps {
   controller?: AssetChartControllerBridge | null;
   snapshot?: AssetChartViewModel | null;
   actions?: Partial<AssetChartActions>;
+  symbol?: string;
 }
 
 export function AssetChartTerminal({
   controller = null,
   snapshot = null,
   actions: customActions,
+  symbol = '',
 }: AssetChartTerminalProps) {
   const rootRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -372,6 +379,17 @@ export function AssetChartTerminal({
   } | null>(null);
   const priceScaleDragRef = useRef<{ startY: number; startScale: number; moved: boolean } | null>(null);
   const lastTapRef = useRef<{ kind: '' | 'main' | 'price'; time: number; y: number }>({ kind: '', time: 0, y: 0 });
+  const { getMainEChartsInstance, handleKlineOverlaysChange, handleAskFinGPTFromKline } = useKlineAiOverlays({
+    mainCanvasRef,
+    symbol,
+    chartHeight: vm.chartHeight,
+    layoutHeight: vm.layout.height,
+    visibleStart: vm.chartDataset.visibleStart,
+    visibleEnd: vm.chartDataset.visibleEnd,
+    period: vm.chartDataset.period,
+    adjustment: vm.chartDataset.adjustment,
+    overlay: vm.chartDataset.overlay,
+  });
 
   const resolvedActions = useMemo<Partial<AssetChartActions>>(
     () => ({
@@ -888,6 +906,17 @@ export function AssetChartTerminal({
           }}
         />
       </div>
+
+      {symbol ? (
+        <Suspense fallback={null}>
+          <LazyKlineAiDrawBar
+            symbol={symbol}
+            chartInstance={getMainEChartsInstance()}
+            onOverlaysChange={handleKlineOverlaysChange}
+            onAskFinGPT={handleAskFinGPTFromKline}
+          />
+        </Suspense>
+      ) : null}
 
       <IndicatorManagerModal
         open={indicatorModal.open}

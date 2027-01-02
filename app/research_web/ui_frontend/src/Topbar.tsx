@@ -357,6 +357,14 @@ const QUICK_COMMANDS: Array<{
   keywords: string;
 }> = [
   { id: 'fingpt', label: 'FinGPT', group: '研究', href: '#/fingpt?view=ask', icon: 'chat', keywords: 'AI 问答 搜索 研究 Agent 数据 查询' },
+  { id: 'institute', label: '投研研究所', group: '研究', href: '#/institute', icon: 'robot', keywords: '研究所 投研研究所 多Agent 团队对话 组织架构 技能池 待拍板 Paperclip' },
+  { id: 'institute-dashboard', label: '研究所看板', group: '研究所', href: '#/institute?section=dashboard', icon: 'gauge', keywords: '研究所 看板 KPI 审批 Paperclip' },
+  { id: 'institute-chat', label: '团队对话', group: '研究所', href: '#/institute?section=chat', icon: 'chat', keywords: '研究所 团队对话 1v1 研究员 讨论' },
+  { id: 'institute-tasks', label: '任务工单', group: '研究所', href: '#/institute?section=tasks', icon: 'listChecks', keywords: '研究所 任务工单 工单 派发 执行' },
+  { id: 'institute-projects', label: '研究所专题', group: '研究所', href: '#/institute?section=projects', icon: 'folder', keywords: '研究所 专题 目标 OKR 课题' },
+  { id: 'institute-org', label: '组织架构', group: '研究所', href: '#/institute?section=org', icon: 'network', keywords: '研究所 组织架构 三级 汇报链 投委会' },
+  { id: 'institute-agents', label: '研究员', group: '研究所', href: '#/institute?section=agents', icon: 'robot', keywords: '研究所 研究员 Agent 提示词 模型 预算' },
+  { id: 'institute-skills', label: '技能池', group: '研究所', href: '#/institute?section=skills', icon: 'spark', keywords: '研究所 技能池 Skill PIT 模板 沉淀' },
   { id: 'market-dashboard', label: '市场全景', group: '市场', href: '#/market', icon: 'gauge', keywords: '市场 全景 全球指数 广度 规模风向标 大盘' },
   { id: 'market-ranking', label: '综合排名', group: '市场', href: '#/market?view=ranking', icon: 'candles', keywords: '综合排名 九宫格 涨跌幅 5分钟 换手率 个股热图 成交额' },
   { id: 'market-sectors', label: '板块与情绪', group: '市场', href: '#/market?view=sectors', icon: 'network', keywords: '板块 行业 概念 涨停池 连板梯队 资金流向 热图' },

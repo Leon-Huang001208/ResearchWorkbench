@@ -54,6 +54,7 @@ import { TerminalArtifactsPane, TerminalHistoryPane } from './fingpt/terminal/Te
 import { TerminalComposer } from './fingpt/terminal/TerminalComposer';
 import { TerminalMessageList } from './fingpt/terminal/TerminalMessageList';
 import { TerminalModals } from './fingpt/terminal/TerminalModals';
+import { subscribeSelectToAsk } from './vibe/selectToAskBus';
 
 export type { FormProps, TerminalModel } from './fingpt/fingpt-types';
 
@@ -140,6 +141,17 @@ export function FinGPTTerminal(p: FormProps) {
     setSelected(undefined);
     setRecord(undefined);
   }, [p.accountNamespace]);
+
+  useEffect(() => {
+    return subscribeSelectToAsk(
+      (detail) => {
+        setPlainDraft(detail.prompt);
+        syncDraftToHost(detail.prompt);
+        composerRef.current?.focus();
+      },
+      { consumePending: true },
+    );
+  }, []);
 
   const mode = researchModes.find((x) => x.value === p.researchDepth) || researchModes[0];
   const sessionLoading = Boolean((p.sessionId || t.loading) && (p.loading || t.loading));

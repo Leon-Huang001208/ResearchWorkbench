@@ -55,6 +55,21 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     ],
   },
   {
+    page: 'institute',
+    title: '研究所',
+    href: '#/institute',
+    icon: 'robot',
+    items: [
+      { id: 'dashboard', label: '总览', href: '#/institute?section=dashboard', icon: 'gauge' },
+      { id: 'chat', label: '团队对话', href: '#/institute?section=chat', icon: 'chat' },
+      { id: 'tasks', label: '任务工单', href: '#/institute?section=tasks', icon: 'listChecks' },
+      { id: 'projects', label: '研究项目', href: '#/institute?section=projects', icon: 'folder' },
+      { id: 'org', label: '组织架构', href: '#/institute?section=org', icon: 'network' },
+      { id: 'agents', label: '研究员', href: '#/institute?section=agents', icon: 'robot' },
+      { id: 'skills', label: '技能池', href: '#/institute?section=skills', icon: 'spark' },
+    ],
+  },
+  {
     page: 'overview',
     title: '总览',
     href: '#/overview',
@@ -235,6 +250,10 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
     const view = activeView ?? params.get('view');
     const stage = params.get('rsi') || '';
     return item.id === (view === 'projects' && Object.hasOwn(rsiStages, stage) ? 'rsi-workbench' : 'ask');
+  }
+  if (groupPage === 'institute') {
+    const section = new URLSearchParams(h.split('?')[1] || '').get('section') || 'dashboard';
+    return item.id === section;
   }
   if (groupPage === 'skills') {
     const params = new URLSearchParams(h.split('?')[1]);

@@ -64,12 +64,12 @@ test('primary navigation exposes one active entry per business module in the agr
   const { parseRoute } = await import(new URL('core.mjs', root));
   const shell = await import(new URL('shell.mjs', root));
   assert.equal(parseRoute('#/operations').page, 'operations');
-  const labels = ['FinGPT', '总览', '市场', '资产', '情报', '逻辑', '策略', '报告', '成果', '专题', '能力', '设置'];
+  const labels = ['FinGPT', '研究所', '总览', '市场', '资产', '情报', '逻辑', '策略', '报告', '成果', '专题', '能力', '设置'];
   const rail = shell.renderPrimaryRail(parseRoute('#/assets'));
   assert.deepEqual([...rail.matchAll(/class="rail-label">([^<]+)<\/span>/g)].map(item => item[1]), labels);
   for (const [hash, activeHref] of [
     ['#/overview', '#/overview'], ['#/today', '#/overview'], ['#/market', '#/market'],
-    ['#/fingpt?view=ask', '#/fingpt?view=ask'], ['#/topics', '#/topics'],
+    ['#/fingpt?view=ask', '#/fingpt?view=ask'], ['#/institute', '#/institute'], ['#/topics', '#/topics'],
     ['#/reports', '#/reports'], ['#/delivery', '#/delivery'],
     ['#/automations', '#/skills'], ['#/skills?kind=workflow&view=plans', '#/skills'],
     ['#/skills?kind=plugin', '#/skills'],

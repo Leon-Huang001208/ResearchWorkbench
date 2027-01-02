@@ -1,0 +1,294 @@
+/* Vibe-Trading Select-to-Ask Popover (V3 Ultra-Minimalist Border-First)
+ * Strictly conforms to UI_STANDARDS.md & LangAlpha DESIGN.md:
+ * - Zero bare hex / rgb / rgba color literals
+ * - Zero bare px > 3px (only 0, 1px, 2px, 3px structural hairlines; all other metrics use tokens or rem)
+ * - Zero pills / capsules (no 999px, --radius-pill, or border-radius: 50%)
+ * - Zero decorative status dots, zero GlassCard wrappers
+ * - Border-first floating surface using --color-border-strong & --color-surface-elevated
+ * - Tabular numerals (--font-num + tabular-nums) for metadata/dates/metrics
+ * - Dual reduced-motion guardrails (prefers-reduced-motion + [data-reduced-motion="true"] + :root[data-motion='reduced'])
+ */
+
+.vibe-s2a-popover {
+  z-index: var(--z-overlay);
+  width: min(26rem, calc(100vw - var(--space-6)));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-border-strong, var(--control-line));
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-elevated, var(--color-elevated, var(--surface)));
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
+}
+
+.vibe-s2a-popover.is-floating {
+  position: fixed;
+}
+
+.vibe-s2a-popover.is-inline {
+  position: relative;
+}
+
+/* ── Header: Selected Target & Close ────────────────────────────────────────── */
+
+.vibe-s2a-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.vibe-s2a-target {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.vibe-s2a-lead-icon {
+  flex: none;
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+  margin-block-start: var(--space-0-5);
+  color: var(--muted);
+}
+
+.vibe-s2a-target-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.vibe-s2a-label {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  color: var(--text);
+}
+
+.vibe-s2a-meta {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xs);
+  line-height: var(--leading-tight);
+  color: var(--muted);
+}
+
+.vibe-s2a-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
+}
+
+.vibe-s2a-close .ui-icon {
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+}
+
+.vibe-s2a-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.vibe-s2a-close:active {
+  transform: scale(0.96);
+}
+
+.vibe-s2a-close:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+/* ── 1-Click Preset Actions ─────────────────────────────────────────────────── */
+
+.vibe-s2a-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.vibe-s2a-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: var(--space-7);
+  padding: 0 var(--space-2-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
+}
+
+.vibe-s2a-preset-btn:hover {
+  background: var(--hover);
+  border-color: var(--color-border-strong, var(--control-line));
+}
+
+.vibe-s2a-preset-btn:active {
+  transform: scale(0.96);
+}
+
+.vibe-s2a-preset-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+/* ── Optional 1-Line Custom Question + FinGPT Submit ────────────────────────── */
+
+.vibe-s2a-compose {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-s2a-input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  height: var(--space-8);
+  padding: 0 var(--space-2-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.vibe-s2a-input::placeholder {
+  color: var(--placeholder);
+}
+
+.vibe-s2a-input:focus-visible {
+  border-color: var(--color-border-strong, var(--control-line));
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 1px;
+}
+
+.vibe-s2a-submit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: var(--space-8);
+  padding: 0 var(--space-2-5);
+  border: 1px solid var(--color-border-strong, var(--control-line));
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
+}
+
+.vibe-s2a-submit .ui-icon {
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+}
+
+.vibe-s2a-submit:hover {
+  background: var(--hover);
+}
+
+.vibe-s2a-submit:active {
+  transform: scale(0.96);
+}
+
+.vibe-s2a-submit:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+/* ── Touch & Dual Reduced-Motion Guardrails ─────────────────────────────────── */
+
+@media (pointer: coarse) {
+  .vibe-s2a-preset-btn,
+  .vibe-s2a-input,
+  .vibe-s2a-submit,
+  .vibe-s2a-close {
+    min-block-size: var(--space-10);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vibe-s2a-popover,
+  .vibe-s2a-preset-btn,
+  .vibe-s2a-input,
+  .vibe-s2a-submit,
+  .vibe-s2a-close {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+[data-reduced-motion="true"] .vibe-s2a-popover,
+[data-reduced-motion="true"] .vibe-s2a-preset-btn,
+[data-reduced-motion="true"] .vibe-s2a-input,
+[data-reduced-motion="true"] .vibe-s2a-submit,
+[data-reduced-motion="true"] .vibe-s2a-close,
+:root[data-motion='reduced'] .vibe-s2a-popover,
+:root[data-motion='reduced'] .vibe-s2a-preset-btn,
+:root[data-motion='reduced'] .vibe-s2a-input,
+:root[data-motion='reduced'] .vibe-s2a-submit,
+:root[data-motion='reduced'] .vibe-s2a-close {
+  animation: none !important;
+  transition: none !important;
+}

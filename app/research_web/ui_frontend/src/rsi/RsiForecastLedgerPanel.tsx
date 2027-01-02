@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Button, RefreshButton, StateView, StatusBanner } from '../components';
 import { ShellIcon } from '../icons';
 import '../styles/rsi-wave11-forecast.css';
@@ -551,6 +551,31 @@ export function RsiForecastLedgerPanel({
     });
   }, []);
 
+  const handleSelectSettlementHint = useCallback((hint: Record<string, unknown>) => {
+    const fid = typeof hint.forecast_id === 'string' ? hint.forecast_id.trim() : '';
+    if (!fid) return;
+    setSettleError('');
+    setSettlingId(fid);
+    const actual =
+      typeof hint.suggested_actual === 'number' && Number.isFinite(hint.suggested_actual)
+        ? String(hint.suggested_actual)
+        : '';
+    const observedAt =
+      typeof hint.observed_at === 'string' && hint.observed_at.trim()
+        ? hint.observed_at.trim().slice(0, 10)
+        : todayIsoDate();
+    const sourceRef =
+      typeof hint.source_ref === 'string' && hint.source_ref.trim()
+        ? hint.source_ref.trim()
+        : String(hint.data_origin || 'local_pit_lake');
+    setSettleForm({
+      actual_value: actual,
+      observed_at: observedAt,
+      attribution: 'thesis_confirmed',
+      settlement_note: `本地数据桥接建议值（来源：${sourceRef}，待人工确认核销）`,
+    });
+  }, []);
+
   const handleSettleSubmit = useCallback(
     async (event: FormEvent<HTMLFormElement>, forecastId: string) => {
       event.preventDefault();
@@ -691,6 +716,15 @@ export function RsiForecastLedgerPanel({
           </span>
         </div>
       </div>
+
+      <Suspense fallback={null}>
+        <LazyLiveDataBridgeBar
+          mode="forecast"
+          symbol={defaultSymbol}
+          onSelectSettlementHint={handleSelectSettlementHint}
+          fetchJson={fetcher}
+        />
+      </Suspense>
 
       {composerOpen ? (
         <form
@@ -1266,5 +1300,7 @@ export function RsiForecastLedgerPanel({
     </section>
   );
 }
+
+const LazyLiveDataBridgeBar = lazy(() => import('../vibe/LiveDataBridgeBar'));
 
 export default RsiForecastLedgerPanel;

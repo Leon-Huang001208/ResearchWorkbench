@@ -131,12 +131,6 @@ function classifyShellChunk(id) {
     return 'ws-rsi600-autopilot';
   }
   if (
-    norm.includes('/src/rsi600/TodayCommandDeck') ||
-    norm.includes('/src/styles/rsi600-today')
-  ) {
-    return 'ws-rsi600-today';
-  }
-  if (
     norm.includes('/src/rsi600/StrategyStudioWorkspace') ||
     norm.includes('/src/styles/rsi600-strategy-studio')
   ) {
@@ -209,6 +203,79 @@ function classifyShellChunk(id) {
     norm.includes('/src/ResearchRsi')
   ) {
     return 'ws-rsi';
+  }
+
+  // Vibe Investing Batch 1 isolated lazy chunks (each strictly <190 KiB, zero cycles).
+  if (
+    norm.includes('/src/vibe/LiveDataBridgeBar') ||
+    norm.includes('/src/styles/vibe-live-bridge')
+  ) {
+    return 'ws-vibe-bridge';
+  }
+  if (
+    norm.includes('/src/vibe/SelectToAskPopover') ||
+    norm.includes('/src/vibe/selectToAskBus') ||
+    norm.includes('/src/styles/vibe-select-to-ask')
+  ) {
+    return 'ws-vibe-s2a';
+  }
+
+  // Vibe Investing Batch 2 isolated lazy chunks (each strictly <190 KiB, zero cycles).
+  // Acyclic institute DAG: ws-institute-studio -> {ws-institute-org, ws-institute-ops} -> ws-institute-core
+  if (
+    norm.includes('/src/institute/api') ||
+    norm.includes('/src/institute/types')
+  ) {
+    return 'ws-institute-core';
+  }
+  if (
+    norm.includes('/src/institute/InstituteOrgView') ||
+    norm.includes('/src/institute/TaskDetailModal') ||
+    norm.includes('/src/styles/vibe-institute-org')
+  ) {
+    return 'ws-institute-org';
+  }
+  if (norm.includes('/src/institute/InstituteOpsViews')) {
+    return 'ws-institute-ops';
+  }
+  if (
+    norm.includes('/src/institute/') ||
+    norm.includes('/src/styles/vibe-institute-')
+  ) {
+    return 'ws-institute-studio';
+  }
+  if (
+    norm.includes('/src/vibe/AgentHudRail') ||
+    norm.includes('/src/vibe/AgentWarRoomPanel') ||
+    norm.includes('/src/styles/vibe-agent-hud')
+  ) {
+    return 'ws-vibe-agent-hud';
+  }
+  if (
+    norm.includes('/src/vibe/KlineAiDrawBar') ||
+    norm.includes('/src/vibe/KlineSignalDrawer') ||
+    norm.includes('/src/styles/vibe-kline-ai')
+  ) {
+    return 'ws-vibe-kline-ai';
+  }
+  if (
+    norm.includes('/src/vibe/EvolutionLabPanel') ||
+    norm.includes('/src/styles/vibe-evolution-lab')
+  ) {
+    return 'ws-vibe-evolution-lab';
+  }
+  if (
+    norm.includes('/src/vibe/AlphaPurifyPanel') ||
+    norm.includes('/src/styles/vibe-alphapurify')
+  ) {
+    return 'ws-vibe-alphapurify';
+  }
+  if (
+    norm.includes('/src/vibe/DomainModuleShell') ||
+    norm.includes('/src/vibe/registerVibeExtensions') ||
+    norm.includes('/src/styles/vibe-convergence')
+  ) {
+    return 'ws-vibe-convergence';
   }
 
   // Strict 5-layer FinGPT DAG (zero circular chunks):

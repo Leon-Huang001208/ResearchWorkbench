@@ -16,7 +16,6 @@ const OWNED_TSX_FILES = [
   'app/research_web/ui_frontend/src/entry.tsx',
   'app/research_web/ui_frontend/src/workbench.tsx',
   'app/research_web/ui_frontend/src/components/CommandPaletteModal.tsx',
-  'app/research_web/ui_frontend/src/components/OnboardingGuideCard.tsx',
   'app/research_web/ui_frontend/src/components/UndoToastHost.tsx',
   'app/research_web/ui_frontend/src/components/CollaborationPanels.tsx',
   'app/research_web/ui_frontend/src/components/WorkspaceErrorBoundary.tsx',
@@ -487,7 +486,6 @@ async function compileWave6Bundle(nodeModulesDir) {
     export * from ${JSON.stringify(path.join(UI_FRONTEND, 'src/utils/routePrefetch.ts'))};
     export * from ${JSON.stringify(path.join(UI_FRONTEND, 'src/components/WorkspaceErrorBoundary.tsx'))};
     export * from ${JSON.stringify(path.join(UI_FRONTEND, 'src/components/CommandPaletteModal.tsx'))};
-    export * from ${JSON.stringify(path.join(UI_FRONTEND, 'src/components/OnboardingGuideCard.tsx'))};
     export * from ${JSON.stringify(path.join(UI_FRONTEND, 'src/components/UndoToastHost.tsx'))};
     export * from ${JSON.stringify(path.join(UI_FRONTEND, 'src/components/CollaborationPanels.tsx'))};
     export { createWorkbench } from ${JSON.stringify(path.join(UI_FRONTEND, 'src/workbench.tsx'))};
@@ -532,7 +530,6 @@ test('Wave 6 Track A static & shell-dist contract: wave5-collab-ux.css ships, ze
   const entrySrc = readRel('app/research_web/ui_frontend/src/entry.tsx');
   assert.match(entrySrc, /import '\.\/styles\/wave5-collab-ux\.css';/);
   assert.match(entrySrc, /CommandPaletteModal/);
-  assert.match(entrySrc, /OnboardingGuideCard/);
   assert.match(entrySrc, /UndoToastHost/);
   assert.match(entrySrc, /CollaborationCenterDrawer/);
   assert.match(entrySrc, /WorkspaceErrorBoundary/);
@@ -804,13 +801,8 @@ test('Wave 6 Track A runtime: routePrefetch, WorkspaceErrorBoundary, and live Wo
     workbench.paint(baseProps);
     await flushReact();
 
-    // 3a. OnboardingGuideCard renders live, dismisses & persists to localStorage
-    const onboarding = host.querySelector('[data-onboarding-guide="true"]');
-    assert.ok(onboarding, 'OnboardingGuideCard should render in live shell before dismissal');
-    host.querySelector('[data-onboarding-dismiss="true"]')?.click();
-    await flushReact();
+    // 3a. Removed 30s onboarding banner must not mount in the live shell
     assert.equal(host.querySelector('[data-onboarding-guide="true"]'), null);
-    assert.equal(dom.window.localStorage.getItem(mod.DEFAULT_ONBOARDING_STORAGE_KEY), '1');
 
     // 3b. Global Cmd+K opens CommandPaletteModal + async pinyin search (tftx -> 天孚通信) + Copilot entry
     dom.window.dispatchEvent({

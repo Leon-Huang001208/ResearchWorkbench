@@ -45,6 +45,11 @@ from .local_library import (
     _search_local_knowledge,
     _search_local_report_library,
 )
+from .rsi600_tools import (
+    dispatch_rsi600_mcp_tool,
+    is_rsi600_mcp_tool,
+    list_rsi600_mcp_tools,
+)
 from .source_extraction import _is_error_tool_result
 from .token_registry import (
     _DEFAULT_TOKEN_REGISTRY,
@@ -85,6 +90,19 @@ def _local_mcp_access_allowed(*, service_only: bool) -> bool:
     if os.environ.get("RWB_EXTERNAL_HARNESS_DISABLED") == "1":
         return False
     return os.environ.get("RWB_EXTERNAL_HARNESS_ENABLED") != "0"
+
+
+def _resolve_local_mcp_owner(record: TurnTokenRecord, research: Any) -> str:
+    """Resolve authenticated tenant owner for RSI-600 MCP dispatch (fail-closed)."""
+    explicit_owner = getattr(record, "owner", None)
+    if explicit_owner is not None:
+        return str(explicit_owner)
+    if tenant_mode_enabled():
+        return ""
+    research_owner = getattr(research, "owner", None)
+    if isinstance(research_owner, str) and research_owner.strip():
+        return research_owner.strip()
+    return "local_primary"
 
 
 async def _dispatch_local_tool_call(
@@ -216,6 +234,24 @@ async def _dispatch_local_tool_call(
     elif tool_name in TASKS:
         payload = await _execute_local_datahub_tool(research, record, tool_name, arguments)
 
+    elif is_rsi600_mcp_tool(tool_name):
+        store = getattr(research, "store", None)
+        if store is None:
+            raise StoreError("研究存储未就绪", "store_unavailable", 503)
+        owner = _resolve_local_mcp_owner(record, research)
+        try:
+            payload = await asyncio.to_thread(
+                dispatch_rsi600_mcp_tool,
+                tool_name,
+                arguments,
+                store=store,
+                owner=owner,
+            )
+        except PermissionError as exc:
+            raise StoreError(str(exc) or "owner_required", "owner_required", 403) from exc
+        except KeyError as exc:
+            raise StoreError(str(exc) or "tool_not_found", "tool_not_found", 404) from exc
+
     else:
         raise StoreError("未知 MCP 工具", "tool_not_found", 404)
 
@@ -319,6 +355,7 @@ def create_local_mcp_harness_router(
             facade = _load_mcp_harness_facade()
             directory = business_directory(list(TASKS))
             tools = list(facade.HARNESS_TOOL_DEFINITIONS)
+            tools.extend(list_rsi600_mcp_tools())
             if record.allow_subagents:
                 tools.extend(SUBAGENT_MCP_TOOL_DEFINITIONS)
             return _rpc_result(
@@ -340,6 +377,7 @@ def create_local_mcp_harness_router(
             tool_args = params.get("arguments")
             if not isinstance(tool_name, str) or (
                 tool_name not in facade.HARNESS_TOOL_NAMES
+                and not is_rsi600_mcp_tool(tool_name)
                 and tool_name not in SUBAGENT_MCP_TOOL_NAMES
             ):
                 return _rpc_error(req_id, -32601, "tool_not_found")

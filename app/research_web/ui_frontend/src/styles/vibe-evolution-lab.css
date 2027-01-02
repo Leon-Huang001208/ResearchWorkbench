@@ -1,0 +1,1073 @@
+/* EvolutionLabPanel · Self-Evolution Empirical Proof (V3 Ultra-Minimalist Editorial)
+ * Strictly conforms to UI_STANDARDS.md & zero-debt token guardrails:
+ * - Zero bare hex / rgb / rgba color literals (semantic CSS variables & color-mix only)
+ * - Zero bare px > 3px (only 0px, 1px, 2px, 3px structural hairlines)
+ * - Zero pills / capsules (no 999px, no --radius-pill)
+ * - Zero decorative status dots (no border-radius: 50%)
+ * - Zero boxy GlassCard wrappers, zero vertical dividers between KPIs
+ * - Border-first active selection (--accent strictly for persistent active indicators & focus)
+ * - Dual reduced-motion support (@media prefers-reduced-motion + :root[data-motion='reduced'])
+ */
+
+.vibe-evo-root {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-5);
+  padding-block: var(--space-2) var(--space-6);
+  background: transparent;
+  color: var(--text);
+}
+
+/* ── Quiet Editorial Header & Pilot Switcher ──────────────────────────────── */
+
+.vibe-evo-header {
+  display: grid;
+  gap: var(--space-3);
+  padding-block-end: var(--space-3);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-evo-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+}
+
+.vibe-evo-title-row {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  min-inline-size: 0;
+}
+
+.vibe-evo-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.vibe-evo-header-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.vibe-evo-meta-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-3);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+  min-inline-size: 0;
+}
+
+.vibe-evo-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.vibe-evo-meta-icon {
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.vibe-evo-hypothesis {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+  max-inline-size: 72ch;
+}
+
+.vibe-evo-era-note {
+  margin: 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--line);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+  max-inline-size: 72ch;
+}
+
+/* ── Pure-Text Underline Tabs (T2, zero pills) ────────────────────────────── */
+
+.vibe-evo-tabs {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-evo-tabs.is-pilot-switcher {
+  border-block-end: 0;
+  padding-block-end: var(--space-0-5);
+}
+
+.vibe-evo-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-0-5);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-evo-tab:hover {
+  color: var(--text);
+}
+
+.vibe-evo-tab.is-active,
+.vibe-evo-tab[aria-selected='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.vibe-evo-tab.is-active::after,
+.vibe-evo-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: -1px;
+  block-size: 2px;
+  background: var(--accent);
+}
+
+.vibe-evo-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-evo-tab-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  color: var(--muted);
+}
+
+/* ── Hero 4-KPI Strip (border-first flat canvas, zero vertical dividers) ──── */
+
+.vibe-evo-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
+  padding-block: var(--space-3);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-evo-kpi {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+  min-inline-size: 0;
+}
+
+.vibe-evo-kpi-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.vibe-evo-kpi-value {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  color: var(--text);
+}
+
+.vibe-evo-kpi-sub {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Interactive Re-Run Bar ───────────────────────────────────────────────── */
+
+.vibe-evo-rerun-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  padding-block-end: var(--space-3-5);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-evo-rerun-controls {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  min-inline-size: 0;
+}
+
+.vibe-evo-param-field {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.vibe-evo-param-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-evo-param-val {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-evo-slider-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  block-size: var(--space-8);
+}
+
+input[type='range'].vibe-evo-range,
+.vibe-evo-range {
+  box-sizing: border-box;
+  inline-size: 8.5rem;
+  block-size: var(--space-1);
+  height: var(--space-1);
+  min-block-size: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--color-well-border);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+
+input[type='range'].vibe-evo-range::-webkit-slider-runnable-track,
+.vibe-evo-range::-webkit-slider-runnable-track {
+  block-size: var(--space-1);
+  height: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--color-well-border);
+}
+
+input[type='range'].vibe-evo-range::-webkit-slider-thumb,
+.vibe-evo-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
+  margin-block-start: calc((var(--space-1) - var(--space-3-5)) / 2);
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-xs);
+  background: var(--canvas);
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--glass-ease);
+}
+
+input[type='range'].vibe-evo-range::-moz-range-track,
+.vibe-evo-range::-moz-range-track {
+  block-size: var(--space-1);
+  height: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--color-well-border);
+}
+
+input[type='range'].vibe-evo-range::-moz-range-thumb,
+.vibe-evo-range::-moz-range-thumb {
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-xs);
+  background: var(--canvas);
+  cursor: pointer;
+}
+
+.vibe-evo-range:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-evo-num-input {
+  box-sizing: border-box;
+  inline-size: 4rem;
+  block-size: var(--space-8);
+  padding-inline: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-sm);
+  text-align: end;
+  transition: border-color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-evo-num-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+.vibe-evo-seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  block-size: var(--space-8);
+}
+
+.vibe-evo-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: var(--space-8);
+  padding-inline: var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--glass-ease),
+    background-color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-evo-seg-btn:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.vibe-evo-seg-btn.is-active,
+.vibe-evo-seg-btn[aria-pressed='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.vibe-evo-seg-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-evo-rerun-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* ── Sections & Headings ──────────────────────────────────────────────────── */
+
+.vibe-evo-section {
+  display: grid;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.vibe-evo-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+}
+
+.vibe-evo-section-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+}
+
+.vibe-evo-section-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+/* ── Tables (borderless flat canvas, hairline row dividers, tabular-nums) ─── */
+
+.vibe-evo-table-scroll {
+  overflow-x: auto;
+  min-inline-size: 0;
+}
+
+.vibe-evo-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.vibe-evo-table th,
+.vibe-evo-table td {
+  padding-block: var(--space-2);
+  padding-inline: var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.vibe-evo-table th {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+.vibe-evo-table tbody tr:hover {
+  background: var(--hover);
+}
+
+.vibe-evo-table tbody tr.is-vault-row {
+  background: color-mix(in srgb, var(--color-well) 52%, transparent);
+}
+
+.vibe-evo-table tbody tr.is-vault-row:hover {
+  background: var(--hover);
+}
+
+.vibe-evo-table th.is-num,
+.vibe-evo-table td.is-num {
+  text-align: end;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-normal);
+}
+
+.vibe-evo-version-cell {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.vibe-evo-split-tag {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.vibe-evo-split-tag.is-vault {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+/* ── Semantic & Market Tones ──────────────────────────────────────────────── */
+
+.vibe-evo-tone-up {
+  color: var(--color-up);
+}
+
+.vibe-evo-tone-down {
+  color: var(--color-down);
+}
+
+.vibe-evo-tone-muted {
+  color: var(--muted);
+}
+
+.vibe-evo-tone-success {
+  color: var(--color-success);
+}
+
+.vibe-evo-tone-warning {
+  color: var(--color-warning);
+}
+
+.vibe-evo-tone-danger {
+  color: var(--color-danger);
+}
+
+/* ── Pure SVG Charts (Equity, Drawdown, K-Line, Four-Panel) ───────────────── */
+
+.vibe-evo-chart-block {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-evo-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-evo-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.vibe-evo-legend-swatch {
+  display: inline-block;
+  inline-size: var(--space-4);
+  block-size: 2px;
+  background: var(--text);
+}
+
+.vibe-evo-legend-swatch.is-bh {
+  background: transparent;
+  border-block-start: 2px dashed var(--muted);
+  block-size: 0;
+}
+
+.vibe-evo-legend-swatch.is-v1 {
+  background: var(--chart-s2);
+}
+
+.vibe-evo-legend-swatch.is-best {
+  background: var(--accent);
+  block-size: 3px;
+}
+
+.vibe-evo-legend-swatch.is-band {
+  block-size: var(--space-2-5);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.vibe-evo-legend-swatch.is-adverse {
+  block-size: var(--space-2-5);
+  background: color-mix(in srgb, var(--color-danger) 55%, transparent);
+}
+
+.vibe-evo-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  overflow: visible;
+}
+
+.vibe-evo-svg-grid {
+  stroke: var(--line);
+  stroke-width: 1px;
+}
+
+.vibe-evo-svg-baseline {
+  stroke: var(--control-line);
+  stroke-width: 1px;
+  stroke-dasharray: 3 3;
+}
+
+.vibe-evo-svg-split-line {
+  stroke: var(--control-line);
+  stroke-width: 1px;
+  stroke-dasharray: 4 3;
+}
+
+.vibe-evo-svg-split-label {
+  fill: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+}
+
+.vibe-evo-svg-axis-label {
+  fill: var(--muted);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xs);
+}
+
+.vibe-evo-svg-axis-label.is-compact {
+  font-size: var(--text-3xs);
+}
+
+.vibe-evo-svg-line {
+  fill: none;
+  stroke-width: 2px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.vibe-evo-svg-line.is-bh {
+  stroke: var(--muted);
+  stroke-width: 1px;
+  stroke-dasharray: 5 4;
+}
+
+.vibe-evo-svg-line.is-v1 {
+  stroke: var(--chart-s2);
+  stroke-width: 2px;
+  opacity: 0.78;
+}
+
+.vibe-evo-svg-line.is-best {
+  stroke: var(--accent);
+  stroke-width: 3px;
+}
+
+.vibe-evo-svg-line.is-price {
+  stroke: var(--text);
+  stroke-width: 2px;
+}
+
+.vibe-evo-svg-line.is-dd-bh {
+  stroke: var(--muted);
+  stroke-width: 1px;
+  stroke-dasharray: 4 3;
+}
+
+.vibe-evo-svg-line.is-dd-best {
+  stroke: var(--color-down);
+  stroke-width: 2px;
+}
+
+.vibe-evo-svg-dd-area {
+  fill: color-mix(in srgb, var(--color-down) 14%, transparent);
+}
+
+.vibe-evo-svg-band-best {
+  fill: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.vibe-evo-svg-band-v1 {
+  fill: color-mix(in srgb, var(--chart-s2) 28%, transparent);
+}
+
+.vibe-evo-svg-bar-up {
+  fill: var(--color-up);
+}
+
+.vibe-evo-svg-bar-down {
+  fill: var(--color-down);
+}
+
+.vibe-evo-svg-bar-muted {
+  fill: color-mix(in srgb, var(--muted) 52%, transparent);
+}
+
+.vibe-evo-svg-bar-v1 {
+  fill: color-mix(in srgb, var(--chart-s2) 72%, transparent);
+}
+
+.vibe-evo-svg-bar-best {
+  fill: var(--accent);
+}
+
+.vibe-evo-svg-bar-adverse {
+  fill: var(--color-danger);
+}
+
+.vibe-evo-svg-bar-normal {
+  fill: color-mix(in srgb, var(--text) 65%, transparent);
+}
+
+/* ── Tab 2: 2x2 Four-Panel Empirical Proof Grid ───────────────────────────── */
+
+.vibe-evo-four-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5) var(--space-6);
+  min-inline-size: 0;
+}
+
+.vibe-evo-quad {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  padding-block: var(--space-3);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-evo-quad-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-3);
+  min-inline-size: 0;
+}
+
+.vibe-evo-quad-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-evo-quad-sub {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-evo-stat-inline {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-evo-stat-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-evo-tail-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-danger);
+  line-height: var(--leading-normal);
+}
+
+/* ── 6-Card Case Wall (border-first, clickable, zero boxy shadow) ─────────── */
+
+.vibe-evo-case-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2-5);
+  min-inline-size: 0;
+}
+
+.vibe-evo-case-card {
+  display: grid;
+  gap: var(--space-1-5);
+  padding: var(--space-2-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+  min-inline-size: 0;
+  transition: border-color var(--duration-fast) var(--glass-ease),
+    background-color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-evo-case-card:hover {
+  background: var(--hover);
+  border-color: var(--control-line);
+}
+
+.vibe-evo-case-card.is-selected {
+  border-color: var(--accent);
+  border-width: 2px;
+}
+
+.vibe-evo-case-card:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-evo-case-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+}
+
+.vibe-evo-case-title {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-inline-size: 0;
+}
+
+.vibe-evo-case-date {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.vibe-evo-case-metrics {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+}
+
+.vibe-evo-case-detail {
+  padding-block: var(--space-2-5);
+  border-block-start: 1px solid var(--line);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+.vibe-evo-case-detail strong {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+/* ── Tab 3: Red-Team Diagnosis & Wave Drilldown ───────────────────────────── */
+
+.vibe-evo-critique-list {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.vibe-evo-critique-item {
+  display: grid;
+  gap: var(--space-1-5);
+  padding-block: var(--space-3);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.vibe-evo-critique-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+}
+
+.vibe-evo-critique-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-evo-critique-body {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+  max-inline-size: 74ch;
+}
+
+.vibe-evo-wave-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.35fr);
+  gap: var(--space-5);
+  align-items: start;
+  min-inline-size: 0;
+}
+
+.vibe-evo-wave-list {
+  display: grid;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+}
+
+.vibe-evo-wave-row {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+  min-inline-size: 0;
+  transition: border-color var(--duration-fast) var(--glass-ease),
+    background-color var(--duration-fast) var(--glass-ease);
+}
+
+.vibe-evo-wave-row:hover {
+  background: var(--hover);
+  border-color: var(--control-line);
+}
+
+.vibe-evo-wave-row.is-selected {
+  border-color: var(--accent);
+  border-width: 2px;
+}
+
+.vibe-evo-wave-row:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-evo-wave-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.vibe-evo-wave-dates {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-evo-wave-actions {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.vibe-evo-wave-inspector {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: transparent;
+  min-inline-size: 0;
+}
+
+.vibe-evo-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-block-end: var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+}
+
+.vibe-evo-inspector-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.vibe-evo-redteam-note {
+  margin: 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--line);
+  font-size: var(--text-sm);
+  color: var(--text);
+  line-height: var(--leading-normal);
+}
+
+.vibe-evo-empty-hint {
+  margin: 0;
+  padding-block: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* ── Responsive Breakpoints ───────────────────────────────────────────────── */
+
+@media (max-width: 65.625rem) {
+  .vibe-evo-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .vibe-evo-four-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vibe-evo-wave-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 37.5rem) {
+  .vibe-evo-kpi-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vibe-evo-case-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ── Dual Reduced-Motion Support ──────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .vibe-evo-tab,
+  .vibe-evo-range::-webkit-slider-thumb,
+  .vibe-evo-num-input,
+  .vibe-evo-seg-btn,
+  .vibe-evo-case-card,
+  .vibe-evo-wave-row {
+    transition: none;
+  }
+}
+
+:root[data-motion='reduced'] .vibe-evo-tab,
+:root[data-motion='reduced'] .vibe-evo-range::-webkit-slider-thumb,
+:root[data-motion='reduced'] .vibe-evo-num-input,
+:root[data-motion='reduced'] .vibe-evo-seg-btn,
+:root[data-motion='reduced'] .vibe-evo-case-card,
+:root[data-motion='reduced'] .vibe-evo-wave-row {
+  transition: none;
+}

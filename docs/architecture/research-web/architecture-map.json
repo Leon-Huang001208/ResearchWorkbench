@@ -343,7 +343,16 @@
         "app/research_web/rsi_deep_research/",
         "app/research_web/rsi_portfolio/",
         "app/research_web/rsi_personal_exam/",
-        "app/research_web/rsi_matrix/"
+        "app/research_web/rsi_matrix/",
+        "app/research_web/rsi_live_bridge/",
+        "app/research_web/rsi_agent_hud/",
+        "app/research_web/rsi_alphapurify/",
+        "app/research_web/rsi_evolution_lab/",
+        "app/research_web/rsi_institute/",
+        "app/research_web/paperclip_embed/",
+        "app/research_web/rsi_kline_annotator/",
+        "app/research_web/rsi_shadow/",
+        "app/research_web/vibe_workspace/"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
@@ -11273,6 +11282,517 @@
       "source": "app/research_web/rsi_matrix/routes.py",
       "declaredPath": "/questions",
       "prefix": "/api/research/rsi-matrix"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-live-bridge/status",
+      "source": "app/research_web/rsi_live_bridge/routes.py",
+      "declaredPath": "/status",
+      "prefix": "/api/research/rsi-live-bridge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-live-bridge/company/prefill",
+      "source": "app/research_web/rsi_live_bridge/routes.py",
+      "declaredPath": "/company/prefill",
+      "prefix": "/api/research/rsi-live-bridge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-live-bridge/sector-rotation/live",
+      "source": "app/research_web/rsi_live_bridge/routes.py",
+      "declaredPath": "/sector-rotation/live",
+      "prefix": "/api/research/rsi-live-bridge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-live-bridge/forecasts/settlement-hints",
+      "source": "app/research_web/rsi_live_bridge/routes.py",
+      "declaredPath": "/forecasts/settlement-hints",
+      "prefix": "/api/research/rsi-live-bridge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/vibe-workspace/workspaces",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/vibe-workspace/workspaces",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}/artifacts",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}/artifacts",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}/artifacts/{artifact_id}",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}/artifacts/{artifact_id}",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}/subagents",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}/subagents",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}/subagents/{run_id}",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}/subagents/{run_id}",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}/subagents/{run_id}/steer",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}/subagents/{run_id}/steer",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/vibe-workspace/workspaces/{workspace_id}/html-report",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/workspaces/{workspace_id}/html-report",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/vibe-workspace/skills/route",
+      "source": "app/research_web/vibe_workspace/routes.py",
+      "declaredPath": "/skills/route",
+      "prefix": "/api/research/vibe-workspace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-alphapurify/methods",
+      "source": "app/research_web/rsi_alphapurify/routes.py",
+      "declaredPath": "/methods",
+      "prefix": "/api/research/rsi-alphapurify"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-alphapurify/purify",
+      "source": "app/research_web/rsi_alphapurify/routes.py",
+      "declaredPath": "/purify",
+      "prefix": "/api/research/rsi-alphapurify"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-alphapurify/whitebox-backtest",
+      "source": "app/research_web/rsi_alphapurify/routes.py",
+      "declaredPath": "/whitebox-backtest",
+      "prefix": "/api/research/rsi-alphapurify"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-alphapurify/exposures",
+      "source": "app/research_web/rsi_alphapurify/routes.py",
+      "declaredPath": "/exposures",
+      "prefix": "/api/research/rsi-alphapurify"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-shadow/overview",
+      "source": "app/research_web/rsi_shadow/routes.py",
+      "declaredPath": "/overview",
+      "prefix": "/api/research/rsi-shadow"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-shadow/import-csv",
+      "source": "app/research_web/rsi_shadow/routes.py",
+      "declaredPath": "/import-csv",
+      "prefix": "/api/research/rsi-shadow"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-shadow/compare-replay",
+      "source": "app/research_web/rsi_shadow/routes.py",
+      "declaredPath": "/compare-replay",
+      "prefix": "/api/research/rsi-shadow"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-shadow/cash-calendar",
+      "source": "app/research_web/rsi_shadow/routes.py",
+      "declaredPath": "/cash-calendar",
+      "prefix": "/api/research/rsi-shadow"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/evolution-lab/pilots",
+      "source": "app/research_web/rsi_evolution_lab/routes.py",
+      "declaredPath": "/pilots",
+      "prefix": "/api/research/evolution-lab"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/evolution-lab/pilots/{pilot_id}/run",
+      "source": "app/research_web/rsi_evolution_lab/routes.py",
+      "declaredPath": "/pilots/{pilot_id}/run",
+      "prefix": "/api/research/evolution-lab"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/agent-hud/snapshot",
+      "source": "app/research_web/rsi_agent_hud/routes.py",
+      "declaredPath": "/snapshot",
+      "prefix": "/api/research/agent-hud"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/agent-hud/stream",
+      "source": "app/research_web/rsi_agent_hud/routes.py",
+      "declaredPath": "/stream",
+      "prefix": "/api/research/agent-hud"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/agent-hud/dispatch",
+      "source": "app/research_web/rsi_agent_hud/routes.py",
+      "declaredPath": "/dispatch",
+      "prefix": "/api/research/agent-hud"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/agent-hud/emergency-stop",
+      "source": "app/research_web/rsi_agent_hud/routes.py",
+      "declaredPath": "/emergency-stop",
+      "prefix": "/api/research/agent-hud"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/institute/workspace",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/workspace",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/agents",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/agents",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/institute/agents/{agent_id}",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/agents/{agent_id}",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/institute/agents/{agent_id}/runs",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/agents/{agent_id}/runs",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/institute/agents/{agent_id}/messages",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/agents/{agent_id}/messages",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/agents/{agent_id}/messages",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/agents/{agent_id}/messages",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/institute/agents/{agent_id}/messages",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/agents/{agent_id}/messages",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/messages/{message_id}/feedback",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/messages/{message_id}/feedback",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/messages/{message_id}/to-task",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/messages/{message_id}/to-task",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/tasks",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/tasks",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/institute/tasks/{task_id}",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/tasks/{task_id}",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/institute/tasks/{task_id}",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/tasks/{task_id}",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/tasks/{task_id}/comments",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/tasks/{task_id}/comments",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/tasks/{task_id}/run",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/tasks/{task_id}/run",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/skills",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/skills",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/decisions/{decision_id}/resolve",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/decisions/{decision_id}/resolve",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/institute/routines/{routine_id}",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/routines/{routine_id}",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/projects",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/projects",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/institute/projects/{project_id}",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/projects/{project_id}",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/goals",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/goals",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/institute/goals/{goal_id}",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/goals/{goal_id}",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/cases",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/cases",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/institute/smoke",
+      "source": "app/research_web/rsi_institute/routes.py",
+      "declaredPath": "/smoke",
+      "prefix": "/api/research/institute"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/paperclip/status",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/api/research/paperclip/status",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/paperclip/ensure-running",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/api/research/paperclip/ensure-running",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "PUT",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "PATCH",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "HEAD",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "PUT",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "PATCH",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "HEAD",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/paperclip/mcp",
+      "source": "app/research_web/paperclip_embed/rwb_mcp.py",
+      "declaredPath": "/mcp",
+      "prefix": "/api/research/paperclip"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/paperclip/mcp/tools",
+      "source": "app/research_web/paperclip_embed/rwb_mcp.py",
+      "declaredPath": "/mcp/tools",
+      "prefix": "/api/research/paperclip"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/paperclip/mcp",
+      "source": "app/research_web/paperclip_embed/rwb_mcp.py",
+      "declaredPath": "/mcp",
+      "prefix": "/api/research/paperclip"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/f5-kline/{symbol}/ai-draw",
+      "source": "app/research_web/rsi_kline_annotator/routes.py",
+      "declaredPath": "/{symbol}/ai-draw",
+      "prefix": "/api/research/f5-kline"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/f5-kline/{symbol}/ai-draw",
+      "source": "app/research_web/rsi_kline_annotator/routes.py",
+      "declaredPath": "/{symbol}/ai-draw",
+      "prefix": "/api/research/f5-kline"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

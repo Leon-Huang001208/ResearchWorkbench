@@ -91,7 +91,7 @@ let frameworkEmbedFrame = null;
 let lastBoundFrameworkFrame = null;
 let lastBoundFrameworkSlug = '';
 let lastBoundFrameworkRevision = '';
-const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-fingpt-terminal], [data-rwb-react-market], [data-rwb-react-strategy], [data-rwb-react-logic], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-delivery], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
+const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-fingpt-terminal], [data-rwb-react-institute], [data-rwb-react-market], [data-rwb-react-strategy], [data-rwb-react-logic], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-delivery], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
 const REACT_SHELL_PASSTHROUGH_SELECTOR = '[data-plugin-workspace]:not([data-rwb-react-plugins]), [data-question-form], [data-toggle-context]';
 const inReactPhase3OwnedDom = (target) => Boolean(target?.closest?.(REACT_WORKSPACE_SELECTOR) && !target?.closest?.(REACT_SHELL_PASSTHROUGH_SELECTOR));
 const isReactPhase3OwnedEvent = (event) => {
@@ -1567,6 +1567,7 @@ function capabilityPage() {
 }
 
 function buildSidebarModel() {
+  if (state.route.page === 'institute') return { mode: 'hidden' };
   if (state.route.page === 'fingpt' && (state.route.terminal || state.detail?.fingpt_terminal)) return { mode:'hidden' };
   const qaSessions = state.route.page === 'specialist'
     ? catalog.sessions.filter(isSpecialistSession)
@@ -1596,7 +1597,7 @@ function buildSidebarModel() {
 }
 
 function sidebar() {
-  if (isNativeFinGPTEntry(state.route)) return '';
+  if (isNativeFinGPTEntry(state.route) || state.route.page === 'institute') return '';
   if (state.route.page === 'specialist') {
     const title = '专业协作';
     const sessions = catalog.sessions.filter(isSpecialistSession);
@@ -1769,6 +1770,7 @@ function render() {
           state.route.page === 'specialist' ||
           (state.route.page === 'claw' && (!state.route.clawView || state.route.clawView === 'sessions'))),
     );
+    const isReactInstitutePage = Boolean(workbench && state.route.page === 'institute');
     const isStrategyHubView = isStrategyHubRoute(state.route);
     const isReactMarketPage = Boolean(workbench && state.route.page === 'market');
     const isReactStrategyPage = Boolean(workbench && isStrategyHubView);
@@ -1815,6 +1817,7 @@ function render() {
     const isReactManaged =
       isSettingsPage ||
       isReactFinGPTPage ||
+      isReactInstitutePage ||
       isReactMarketPage ||
       isReactStrategyPage ||
       isReactLogicPage ||
@@ -1864,6 +1867,12 @@ function render() {
         appearance: null,
         settings: isSettingsPage ? buildSettingsModel() : null,
         fingpt: isReactFinGPTPage ? fingptHost.buildWorkspaceModel({ accountNamespace, notices }) : null,
+        institute: isReactInstitutePage
+          ? {
+              initialSection: state.route.instituteSection || undefined,
+              initialAgentId: state.route.instituteAgent || undefined,
+            }
+          : null,
         market: isReactMarketPage ? marketHub.buildModel({ ...state.route, accountNamespace }) : null,
         assets: isReactAssetPage
           ? assetWorkspaceModel({

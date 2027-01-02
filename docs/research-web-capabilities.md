@@ -1,5 +1,7 @@
 # Research Web 能力包与版本
 
+> **2027-01-01 锁文件摘要同步（`pack-runtime-lock.json`）**：随 `requirements/web.lock` 经授权新增 `polars==2.2.0` 同步刷新 `app/research_web/capabilities/pack-runtime-lock.json` 的 `lock_sha256`（`c5010de2d0644d475f4753dc884c9fd57f9aaf83260f294b8dd7969005c80254`），组合包 7 项核心校验依赖版本与验证策略保持不变。
+
 已发布技能支持 `tool:`、`package:`、`data:`、`dataset:` 和 `readiness:` 组合筛选。数据能力和数据集需匹配同一条声明。发现结果不授权调用，详见[技能目录](architecture/research-web/07-capabilities.md)。
 
 内置能力迁移旧 `datahub_*` 依赖时按工具标识匹配 `TASKS`。现行十域 48 个规范业务工具与下文 2026-12-03 的历史清单分开核对。

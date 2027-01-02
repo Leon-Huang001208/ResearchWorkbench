@@ -702,7 +702,8 @@ export function buildWindRailViewModel({
     const upside = toNum(consRaw.target_upside_pct);
     const ratingCode = toNum(consRaw.rating_code);
     const ratingScore = toNum(consRaw.rating_score);
-    const curYear = new Date().getFullYear();
+    const calcYearMatch = /^(\d{4})/.exec(String(consRaw.calc_date || ''));
+    const curYear = calcYearMatch ? Number(calcYearMatch[1]) : now.getFullYear();
     const consRefPx = refPrice ?? toNum(consRaw.price);
     const yearCols = years.map((y) => {
       const yrNum = Number(y);

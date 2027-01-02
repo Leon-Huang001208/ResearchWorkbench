@@ -11,6 +11,7 @@ import './styles/fingpt-terminal.css';
 import './styles/p2-ia-nav-prefs.css';
 
 export { createWorkbench } from './workbench';
+export { ensureVibeDomainExtensionsRegistered } from './vibe/registerVibeExtensions';
 export type { WorkbenchProps } from './workbench';
 export { PrimaryRail } from './PrimaryRail';
 export type { PrimaryRailProps, RailAccountSummary, RailLinkItem } from './PrimaryRail';
@@ -480,16 +481,6 @@ export {
   type CommandPaletteItem,
   type CommandPaletteModalProps,
 } from './components/CommandPaletteModal';
-export {
-  DEFAULT_ONBOARDING_STARTERS,
-  DEFAULT_ONBOARDING_STORAGE_KEY,
-  OnboardingGuideCard,
-  readOnboardingDismissed,
-  resetOnboardingDismissed,
-  type LocalLakeReadiness,
-  type OnboardingGuideCardProps,
-  type OnboardingStarterAction,
-} from './components/OnboardingGuideCard';
 export {
   DEFAULT_UNDO_TOAST_DURATION_MS,
   UNDO_TOAST_EVENT,

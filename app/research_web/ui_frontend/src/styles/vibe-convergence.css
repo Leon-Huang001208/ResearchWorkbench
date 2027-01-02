@@ -1,0 +1,194 @@
+/*
+  Vibe Investing Batch 2 — Left-Rail Domain Convergence & LangAlpha Border-First Polish
+  Strictly token-clean: 0 bare px > 3px, 0 bare colors, 0 pills, 0 decorative dots, dual reduced-motion.
+*/
+
+.vibe-domain-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  width: 100%;
+}
+
+.vibe-domain-shell.is-compact {
+  gap: var(--space-2);
+}
+
+.vibe-domain-shell.is-fill {
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0;
+}
+
+.vibe-domain-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  padding: 0;
+  min-width: 0;
+  background: transparent;
+}
+
+.vibe-domain-shell.is-fill > .vibe-domain-bar {
+  padding-inline: var(--space-4);
+  flex-shrink: 0;
+}
+
+.vibe-domain-tablist {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.vibe-domain-tablist::-webkit-scrollbar {
+  display: none;
+}
+
+.vibe-domain-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-height: var(--space-8);
+  padding: var(--space-1-5) var(--space-2-5);
+  margin: 0 0 -1px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.vibe-domain-shell.is-compact .vibe-domain-tab {
+  padding: var(--space-1-5) var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.vibe-domain-tab:hover:not(:disabled) {
+  color: var(--color-text-primary, var(--text));
+  background: var(--hover);
+}
+
+.vibe-domain-tab.is-active {
+  color: var(--color-text-primary, var(--text));
+  font-weight: var(--weight-semibold);
+  border-bottom: 2px solid var(--color-text-primary, var(--text));
+  background: transparent;
+}
+
+.vibe-domain-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus, var(--accent)) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.vibe-domain-tab:disabled {
+  color: var(--disabled-text, var(--muted));
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.vibe-domain-tab-badge {
+  font-family: var(--font-num, var(--font-sans));
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  color: var(--muted);
+}
+
+.vibe-domain-tab.is-active .vibe-domain-tab-badge {
+  color: var(--color-text-primary, var(--text));
+}
+
+.vibe-domain-subtitle {
+  margin: 0 0 var(--space-1-5) 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+  text-align: right;
+}
+
+.vibe-domain-panel {
+  min-width: 0;
+  width: 100%;
+}
+
+.vibe-domain-shell.is-fill > .vibe-domain-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.vibe-domain-ext-placeholder {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: var(--space-6) var(--space-4);
+  background: transparent;
+}
+
+.vibe-domain-ext-slot-code {
+  display: inline-block;
+  margin-top: var(--space-2);
+  padding: var(--space-0-5) var(--space-1-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--color-well);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.vibe-f9-deep-body {
+  padding: var(--space-4);
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+@media (max-width: 48rem) {
+  .vibe-domain-subtitle {
+    display: none;
+  }
+
+  .vibe-domain-shell.is-fill > .vibe-domain-bar {
+    padding-inline: var(--space-3);
+  }
+}
+
+@media (pointer: coarse) {
+  .vibe-domain-tab {
+    min-height: var(--space-10);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vibe-domain-tab {
+    transition: none;
+  }
+}
+
+:root[data-motion='reduced'] .vibe-domain-tab {
+  transition: none;
+}

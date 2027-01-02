@@ -3,6 +3,7 @@ import { Badge, Button, GlassCard, StateView, StatusBanner, type Tone } from './
 import { ProjectTasks } from './ProjectTasks';
 import { ShellIcon } from './icons';
 import { FinGPTTerminal } from './FinGPTTerminal';
+import { subscribeSelectToAsk } from './vibe/selectToAskBus';
 import type {
   FinGPTApprovalItem,
   FinGPTArtifactItem,
@@ -876,6 +877,19 @@ function ConversationWorkspace(props: FinGPTWorkspaceProps) {
   const isComposingRef = useRef(false);
   const [asOfDraft, setAsOfDraft] = useState(researchAsOf);
   const [slashFilter, setSlashFilter] = useState(slashQuery);
+
+  useEffect(() => {
+    return subscribeSelectToAsk(
+      (detail) => {
+        if (promptRef.current) {
+          promptRef.current.value = detail.prompt;
+          promptRef.current.focus();
+        }
+        onPromptChange?.(detail.prompt);
+      },
+      { consumePending: true },
+    );
+  }, [onPromptChange]);
 
   useEffect(() => {
     setAsOfDraft(researchAsOf);

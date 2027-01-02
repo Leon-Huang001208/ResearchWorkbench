@@ -12619,6 +12619,7 @@ Imports:
 - `local_library`
 - `os`
 - `pydantic`
+- `rsi600_tools`
 - `source_extraction`
 - `store`
 - `tenant_policy`
@@ -12632,9 +12633,94 @@ Functions:
 - `_negotiate_protocol`
 - `_extract_bearer`
 - `_local_mcp_access_allowed`
+- `_resolve_local_mcp_owner`
+  - Resolve authenticated tenant owner for RSI-600 MCP dispatch (fail-closed).
 - `_dispatch_local_tool_call`
 - `create_local_mcp_harness_router`
   - Create the controlled single-user `/mcp/harness` Streamable HTTP router for main.py.
+
+
+## `app/research_web/fingpt_harness/mcp_bridge_parts/rsi600_tool_specs.py`
+
+Module docstring:
+> Static MCP JSON-Schema tool specifications for the 16 RSI-600 pillar tools.
+
+Imports:
+- `__future__`
+- `research_rsi`
+- `rsi_knowledge`
+- `rsi_matrix`
+- `rsi_personal_exam`
+- `rsi_portfolio.decision_center`
+- `rsi_today`
+- `typing`
+
+
+## `app/research_web/fingpt_harness/mcp_bridge_parts/rsi600_tools.py`
+
+Module docstring:
+> Permission-checked, tenant-isolated MCP tool registry & dispatcher for all 8 RSI-600 pillars.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `copy`
+- `datetime`
+- `logging`
+- `math`
+- `pathlib`
+- `re`
+- `research_rsi`
+- `rsi600_tool_specs`
+- `rsi_deep_research.company_valuation`
+- `rsi_deep_research.macro_clock`
+- `rsi_knowledge`
+- `rsi_matrix`
+- `rsi_personal_exam`
+- `rsi_portfolio.decision_center`
+- `rsi_portfolio.ledger`
+- `rsi_portfolio.lookthrough_risk`
+- `rsi_strategy_studio.schema`
+- `rsi_strategy_studio.sector_rotation`
+- `rsi_today`
+- `typing`
+
+Functions:
+- `list_rsi600_mcp_tools`
+  - Return a defensive copy of all 16 RSI-600 MCP tool definitions.
+- `is_rsi600_mcp_tool`
+  - Return True if `tool_name` is a registered RSI-600 MCP tool.
+- `_validate_owner`
+- `_resolve_store_root`
+- `_require`
+- `_require_non_empty_str`
+- `_optional_str`
+- `_optional_bool`
+- `_optional_int`
+- `_optional_float`
+- `_require_float`
+- `_optional_dict`
+- `_require_list_of_dicts`
+- `_optional_list_of_dicts`
+- `_handle_handbook_check`
+- `_handle_memory_list_active`
+- `_handle_forecast_list`
+- `_handle_forecast_create`
+- `_handle_forecast_settle`
+- `_handle_deep_macro_analyze`
+- `_handle_deep_company_model`
+- `_handle_deep_orders_reconcile`
+- `_handle_knowledge_ingest`
+- `_handle_knowledge_propagate`
+- `_handle_studio_strategy_view`
+- `_handle_studio_sector_rotation`
+- `_validate_market_prices`
+- `_handle_portfolio_snapshot`
+- `_handle_portfolio_decision_memo`
+- `_handle_today_enqueue_decision`
+- `_handle_matrix_audit`
+- `dispatch_rsi600_mcp_tool`
+  - Validate permissions and arguments, then dispatch a registered RSI-600 MCP tool.
 
 
 ## `app/research_web/fingpt_harness/mcp_bridge_parts/source_extraction.py`
@@ -17617,7 +17703,7 @@ Imports:
 - `fingpt_harness.mcp_bridge`
 - `fingpt_harness.routes`
 - `frameworks.routes`
-- ... 36 more
+- ... 46 more
 
 Functions:
 - `register_routers`
@@ -21797,6 +21883,186 @@ Classes:
 Functions:
 - `_parse_utc`
 - `_iso_utc`
+
+
+## `app/research_web/paperclip_embed/__init__.py`
+
+Module docstring:
+> Same-origin secure reverse proxy and theme bridge for embedded Paperclip (`127.0.0.1:8090`).
+
+Imports:
+- `__future__`
+- `routes`
+- `theme_bridge`
+
+
+## `app/research_web/paperclip_embed/routes.py`
+
+Module docstring:
+> FastAPI router for same-origin Paperclip reverse proxy, WS relay, and health control.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `contextlib`
+- `fastapi`
+- `fastapi.responses`
+- `httpx`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `starlette.requests`
+- `store`
+- `sys`
+- `theme_bridge`
+- `typing`
+- `urllib.parse`
+- `websockets`
+- `websockets.exceptions`
+- `websockets.typing`
+
+Functions:
+- `resolve_upstream_url`
+  - Resolve and strictly validate the loopback-only Paperclip upstream URL.
+- `_build_upstream_target_url`
+  - Join a request subpath onto a validated loopback base URL without SSRF escape.
+- `_to_ws_url`
+- `_resolve_store_and_owner`
+  - Fail-closed owner & store resolution matching `rsi_agent_hud.routes`.
+- `_require_user_action`
+  - Enforce explicit user action CSRF header `X-Research-User-Action: ?1`.
+- `_check_ws_same_origin`
+  - Verify same-origin constraints for WebSocket upgrade requests.
+- `rewrite_csp_header`
+  - Ensure proxied CSP allows same-origin iframe embedding and blob adapter UI-parser workers.
+- `rewrite_location_header`
+  - Rewrite upstream root-relative or upstream-origin Location headers under mount_prefix.
+- `_cache_control_for_path`
+- `_create_http_client`
+- `_select_primary_company`
+- `_probe_paperclip_status`
+  - Probe Paperclip `/api/health` + `/api/companies` gracefully without raising 500.
+- `_run_helper_script`
+  - Execute a local maintenance script safely and capture structured JSON output.
+- `_build_forwarded_request_headers`
+- `_build_proxy_response_headers`
+- `get_paperclip_status`
+  - Return live Paperclip health, deployment mode, company prefix, and agent count.
+- `ensure_paperclip_running`
+  - Start local Paperclip service and seed the institute company (CSRF protected).
+- `_proxy_http_request`
+- `proxy_paperclip_root`
+  - Proxy root `/paperclip-app` requests to Paperclip upstream.
+- `proxy_paperclip_subpath`
+  - Proxy `/paperclip-app/{path}` HTTP requests to Paperclip upstream.
+- `proxy_paperclip_websocket`
+  - Bidirectional WebSocket relay for Paperclip real-time event streams.
+
+
+## `app/research_web/paperclip_embed/rwb_mcp.py`
+
+Module docstring:
+> Read-only RWB Research MCP Server (Streamable HTTP JSON-RPC 2.0) & unified tool registry.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `dataclasses`
+- `datetime`
+- `fastapi`
+- `fastapi.responses`
+- `hmac`
+- `json`
+- `logging`
+- `math`
+- `os`
+- `pathlib`
+- `re`
+- `routes`
+- `rsi_evolution_lab.pilot_a_dividend`
+- `rsi_evolution_lab.pilot_b_national_etf`
+- `rsi_kline_annotator.engine`
+- `secrets`
+- `store`
+- `typing`
+
+Classes:
+- `McpDataPaths`
+  - Resolved WorkDisk paths for RWB read-only research tools (injectable for tests).
+  - methods: bars_daily_raw, index_daily_bars, macro_series_pit, etf_shares_pit, dim_assets, market_regime_daily, csi_dividend_csv, rates_csv, to_kline_paths
+- `McpToolSpec`
+  - methods: to_mcp_descriptor
+
+Functions:
+- `resolve_mcp_data_paths`
+  - Resolve effective WorkDisk data paths (respecting optional test env overrides).
+- `ensure_mcp_bearer_token`
+  - Return the local loopback MCP bearer token, creating a 0o600 token file if absent.
+- `_is_loopback_request`
+- `_authenticate_mcp_request`
+  - Enforce loopback + (Bearer token OR authenticated RWB primary principal).
+- `_iso_mtime`
+- `_coerce_int`
+- `_coerce_float`
+- `_round_opt`
+- `_unavailable`
+- `tool_workdisk_catalog`
+  - Scan WorkDisk bronze parquet tables and hsscsoy-timing directory.
+- `tool_query_ohlcv`
+  - Lazy-load OHLCV from bars_daily_raw.parquet / index_daily_bars.parquet with strict PIT cutoff.
+- `tool_query_macro`
+  - Query strict-PIT macro series from macro_series_pit.parquet.
+- `tool_query_national_etf_flow`
+  - Aggregate 8 core National-Team broad-based ETF shares & net flow with strict PIT cutoff.
+- `tool_f5_kline_annotate`
+  - Run deterministic 0-Token F5 K-line geometry & 750-bar PIT accuracy stats (compact summary).
+- `_compact_pilot_payload`
+- `tool_run_pilot_a_dividend`
+  - Run Pilot A CSI Dividend (H00922.CSI) strict T-1 locked Vault empirical proof.
+- `tool_run_pilot_b_national_etf`
+  - Run Pilot B National-Team Broad-ETF net-flow strict T-1 locked Vault empirical proof.
+- `_lookup_latest_real_date`
+  - Return ``(latest_trade_date, source_table)`` from local WorkDisk parquet if reachable.
+- `tool_institute_pit_audit`
+  - Buy-side red-team compliance & anti-lookahead self-audit.
+- `list_mcp_tools`
+  - Return MCP-standard descriptor dicts for all registered read-only tools.
+- `execute_mcp_tool`
+  - Execute a registered read-only RWB MCP tool deterministically.
+- `_jsonrpc_response`
+- `_auth_error_response`
+- `get_paperclip_mcp_info`
+  - Loopback + auth protected MCP server metadata endpoint.
+- `get_paperclip_mcp_tools`
+  - Read-only diagnostic listing of registered RWB MCP tools.
+- `post_paperclip_mcp_rpc`
+  - Standard MCP Streamable HTTP JSON-RPC 2.0 endpoint.
+
+
+## `app/research_web/paperclip_embed/theme_bridge.py`
+
+Module docstring:
+> HTML rewriting, subpath network/router shim, and live RWB theme sync bridge for Paperclip.
+
+Imports:
+- `__future__`
+- `json`
+- `re`
+
+Functions:
+- `_normalize_mount_prefix`
+- `build_bootstrap_snippet`
+  - Build the `<style>` + `<script>` bootstrap injected before all Paperclip scripts.
+- `rewrite_paperclip_html`
+  - Rewrite root-relative asset URLs in Paperclip HTML and inject the bootstrap bridge.
+- `rewrite_paperclip_css`
+  - Rewrite root-relative `url(/fonts/...)` and `url(/brands/...)` in Paperclip CSS.
 
 
 ## `app/research_web/pit_cockpit_backtest.py`
@@ -28174,6 +28440,255 @@ Functions:
   - Stage all formats, preserve old canonical versions, publish JSON last.
 
 
+## `app/research_web/rsi_agent_hud/__init__.py`
+
+Module docstring:
+> Virtual Research Institute Org, Edge Agent HUD & War Room backend (`rsi_agent_hud`).
+
+Imports:
+- `routes`
+- `service`
+
+
+## `app/research_web/rsi_agent_hud/routes.py`
+
+Module docstring:
+> FastAPI router for Edge Agent HUD & War Room (`/api/research/agent-hud`).
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `fastapi`
+- `fastapi.responses`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `sqlite3`
+- `store`
+- `typing`
+
+Classes:
+- `DispatchBody`
+  - methods: _reject_bool_budget
+- `EmergencyStopBody`
+
+Functions:
+- `_resolve_store_and_owner`
+  - Fail-closed owner & store resolution matching `rsi_autopilot.routes`.
+- `_require_user_action`
+  - Enforce explicit user action CSRF header `X-Research-User-Action: ?1`.
+- `get_agent_hud_snapshot`
+  - Return full real-time Virtual Research Institute HUD & War Room snapshot.
+- `stream_agent_hud_events`
+  - Server-Sent Events stream emitting `agent.state`, `agent.handoff`, and `pipeline.gate`.
+- `dispatch_agent_hud_mission`
+  - Dispatch a Pilot A/B refresh or Joint Squad activation (CSRF + kill-switch protected).
+- `toggle_agent_hud_emergency_stop`
+  - Toggle persisted global kill-switch cleanly (CSRF protected).
+
+
+## `app/research_web/rsi_agent_hud/service.py`
+
+Module docstring:
+> Core service & tenant-isolated SQLite store for Edge Agent HUD & War Room.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `importlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `rsi_autopilot`
+- `sqlite3`
+- `stat`
+- `store`
+- `threading`
+- `typing`
+- `uuid`
+
+Functions:
+- `now_iso`
+- `_require_account_id`
+- `_db_path`
+- `_store_lock`
+- `_harden_db_file`
+- `connect_db`
+  - Open the per-store WAL SQLite database with strict transaction discipline.
+- `load_evolution_lab_runners`
+  - Dynamically load real Pilot A & Pilot B runners when `rsi_evolution_lab` is installed.
+- `_append_log_conn`
+- `_append_handoff_conn`
+- `_upsert_specialist_conn`
+- `_extract_pilot_gate_record`
+  - Map a real `PilotEvolutionResult` payload into gate_conveyor & summary metadata.
+- `_persist_pilot_result_conn`
+- `_sync_initial_pilots_if_available`
+  - Opportunistically hydrate real Pilot A/B gate verdicts when no gate items exist yet.
+- `_read_autopilot_state`
+  - Read real budget, kill-switch & mandates from `rsi_autopilot` with graceful fallback.
+- `_read_effective_kill_switch`
+- `_route_custom_members`
+  - Deterministically route a custom prompt to Virtual Research Institute L3 specialists.
+- `get_snapshot`
+  - Return the complete live Edge Agent HUD & War Room snapshot for `owner`.
+- `dispatch_mission`
+  - Dispatch a real deterministic Pilot A/B refresh or Joint Squad mission.
+- `set_emergency_stop`
+  - Toggle persisted global kill-switch cleanly and sync with `rsi_autopilot`.
+- `format_sse_event`
+  - Format a single Server-Sent Event frame with compact UTF-8 JSON.
+
+
+## `app/research_web/rsi_alphapurify/__init__.py`
+
+Module docstring:
+> AlphaPurify-grade Polars factor purification, white-box quantile backtesting & exposures.
+
+Imports:
+- `__future__`
+- `exposures`
+- `purifier`
+- `routes`
+- `whitebox_backtest`
+
+
+## `app/research_web/rsi_alphapurify/exposures.py`
+
+Module docstring:
+> Polars + NumPy factor correlation matrix & Fama-MacBeth return attribution engine.
+
+Imports:
+- `__future__`
+- `logging`
+- `math`
+- `numpy`
+- `polars`
+- `time`
+- `typing`
+
+Functions:
+- `_safe_corr_matrix`
+  - Compute correlation matrix robustly even when a column has zero variance.
+- `compute_factor_exposures`
+  - Compute Pearson & Spearman factor correlations and Fama-MacBeth return attribution.
+
+
+## `app/research_web/rsi_alphapurify/purifier.py`
+
+Module docstring:
+> Vectorized Polars + NumPy factor purification engine (44 distinct methods across 5 families).
+
+Imports:
+- `__future__`
+- `logging`
+- `math`
+- `numpy`
+- `polars`
+- `time`
+- `typing`
+
+Functions:
+- `list_purification_methods`
+  - Return catalog of all 44 implemented factor purification methods.
+- `_norm_ppf`
+  - Vectorized Acklam rational approximation of standard normal inverse CDF (error < 1.15e-9).
+- `_compute_distribution_stats`
+  - Compute distribution diagnostics on a Polars DataFrame column.
+- `_apply_huber_clip_group`
+  - Iterative Huber M-estimator clipping for one cross-section.
+- `_build_design_matrix`
+  - Build cross-sectional risk design matrix (without intercept) on masked finite rows.
+- `_standardize_columns`
+  - Zero-mean unit-variance column scaling with constant-column protection.
+- `_lasso_coordinate_descent`
+  - Coordinate-descent L1 Lasso returning regression coefficients.
+- `_apply_neutralize_group`
+  - Apply cross-sectional neutralization method on a single date partition.
+- `_apply_date_numpy_transform`
+  - Partition DataFrame strictly by date_col (preserving exact row order) and apply fn(sub) -> np.ndarray.
+- `_apply_single_step`
+  - Execute one validated purification step on Polars DataFrame; return (df, clipped_count).
+- `purify_factor_panel`
+  - Run a multi-step Polars factor purification pipeline without lookahead.
+
+
+## `app/research_web/rsi_alphapurify/routes.py`
+
+Module docstring:
+> FastAPI router for AlphaPurify Polars factor purification, white-box backtesting & exposures.
+
+Imports:
+- `__future__`
+- `exposures`
+- `fastapi`
+- `logging`
+- `polars`
+- `purifier`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+- `whitebox_backtest`
+
+Classes:
+- `PurifyRequestBody`
+- `WhiteboxBacktestBody`
+  - methods: _reject_bool_int
+- `ExposuresBody`
+
+Functions:
+- `_resolve_owner`
+  - Resolve authenticated tenant owner matching rsi_strategy_studio conventions.
+- `_default_side_modes`
+- `get_purification_methods`
+  - Return all 44 implemented Polars factor purification methods grouped by family.
+- `run_factor_purify`
+  - Run a custom multi-step Polars factor purification pipeline.
+- `run_whitebox_backtest`
+  - Run Polars quantile backtest with dynamic weight drift & transparent white-box snapshots.
+- `run_factor_exposures`
+  - Compute Pearson/Spearman correlation matrices & Fama-MacBeth factor return attribution.
+
+
+## `app/research_web/rsi_alphapurify/whitebox_backtest.py`
+
+Module docstring:
+> Polars white-box quantile backtesting engine with dynamic weight drift & exact attribution.
+
+Imports:
+- `__future__`
+- `datetime`
+- `logging`
+- `math`
+- `numpy`
+- `polars`
+- `time`
+- `typing`
+
+Functions:
+- `_month_end_dates`
+  - Generate deterministic ISO month-end dates.
+- `build_reference_factor_panel`
+  - Build a deterministic synthetic reference factor panel (mode='reference_demo').
+- `_pearson_corr`
+- `_average_ranks`
+  - Average tie ranks (1..n) in pure NumPy.
+- `_spearman_corr`
+- `_summarize_return_stream`
+  - Compute cumulative, annualized, Sharpe, max drawdown, turnover & fee drag metrics.
+- `run_whitebox_quantile_backtest`
+  - Run Polars quantile backtest with dynamic intra-period weight drift & white-box snapshots.
+- `inspect_whitebox_snapshot`
+  - Retrieve a single `(date, quantile_or_side)` white-box constituent snapshot.
+
+
 ## `app/research_web/rsi_autopilot/__init__.py`
 
 Module docstring:
@@ -28534,6 +29049,622 @@ Functions:
 - `reconcile_company_orders`
 
 
+## `app/research_web/rsi_evolution_lab/__init__.py`
+
+Module docstring:
+> Zero-cost strict-PIT self-evolution empirical lab (`app.research_web.rsi_evolution_lab`).
+
+Imports:
+- `pilot_a_dividend`
+- `pilot_b_national_etf`
+- `routes`
+- `schemas`
+
+
+## `app/research_web/rsi_evolution_lab/pilot_a_dividend.py`
+
+Module docstring:
+> Pilot A: CSI Dividend (H00922.CSI) zero-cost strict-PIT self-evolution proof.
+
+Imports:
+- `__future__`
+- `csv`
+- `dataclasses`
+- `logging`
+- `numpy`
+- `pathlib`
+- `schemas`
+- `time`
+- `typing`
+
+Classes:
+- `_MarketSeries`
+- `_FeatureBundle`
+
+Functions:
+- `_split_for_date`
+- `_load_csv_pair_polars`
+- `_load_csv_pair_stdlib`
+- `_validate_series`
+- `_load_market_series`
+- `_causal_sma`
+- `_causal_rolling_percentile`
+- `_causal_rolling_zscore`
+- `_causal_shift_one`
+  - Apply strict 1-day PIT execution lag (`.shift(1)`): day T uses signal <= T-1.
+- `_compute_pit_features`
+  - Compute all strictly causal (<= T) features and V1/V2/V3 0-100 scores.
+- `_run_v1_positions`
+  - V1 baseline hysteresis: at default (65, 45) uses exact (60, 40) band.
+- `_run_v2_positions`
+  - V2 hysteresis with MA60 trend confirmation gate to block falling-knife spikes.
+- `_run_v3_positions`
+  - V3 adaptive hysteresis + dual-horizon confirmation (strictly <= T inputs).
+- `_compute_split_metrics`
+- `_judge_challenger`
+  - Strict, honest Vault promotion gate (never tunes on Vault, never promotes negative Sharpe).
+- `_pit_factors_at`
+  - Build exact PIT factor breakdown at signal index `idx` (strictly <= date[idx]).
+- `_diagnose_val_redteam`
+  - Programmatically scan V1's real worst 2-3 failure waves in 2024 Validation (strictly PIT).
+- `_build_four_panel`
+  - Build 4-panel empirical proof (tier bars, return hist, yearly stability, 6 case cards).
+- `_extract_sparkline`
+- `_build_case_cards`
+  - Programmatically select 6 diverse real historical waves (wins, avoided crashes, honest losses).
+- `_build_timing_waves`
+  - Extract clickable major timing waves across Train, Val, and Vault with PIT factors.
+- `_build_downsampled_series`
+  - Compute exact daily NAV/drawdowns, then downsample cleanly to ~320-360 points (<180KB).
+- `run_pilot_a`
+  - Run Pilot A (H00922.CSI) zero-cost strict-PIT self-evolution proof and return JSON dict.
+
+
+## `app/research_web/rsi_evolution_lab/pilot_b_national_etf.py`
+
+Module docstring:
+> Pilot B: National-Team Broad-ETF Net Flow PIT Self-Evolution Proof.
+
+Imports:
+- `__future__`
+- `logging`
+- `numpy`
+- `pathlib`
+- `time`
+- `typing`
+
+Classes:
+- `PilotBDataError`
+  - Raised when required real WorkDisk parquet data is unavailable or malformed.
+
+Functions:
+- `_rolling_sum`
+  - Strictly causal trailing rolling sum over `window` observations.
+- `_rolling_mean`
+  - Strictly causal trailing rolling mean over `window` observations.
+- `_causal_percentile_rank`
+  - Strictly causal rolling percentile rank in [0, 100] using only data <= t.
+- `_apply_hysteresis_pit`
+  - Convert daily end-of-day score[t] into day-T position strictly via T-1 lag.
+- `_load_panel_arrays`
+  - Load real broad-ETF daily shares/NAV/OHLCV and PIT regime series.
+- `compute_pilot_b_signals`
+  - Compute strictly causal PIT features, V1/V2/V3 scores, and T-1 lagged positions.
+- `_compute_split_metrics`
+  - Compute zero-cost metrics matching `schemas.SplitMetrics` unit contract.
+- `_evaluate_challenger_verdict`
+  - Strict, honest anti-overfitting gate evaluated on Validation + Locked Vault.
+- `_extract_pit_factors`
+  - Build strictly T-1 PIT factor observations for date index `idx` (reads `idx - 1`).
+- `_build_redteam_critiques`
+  - Programmatically scan V1's worst real waves on 2024 Validation strictly via PIT data.
+- `_build_four_panel`
+  - Build 4-panel empirical proof (tier_bars, return_hist, yearly_stability, 6 case_cards).
+- `_build_timing_waves`
+  - Build clickable inflection & timing waves with PIT factor breakdowns.
+- `run_pilot_b`
+  - Run Pilot B (National-Team Broad-ETF Net Flow) zero-cost PIT self-evolution proof.
+
+
+## `app/research_web/rsi_evolution_lab/routes.py`
+
+Module docstring:
+> FastAPI router for Zero-Cost Strict-PIT Self-Evolution Empirical Lab (`rsi_evolution_lab`).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `fastapi`
+- `logging`
+- `pilot_a_dividend`
+- `pilot_b_national_etf`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `EvolutionRunBody`
+  - methods: _reject_bool_numbers
+
+Functions:
+- `_resolve_owner`
+  - Resolve authenticated tenant owner matching rsi_alphapurify conventions.
+- `get_evolution_lab_pilots`
+  - Return default real PIT self-evolution empirical results for Pilot A and Pilot B.
+- `run_evolution_lab_pilot`
+  - Re-run a single self-evolution pilot with live runtime threshold/horizon parameters.
+
+
+## `app/research_web/rsi_evolution_lab/schemas.py`
+
+Module docstring:
+> Shared Pydantic response schemas for RSI Evolution Lab (Pilot A & Pilot B).
+
+Imports:
+- `__future__`
+- `pydantic`
+- `typing`
+
+Classes:
+- `RuntimeParams`
+  - Runtime re-evaluation parameters exposed to the interactive UI bar.
+- `SplitWindow`
+  - Walk-forward chronological split descriptor.
+- `SplitMetrics`
+  - Zero-cost backtest performance metrics for one chronological split.
+- `VersionReport`
+  - Comparison row for Benchmark (BH), Champion (V1), or Challenger (V2/V3).
+- `PitFactorItem`
+  - Point-in-time factor observation strictly computed from data <= T-1.
+- `RedTeamCritique`
+  - Programmatic PIT red-team critique of a V1 failure wave on Validation.
+- `TierBarItem`
+  - Score-tier forward return & win-rate summary (4-panel panel 1).
+- `ReturnHistBin`
+  - Single histogram bucket for high-score forward returns (4-panel panel 2).
+- `ReturnHistogram`
+  - Forward return distribution & adverse tail callout (4-panel panel 2).
+- `YearlyStabilityItem`
+  - Calendar-year return comparison across Train / Val / Vault (4-panel panel 3).
+- `SparklinePoint`
+  - Single point on a case card mini sparkline.
+- `CaseCardItem`
+  - Real empirical wave case card with mini sparkline (4-panel panel 4).
+- `FourPanelProof`
+  - 4-panel empirical proof block.
+- `KlinePoint`
+  - Downsampled K-line & timing regime point.
+- `EquityCurvePoint`
+  - Downsampled multi-track equity NAV & drawdown point.
+- `TimingWaveItem`
+  - Clickable inflection/timing wave with PIT factor breakdown.
+- `HonestMeta`
+  - Transparency & auditability metadata (zero synthetic data, zero cost, locked vault).
+- `PilotEvolutionResult`
+  - Unified payload returned by Pilot A and Pilot B evolution engines.
+
+
+## `app/research_web/rsi_institute/__init__.py`
+
+Module docstring:
+> Virtual Research Institute Studio backend (`rsi_institute`).
+
+Imports:
+- `routes`
+- `service`
+
+
+## `app/research_web/rsi_institute/routes.py`
+
+Module docstring:
+> FastAPI router for Research Institute Studio (`/api/research/institute`).
+
+Imports:
+- `__future__`
+- `fastapi`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `CreateAgentBody`
+- `UpdateAgentBody`
+- `SendMessageBody`
+- `MessageFeedbackBody`
+- `MessageToTaskBody`
+- `CreateTaskBody`
+- `UpdateTaskBody`
+- `TaskCommentBody`
+- `RunTaskBody`
+- `CreateProjectBody`
+- `UpdateProjectBody`
+- `CreateGoalBody`
+- `UpdateGoalBody`
+- `CreateCaseBody`
+- `SaveSkillBody`
+- `ResolveDecisionBody`
+- `ToggleRoutineBody`
+
+Functions:
+- `_resolve_store_and_owner`
+  - Fail-closed owner & store resolution matching `rsi_agent_hud.routes`.
+- `_require_user_action`
+  - Enforce explicit user action CSRF header `X-Research-User-Action: ?1`.
+- `get_institute_workspace`
+  - Return full Research Institute Studio workspace payload.
+- `create_institute_agent`
+  - Create a custom researcher agent (`built_in=false`).
+- `update_institute_agent`
+  - Update an agent's status, metadata, parent_id, or skill/connector bindings.
+- `get_institute_agent_runs`
+  - Return execution run history for a specific agent.
+- `get_institute_agent_messages`
+  - Return 1v1 message history with an agent (seeding 1 opening message on first open).
+- `post_institute_agent_message`
+  - Send a 1v1 message to an agent, receive a grounded reply, and optionally create a task.
+- `delete_institute_agent_messages`
+  - Clear an agent's 1v1 message history and seed a fresh opening greeting.
+- `post_institute_message_feedback`
+  - Record thumbs-up/down/clear feedback for a chat message.
+- `convert_institute_message_to_task`
+  - Convert a chat message into a persisted research task.
+- `create_institute_task`
+  - Create a new research task (`RWB-xxx`).
+- `get_institute_task_detail`
+  - Return task detail with comment stream and run history.
+- `update_institute_task`
+  - Update an existing research task.
+- `post_institute_task_comment`
+  - Add a comment to a task and optionally trigger immediate agent execution.
+- `run_institute_task`
+  - Dispatch the task's assigned researcher agent via runtime_bridge.
+- `save_institute_skill`
+  - Create a new Skill (`v1.0`) or bump version & changelog on an existing Skill.
+- `resolve_institute_decision`
+  - Resolve an investment committee decision (`approve` / `revise` / `reject`).
+- `toggle_institute_routine`
+  - Toggle a scheduled research routine on or off.
+- `create_institute_project`
+  - Create a research project (`PRJ-xxx`).
+- `update_institute_project`
+  - Update a research project.
+- `create_institute_goal`
+  - Create a hierarchical OKR research goal (`OKR-xxx`).
+- `update_institute_goal`
+  - Update an OKR research goal.
+- `create_institute_case`
+  - Create a historical PIT review case (`CASE-xxx`).
+- `run_institute_integration_smoke`
+  - Execute 4 lightweight real engine checks and persist the smoke status.
+
+
+## `app/research_web/rsi_institute/runtime_bridge.py`
+
+Module docstring:
+> Real RWB LLM runtime bridge with honest deterministic PIT fallback.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `dataclasses`
+- `datetime`
+- `harness_registry`
+- `httpx`
+- `logging`
+- `os`
+- `pathlib`
+- `time`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `RuntimeProfile`
+  - Internal resolved OpenAI-compatible runtime profile (token kept in memory only).
+  - methods: label
+- `BridgeExecutionResult`
+  - Normalized execution output returned by `execute_agent_turn`.
+
+Functions:
+- `_now_iso`
+- `_is_loopback_url`
+- `_safe_validate_url`
+- `_clean_output_text`
+- `_discover_profiles`
+  - Read configured `openai_compatible` profiles from local store/registry without probing.
+- `list_available_models`
+  - Return selectable model options for Workspace & Agent config UI.
+- `summarize_runtime_status`
+  - Summarize RWB LLM runtime readiness statically without external probing.
+- `resolve_llm_profile`
+  - Resolve an active RuntimeProfile for `model_id`, or return `(None, reason)`.
+- `_build_grounding_context`
+  - Build compact, strictly truthful local PIT/WorkDisk/Pilot/F5 context for system prompt.
+- `_call_openai_chat`
+  - Call an OpenAI-compatible `/chat/completions` endpoint with strict <= 20s timeout.
+- `execute_agent_turn`
+  - Execute one agent research turn via RWB LLM profile or deterministic PIT fallback.
+
+
+## `app/research_web/rsi_institute/service.py`
+
+Module docstring:
+> Core service & tenant-isolated SQLite persistence for Research Institute Studio.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `importlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `rsi_autopilot`
+- `sqlite3`
+- `stat`
+- `store`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Functions:
+- `now_iso`
+- `today_date_str`
+- `_require_owner`
+- `_db_path`
+- `_store_lock`
+- `_harden_db_file`
+- `_migrate_schema`
+  - Idempotently add v2 columns to pre-existing `rsi_institute.sqlite3` tables.
+- `connect_db`
+  - Open the per-store WAL SQLite database with strict transaction discipline.
+- `_safe_json_loads`
+- `_dedupe_str_list`
+- `_bump_minor_version`
+- `_slugify_skill_id`
+- `clear_pilot_cache`
+  - Clear in-process TTL cache for Pilot A/B results (mainly for tests).
+- `load_evolution_lab_runners`
+  - Dynamically load real Pilot A & Pilot B runners from `rsi_evolution_lab`.
+- `load_f5_kline_analyzer`
+  - Dynamically load deterministic 0-Token F5 K-line analyzer when installed.
+- `_get_cached_pilots`
+  - Read real Pilot A/B outputs with TTL caching; never fabricate on absence.
+- `_summarize_pilot`
+  - Extract clean real metrics from a PilotEvolutionResult dict.
+- `_read_autopilot_budget`
+  - Read real budget spend and monthly cap from `rsi_autopilot.budget_guard`.
+- `_read_hud_runs_readonly`
+  - Read existing `rsi_agent_hud` squad runs read-only without mutating HUD state.
+- `_inspect_workdisk_status`
+  - Inspect real local WorkDisk bronze parquet directory without network calls.
+- `_read_configured_paperclip_url`
+  - Read local Paperclip URL config only (NEVER probe or curl port 8443).
+- `_build_connectors`
+  - Summarize real local connectors without any active external probing.
+- `_append_audit_conn`
+- `_seed_v2_modules_conn`
+  - Idempotently seed preset goals, projects, cases, and backfill agent system prompts.
+- `_ensure_seeded`
+  - Idempotently seed the 15-agent institute workspace and v2 modules for an owner.
+- `_serialize_agent`
+- `_serialize_task`
+- `_serialize_decision`
+- `_serialize_skill`
+- `_serialize_routine`
+- `_serialize_message`
+- `_serialize_run`
+- `_serialize_task_comment`
+- `_serialize_project`
+- `_serialize_goal`
+- `_serialize_case`
+- `_serialize_persisted_artifact`
+- `_default_smoke_status`
+- `_serialize_smoke_row`
+- `_serialize_audit`
+- `_build_artifacts`
+- `_build_dashboard`
+- `_load_agent_task_stats`
+- `_compute_project_task_stats`
+- `get_workspace`
+  - Return full Research Institute Studio workspace payload.
+- `create_agent`
+  - Create and persist a custom researcher agent (`built_in=False`).
+- `_has_parent_cycle`
+- `update_agent`
+  - Update an agent's status, metadata, parent_id, or skill/connector bindings.
+- `get_agent_runs`
+  - Return execution run history for a specific researcher agent.
+- `_default_drill_href_for_agent`
+- `_build_opening_message`
+  - Build a real, grounded opening readiness message for an agent.
+- `_extract_symbol`
+- `_try_f5_kline_snapshot`
+- `_build_assistant_reply`
+  - Generate a grounded, domain-specific research reply from real local facts.
+- `get_agent_messages`
+  - Return 1v1 message history for an agent (idempotently seeding 1 opening message).
+- `_next_seq_conn`
+- `_next_task_seq_conn`
+- `_load_bound_skills_conn`
+- `_summarize_pilots_map`
+- `_insert_run_conn`
+- `post_agent_message`
+  - Persist user message, run agent via runtime_bridge, record run, and optionally create task.
+- `set_message_feedback`
+  - Persist thumbs-up/down/clear feedback on an assistant/chat message.
+- `clear_agent_messages`
+  - Clear an agent's 1v1 chat history and re-seed 1 concise readiness greeting.
+- `convert_message_to_task`
+  - Convert an existing chat message into a persisted research task (`RWB-xxx`).
+- `create_task`
+  - Create a new institute research task with auto-incrementing `RWB-xxx` code.
+- `update_task`
+  - Update a task's status, assignee, priority, title, description, project, or goal.
+- `get_task_detail`
+  - Return full task details along with its comment stream and execution runs.
+- `run_task`
+  - Dispatch the task's assigned agent via runtime_bridge, record run, comment & artifact.
+- `add_task_comment`
+  - Append a user comment to a task and optionally trigger immediate agent execution.
+- `save_skill`
+  - Create a new Skill (`v1.0`) or bump minor version & changelog on existing Skill.
+- `resolve_decision`
+  - Resolve an investment committee decision (`approve` | `revise` | `reject`).
+- `toggle_routine`
+  - Toggle a scheduled research routine on or off and record an audit entry.
+- `_load_project_task_stats_conn`
+- `_load_agent_name_map_conn`
+- `create_project`
+  - Create a research project (`PRJ-xxx`) and persist in SQLite.
+- `update_project`
+  - Update an existing research project's metadata, status, progress, or lead.
+- `_has_goal_parent_cycle`
+- `create_goal`
+  - Create a hierarchical OKR research goal (`OKR-xxx`).
+- `update_goal`
+  - Update an existing OKR research goal.
+- `create_case`
+  - Create a historical PIT review case (`CASE-xxx`).
+- `run_integration_smoke`
+  - Run 4 real lightweight engine checks (zero external 8443 probing) and persist result.
+
+
+## `app/research_web/rsi_kline_annotator/__init__.py`
+
+Module docstring:
+> Deterministic K-Line Structure Annotation & White-Box PIT Penetration Engine.
+
+Imports:
+- `__future__`
+- `engine`
+- `routes`
+
+
+## `app/research_web/rsi_kline_annotator/engine.py`
+
+Module docstring:
+> 0-Token Deterministic K-Line Geometry, White-Box Factor & Strict PIT Engine.
+
+Imports:
+- `__future__`
+- `collections`
+- `csv`
+- `dataclasses`
+- `datetime`
+- `logging`
+- `math`
+- `numpy`
+- `pathlib`
+- `re`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `KlineAnnotatorError`
+  - Base domain error for the deterministic K-line annotator.
+  - methods: __init__
+- `InvalidKlineRequestError`
+  - Raised when symbol, as_of, lookback, or layer filters are invalid (HTTP 422).
+  - methods: __init__
+- `SymbolNotFoundError`
+  - Raised when no real OHLCV rows exist for the requested symbol / PIT window (HTTP 404).
+  - methods: __init__
+- `DataSourcePaths`
+  - File locations for the real WorkDisk research lake (injectable in unit tests).
+
+Functions:
+- `clear_data_cache`
+  - Clear in-process mtime-validated caches (useful in tests).
+- `_file_sig`
+- `_lru_get`
+- `_lru_put`
+- `_finite_round`
+- `normalize_symbol`
+  - Normalize A-share stock, ETF, and index symbols into canonical ``CODE.EXCH`` form.
+- `validate_as_of`
+  - Validate optional ``YYYY-MM-DD`` strict PIT cutoff date.
+- `parse_layers`
+  - Parse layer filter into canonical layer identifiers, raising 422 on unknown layers.
+- `parse_prompt_instructions`
+  - Deterministic 0-Token keyword parser for user drawing prompts.
+- `_read_parquet_filtered`
+- `_load_asset_meta`
+- `_normalize_bars_rows`
+- `_load_csi_dividend_csv`
+- `_load_symbol_bars`
+- `_load_macro_pit`
+  - Load key macro PIT series keyed by ``series_id -> (avail_dates, values)``.
+- `_load_etf_shares_pit`
+  - Load strict PIT ETF share/flow series for ``symbol`` (or ``510300.SH`` broad proxy).
+- `_sma`
+- `_ema`
+- `_wilder_rsi`
+  - Strictly causal Wilder RSI(14).
+- `_causal_weekly_rsi`
+  - Resample daily bars to ISO weekly bars strictly causally and compute Wilder RSI(14).
+- `_macd`
+- `_atr`
+- `_detect_swings`
+  - Detect causal swing highs & swing lows confirmed at ``idx + radius < n``.
+- `_detect_support_resistance`
+  - Cluster swing pivots within 1.5% tolerance, rank by touches + recency, top 3 R & 3 S.
+- `_detect_bos_points`
+  - Detect strictly causal Break of Structure (BOS+ / BOS-) events.
+- `_detect_fvg_zones`
+  - Detect classic 3-candle Fair Value Gaps (FVG) and causal fill dates.
+- `_detect_order_blocks`
+  - Detect Order Blocks: last opposing candle prior to high-volume impulsive break.
+- `_align_pit_series`
+  - Vectorized strict-PIT forward-fill alignment (``avail_date <= target_date``).
+- `_build_timing_zones`
+  - Compute strictly causal white-box composite score and contiguous timing zones.
+- `_compute_accuracy_stats`
+  - Compute honest, strictly causal empirical hit rates on bars ``<= as_of``.
+- `analyze_symbol_kline`
+  - Run deterministic 0-Token K-line structure + white-box PIT factor analysis.
+
+
+## `app/research_web/rsi_kline_annotator/routes.py`
+
+Module docstring:
+> FastAPI router for Deterministic K-Line Structure & White-Box PIT Penetration.
+
+Imports:
+- `__future__`
+- `engine`
+- `fastapi`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `KlineAiDrawRequestBody`
+  - POST payload for deterministic 0-Token K-line annotation.
+  - methods: _reject_bool_lookback
+
+Functions:
+- `_require_principal`
+  - Fail-closed account authentication matching Research Web multi-tenant contract.
+- `_resolve_data_paths`
+- `get_kline_ai_draw`
+  - Compute deterministic K-line structures, indicators, timing zones, and PIT accuracy.
+- `post_kline_ai_draw`
+  - Compute deterministic K-line annotations honoring zero-token prompt keyword filters.
+
+
 ## `app/research_web/rsi_knowledge/__init__.py`
 
 Module docstring:
@@ -28737,6 +29868,112 @@ Functions:
 - `obsidian_export_route`
 - `list_obsidian_annotations_route`
 - `import_obsidian_annotation_route`
+
+
+## `app/research_web/rsi_live_bridge/__init__.py`
+
+Module docstring:
+> Read-only local PIT lake & WorkDisk monthly data bridge for RSI-600 engines.
+
+Imports:
+- `__future__`
+- `pit_adapters`
+- `routes`
+
+
+## `app/research_web/rsi_live_bridge/pit_adapters.py`
+
+Module docstring:
+> 100% read-only local PIT lake & WorkDisk data adapters for RSI-600 engines.
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `datahub`
+- `datetime`
+- `inspect`
+- `json`
+- `logging`
+- `math`
+- `os`
+- `pathlib`
+- `re`
+- `rsi_strategy_studio`
+- `sqlite3`
+- `stat`
+- `typing`
+
+Functions:
+- `_utc_now_iso`
+- `_is_reparse`
+- `_store_root`
+- `_open_ro_sqlite`
+  - Open an existing local SQLite file strictly read-only without creating files.
+- `_list_tables`
+- `_require`
+- `_validate_iso_date`
+- `_validate_symbol`
+- `_validate_owner`
+- `_opt_finite_float`
+- `_first_finite_float`
+  - Return the first finite float among candidates without dropping legitimate 0.0 values.
+- `_normalize_margin_ratio`
+- `_resolve_candidate_pit_db_paths`
+  - Return ordered candidate read-only PIT lake SQLite paths and tenant-denied flag.
+- `_open_best_pit_connection`
+  - Open the first readable local PIT SQLite database strictly in read-only mode.
+- `_count_parquet_files`
+- `_probe_monthly_store`
+- `probe_live_data_sources`
+  - Probe available local PIT lake and monthly fact stores strictly read-only.
+- `_invoke_callable`
+  - Invoke an injectable callback with flexible keyword or positional support.
+- `_query_company_from_local_pit`
+  - Read real latest close price and disclosed financials from local PIT SQLite.
+- `prefill_company_valuation_from_local`
+  - Look up real local PIT close price & financials for P6 3-statement valuation.
+- `_load_sector_panels_from_local_store`
+  - Read real monthly sector panels from local PIT SQLite or monthly facts DB.
+- `_row_has_lookahead_leak`
+  - Reject any row whose disclosure timestamp lies strictly after the trade period.
+- `load_live_sector_rotation_panel`
+  - Load real monthly sector rotation panels, verify T-1 structure, and optionally backtest.
+- `_lookup_metric_from_local_pit`
+  - Strictly read-only PIT lookup for a forecast metric observed strictly after `after_date`.
+- `_is_strictly_after_creation`
+  - Enforce zero-lookahead & post-creation observation timing.
+- `scan_forecast_settlement_hints`
+  - Scan an owner's open forecasts and propose read-only settlement hints.
+
+
+## `app/research_web/rsi_live_bridge/routes.py`
+
+Module docstring:
+> FastAPI router for Read-Only Local Real Data Bridge (`/api/research/rsi-live-bridge`).
+
+Imports:
+- `__future__`
+- `fastapi`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `CompanyPrefillBody`
+- `SectorRotationLiveBody`
+  - methods: _reject_bool_number
+
+Functions:
+- `_resolve_store_and_owner`
+  - Fail-closed owner & store resolution matching `rsi_autopilot.routes`.
+- `get_live_bridge_status`
+- `post_company_prefill`
+- `post_sector_rotation_live`
+- `get_forecast_settlement_hints`
 
 
 ## `app/research_web/rsi_matrix/__init__.py`
@@ -29344,6 +30581,167 @@ Functions:
 - `upsert_opportunity`
 - `create_decision_memo`
 - `compute_attribution_route`
+
+
+## `app/research_web/rsi_shadow/__init__.py`
+
+Module docstring:
+> Vibe-Trading Shadow Account & 30/90-Day Cash Calendar package.
+
+Imports:
+- `__future__`
+- `cash_calendar`
+- `csv_importer`
+- `routes`
+- `shadow_replay`
+
+
+## `app/research_web/rsi_shadow/cash_calendar.py`
+
+Module docstring:
+> 30 / 90-Day Cash Liquidity & Settlement Calendar.
+
+Imports:
+- `__future__`
+- `csv_importer`
+- `datetime`
+- `logging`
+- `math`
+- `typing`
+
+Functions:
+- `_parse_iso_date`
+- `_add_business_days`
+- `_require_non_negative_float`
+- `_require_positive_float`
+- `_resolve_event_date`
+- `_normalize_cash_events`
+- `build_cash_calendar`
+  - Build a day-by-day 7..180 day cash liquidity calendar with shortfall alerts.
+
+
+## `app/research_web/rsi_shadow/csv_importer.py`
+
+Module docstring:
+> Persistent Shadow Account Broker CSV Importer.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `csv`
+- `datetime`
+- `hashlib`
+- `io`
+- `logging`
+- `math`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `ShadowAccountError`
+  - Domain error for shadow account operations with HTTP status and machine code.
+  - methods: __init__
+
+Functions:
+- `_utc_now_iso`
+- `_normalize_owner`
+- `resolve_shadow_db_path`
+  - Resolve `Path(store.root) / 'rsi_shadow_accounts.sqlite3'` from a Store or Path.
+- `_init_shadow_schema`
+- `connect_shadow_db`
+  - Open a WAL-mode SQLite connection to the shadow account database.
+- `_decode_csv_content`
+- `_clean_cell`
+- `_detect_delimiter`
+- `_map_headers`
+- `_parse_trade_date`
+- `_parse_side`
+- `_parse_number`
+- `compute_fill_hash`
+  - Compute a deterministic SHA-256 hash for fill deduplication.
+- `import_broker_csv`
+  - Import broker trade fills from CSV with auto-decoding, header mapping, validation & dedup.
+- `list_shadow_accounts`
+  - List shadow accounts belonging strictly to `owner`.
+- `list_shadow_fills`
+  - Load persisted fills for `(owner, account_id)` in chronological order.
+- `get_shadow_overview`
+  - Build tenant-scoped shadow account overview.
+
+
+## `app/research_web/rsi_shadow/routes.py`
+
+Module docstring:
+> FastAPI router for Vibe-Trading Shadow Account & 30/90-Day Cash Calendar.
+
+Imports:
+- `__future__`
+- `base64`
+- `cash_calendar`
+- `csv_importer`
+- `fastapi`
+- `logging`
+- `pathlib`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `shadow_replay`
+- `store`
+- `typing`
+
+Classes:
+- `ImportCsvBody`
+- `CompareReplayBody`
+  - methods: _reject_bool_initial_cash
+- `CashCalendarBody`
+  - methods: _reject_bool_numbers
+
+Functions:
+- `_reference_demo_dataset`
+  - Deterministic transparent sample dataset for previewing without uploaded broker CSV.
+- `_require_owner_store`
+- `get_shadow_account_overview`
+- `post_import_broker_csv`
+- `post_compare_replay`
+- `post_cash_calendar`
+
+
+## `app/research_web/rsi_shadow/shadow_replay.py`
+
+Module docstring:
+> Shadow Account Divergence Pinpointing & Single-Variable Rule Counterfactual Replay.
+
+Imports:
+- `__future__`
+- `csv_importer`
+- `datetime`
+- `logging`
+- `math`
+- `re`
+- `typing`
+
+Functions:
+- `_parse_iso_date`
+- `_require_positive_float`
+- `_require_non_negative_float`
+- `_normalize_price_path`
+  - Normalize either `{date: {symbol: price}}` or `{symbol: {date: price}}` to `{date: {symbol: price}}`.
+- `_normalize_signals`
+- `_normalize_fills`
+- `_latest_valid_price`
+- `_reconstruct_path`
+- `_match_and_detect_divergences`
+  - Chronologically match actual fills to simulation signals and extract all divergences.
+- `_validate_single_rule_override`
+- `_identify_top_holding_symbol`
+- `_build_counterfactual_trades`
+  - Transform actual fills under a single-variable counterfactual rule.
+- `compare_and_replay_shadow`
+  - Reconstruct Actual vs Simulation paths, pinpoint first divergence, and run single-variable replay.
 
 
 ## `app/research_web/rsi_strategy_studio/__init__.py`
@@ -32867,6 +34265,188 @@ Functions:
   - Only the explicit single-source bridge capability can execute this query.
 - `personal_valuation`
   - Validate the entire assistant response and reconstruct only approved scalar fields.
+
+
+## `app/research_web/vibe_workspace/__init__.py`
+
+Module docstring:
+> Vibe Investing Persistent Workspace, Sandboxed HTML Dashboard & On-Demand Skill Router.
+
+Imports:
+- `__future__`
+- `html_dashboard`
+- `routes`
+- `skill_router`
+- `store`
+
+
+## `app/research_web/vibe_workspace/html_dashboard.py`
+
+Module docstring:
+> LangAlpha-style sandboxed interactive HTML dashboard compiler (`/html-report`).
+
+Imports:
+- `__future__`
+- `hashlib`
+- `html`
+- `json`
+- `logging`
+- `re`
+- `typing`
+
+Functions:
+- `_safe_json_for_script`
+  - Serialize JSON safely for embedding inside `<script type='application/json'>`.
+- `_slugify`
+- `_coerce_float`
+- `_normalize_price_series`
+- `_normalize_events`
+- `_normalize_metrics`
+- `_normalize_citations`
+- `_build_svg_chart`
+  - Render a deterministic inline SVG curve with clickable event markers.
+- `generate_interactive_dashboard`
+  - Compile a deterministic, self-contained interactive HTML dashboard artifact.
+
+
+## `app/research_web/vibe_workspace/routes.py`
+
+Module docstring:
+> FastAPI router for Vibe Investing Persistent Workspace (`/api/research/vibe-workspace`).
+
+Imports:
+- `__future__`
+- `fastapi`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `WorkspaceCreateBody`
+  - methods: _no_bool_conviction
+- `WorkspacePatchBody`
+  - methods: _no_bool_conviction
+- `ArtifactCreateBody`
+- `SubagentCreateBody`
+  - methods: _no_bool_ints, _no_bool_cost
+- `SubagentUpdateBody`
+  - methods: _no_bool_ints, _no_bool_cost
+- `SubagentSteerBody`
+- `HtmlReportBody`
+- `SkillRouteBody`
+  - methods: _no_bool_max
+
+Functions:
+- `_resolve_store_and_owner`
+  - Fail-closed owner & store resolution matching `rsi_autopilot/routes.py`.
+- `_reject_bool_int`
+- `_reject_bool_num`
+- `list_vibe_workspaces`
+- `create_vibe_workspace`
+- `get_vibe_workspace`
+- `patch_vibe_workspace`
+- `create_vibe_artifact`
+- `read_vibe_artifact`
+- `create_vibe_subagent_run`
+- `patch_vibe_subagent_run`
+- `steer_vibe_subagent`
+- `generate_vibe_html_report`
+- `route_vibe_skills`
+
+
+## `app/research_web/vibe_workspace/skill_router.py`
+
+Module docstring:
+> Vibe-Trading On-Demand Skill Router.
+
+Imports:
+- `__future__`
+- `logging`
+- `re`
+- `typing`
+
+Functions:
+- `list_skill_catalog`
+  - Return a JSON-serializable snapshot of all available on-demand research skills.
+- `_score_skill`
+- `route_query_to_skills`
+  - Deterministically route a research query to only the minimal set of relevant skills.
+
+
+## `app/research_web/vibe_workspace/store.py`
+
+Module docstring:
+> Tenant-isolated SQLite WAL store & safe filesystem persistence for Vibe Workspaces.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `hashlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `stat`
+- `store`
+- `threading`
+- `typing`
+- `uuid`
+
+Functions:
+- `now_iso`
+- `require_owner`
+- `safe_owner_hash`
+- `_store_root`
+- `_store_lock`
+- `_harden_file`
+- `connect_db`
+  - Open the per-store WAL SQLite database with strict locking & transaction safety.
+- `_validate_workspace_id`
+- `_validate_conviction`
+- `_validate_kind`
+- `_validate_artifact_type`
+- `_validate_subagent_status`
+- `_normalize_string_list`
+- `_validate_relative_filename`
+  - Validate a workspace-relative artifact path and block all traversal attempts.
+- `_assert_no_symlink_components`
+  - Ensure neither base_dir nor any path component leading to target is a symlink.
+- `_resolve_workspace_dir`
+- `_resolve_safe_artifact_path`
+  - Return `(workspace_dir, resolved_target)` with strict containment & symlink checks.
+- `_decode_json_list`
+- `_decode_json_dict`
+- `_workspace_row_to_dict`
+- `_artifact_row_to_dict`
+- `_subagent_row_to_dict`
+- `_require_workspace_row`
+- `create_workspace`
+  - Create a new persistent investment workspace for `owner`.
+- `list_workspaces`
+  - List persistent workspaces owned by `owner` ordered by most recently updated.
+- `get_workspace`
+  - Load full workspace detail including persistent artifacts and parallel subagent runs.
+- `update_thesis`
+  - Update investment thesis, invalidation criteria, conviction, and linked drafts.
+- `save_artifact`
+  - Persist an artifact file safely under the tenant/workspace directory & index in SQLite.
+- `list_artifacts`
+  - List persisted artifacts belonging to a workspace.
+- `read_artifact`
+  - Read an artifact's metadata and content with symlink containment & SHA-256 verification.
+- `register_subagent_run`
+  - Register a parallel specialist subagent run card on a workspace.
+- `update_subagent_run`
+  - Update live metrics, status, or findings summary for a parallel subagent run.
+- `steer_subagent_run`
+  - Inject verbatim mid-run steering guidance into a parallel subagent run.
 
 
 ## `app/research_web/warehouse_diagnostics.py`
@@ -36685,6 +38265,178 @@ Functions:
 - `main`
 
 
+## `scripts/paperclip_institute_seed.py`
+
+Module docstring:
+> Idempotent seed for the Research Workbench Institute (RWB) on local Paperclip (127.0.0.1:8090).
+
+Imports:
+- `__future__`
+- `argparse`
+- `dataclasses`
+- `importlib`
+- `json`
+- `logging`
+- `pathlib`
+- `sys`
+- `typing`
+- `urllib.error`
+- `urllib.parse`
+- `urllib.request`
+
+Classes:
+- `PaperclipSeedError`
+  - Fail-closed error raised during Paperclip Institute seeding.
+- `AgentSpec`
+- `GoalSpec`
+- `ProjectSpec`
+- `IssueSpec`
+- `PaperclipClient`
+  - Minimal stdlib JSON HTTP client for local Paperclip API.
+  - methods: __init__, request, get, post, patch
+
+Functions:
+- `_configure_logging`
+- `_validate_base_url`
+- `_load_real_pilot_summaries`
+  - Optionally load live Pilot A/B metrics from WorkDisk without failing when absent.
+- `_build_issue_specs`
+- `_select_adapter`
+- `_ensure_company`
+- `_ensure_agents`
+- `_ensure_goals`
+- `_ensure_projects`
+- `_ensure_issues`
+- `_measure_org_tree`
+  - Return (total_nodes, max_depth) for a Paperclip /org tree.
+- `seed_institute`
+- `_build_parser`
+- `main`
+
+
+## `scripts/paperclip_rwb_wire.py`
+
+Module docstring:
+> Idempotent wiring of Research Workbench (RWB) capabilities into local Paperclip (127.0.0.1:8090).
+
+Imports:
+- `__future__`
+- `argparse`
+- `concurrent.futures`
+- `contextlib`
+- `dataclasses`
+- `http.client`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `stat`
+- `sys`
+- `threading`
+- `time`
+- `typing`
+- `urllib.error`
+- `urllib.parse`
+- `urllib.request`
+
+Classes:
+- `PaperclipWireError`
+  - Fail-closed error raised during Paperclip RWB capability wiring.
+- `RwbSkillSpec`
+  - methods: render_markdown
+- `PaperclipClient`
+  - Minimal stdlib JSON HTTP client for local Paperclip API.
+  - methods: __init__, request, get, post, patch, put, batch_get_skill_files
+
+Functions:
+- `_configure_logging`
+- `_validate_loopback_url`
+- `_validate_workspace_dir`
+- `_build_catalog_tagline`
+- `load_rwb_catalog_skill_specs`
+  - Load all builtin RWB capability-module Skills offline (no 18088 HTTP dependency).
+- `build_all_rwb_skill_specs`
+  - Merge the 6 core `rwb-*` MCP/PIT Skills with all offline RWB capability-module Skills.
+- `_write_text_idempotent`
+- `_provision_workspace`
+- `_resolve_company`
+- `_list_active_agents`
+- `_ensure_antigravity_adapter`
+- `_verify_adapter_env`
+- `_verify_claude_local_env`
+- `_agent_is_clean_claude`
+- `_agent_is_clean_antigravity`
+- `_agent_needs_adapter_upgrade`
+- `_preserved_adapter_fields`
+- `_resolve_antigravity_model_for_agent`
+- `_upgrade_and_resume_agents`
+- `_ensure_skills`
+- `_sync_agent_skills`
+- `_read_local_mcp_token`
+- `_ensure_mcp_secret`
+- `_ensure_mcp_connector`
+- `wire_rwb_to_paperclip`
+- `_build_parser`
+- `main`
+
+
+## `scripts/paperclip_service.py`
+
+Module docstring:
+> Managed local Paperclip daemon controller for Research Workbench (127.0.0.1:8090).
+
+Imports:
+- `__future__`
+- `argparse`
+- `contextlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `shutil`
+- `signal`
+- `subprocess`
+- `sys`
+- `time`
+- `typing`
+- `urllib.error`
+- `urllib.request`
+
+Classes:
+- `PaperclipServiceError`
+  - Fail-closed error raised by the Paperclip service controller.
+
+Functions:
+- `_configure_logging`
+- `_validate_isolation`
+- `_pid_file`
+- `_log_file`
+- `_runtime_info_file`
+- `_base_url`
+- `_http_get_json`
+- `_is_pid_alive`
+- `_list_processes`
+- `_cmdline_is_protected`
+- `_cmdline_matches_managed_data_dir`
+- `_is_paperclip_server_cmdline`
+- `_read_pid_file`
+- `_read_runtime_info`
+- `_find_managed_pids`
+  - Find PIDs strictly belonging to this managed Paperclip instance.
+- `_select_primary_pid`
+- `_resolve_paperclip_cli`
+  - Prefer locally cached npx paperclipai binary; fallback to npx.
+- `get_status`
+- `start_service`
+- `_read_log_tail`
+- `stop_service`
+- `restart_service`
+- `_build_parser`
+- `_print_output`
+- `main`
+
+
 ## `scripts/pit_lake_schedule.py`
 
 Module docstring:
@@ -37290,6 +39042,27 @@ Functions:
 - `_print_result`
 - `_dispatch_subcommand`
 - `build_parser`
+- `main`
+
+
+## `scripts/rwb_research_tool.py`
+
+Module docstring:
+> Local read-only CLI wrapper over the unified RWB MCP research tool registry.
+
+Imports:
+- `__future__`
+- `app.research_web.paperclip_embed.rwb_mcp`
+- `argparse`
+- `json`
+- `logging`
+- `pathlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_emit_json`
+- `_build_parser`
 - `main`
 
 

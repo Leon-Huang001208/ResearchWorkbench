@@ -23,4 +23,4 @@
 
 > **2026-12-25 V3-M1 去内置化**：`operations.py` 与 `service_manager.py` 仅监测 Web (`8088`) 与非阻塞 `external_harnesses`，移除内置 DSH (`3081`) 进程探针。
 
-> **2027-01-01 实时架构自省与数据流观测（`architecture_topology.py`）**：在 `/api/research/operations/` 下新增 6 个只读观测端点（`architecture-topology`、`architecture-topology/module/{node_id}`、`architecture-topology/history`、`architecture-topology/code-peek`、`architecture-flow/recent`、`architecture-flow/stream`），基于实时路由、Python AST 依赖与运行态内存事件环提供 19 模块全景拓扑、单模块内部钻取、沙箱限域源码预览及过滤被动轮询噪音的多跳 SSE 脉冲流，并拆分核心已启用源异常与可选扩展源状态以避免告警疲劳。回归见 `tests/research_web/test_architecture_topology.py`。
+> **2027-01-01 实时架构自省与数据流观测（`architecture_topology.py`）**：在 `/api/research/operations/` 下新增 6 个只读观测端点（`architecture-topology`、`architecture-topology/module/{node_id}`、`architecture-topology/history`、`architecture-topology/code-peek`、`architecture-flow/recent`、`architecture-flow/stream`），基于实时路由、Python AST 依赖与运行态内存事件环提供 19 模块全景拓扑、单模块内部钻取、沙箱限域源码预览及过滤被动轮询噪音的多跳 SSE 脉冲流，并拆分核心已启用源异常与可选扩展源状态以避免告警疲劳。2027-01-02 将 `architecture-topology/history` 的 `git log` 子进程超时由 `2s` 放宽至 `8s` 以避免并行冷启动抖动。回归见 `tests/research_web/test_architecture_topology.py`。

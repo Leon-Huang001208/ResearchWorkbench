@@ -21,12 +21,6 @@ import {
   type CommandPaletteItem,
 } from './components/CommandPaletteModal';
 import {
-  DEFAULT_ONBOARDING_STORAGE_KEY,
-  OnboardingGuideCard,
-  type LocalLakeReadiness,
-  type OnboardingStarterAction,
-} from './components/OnboardingGuideCard';
-import {
   UndoToastHost,
   installGlobalUndoToastBridge,
   subscribeUndoToastBus,
@@ -49,9 +43,11 @@ import { applyStartupDefaultHome } from './device-prefs';
 import { PrimaryRail, type PrimaryRailProps } from './PrimaryRail';
 import { SecondarySidebar, type SecondarySidebarProps } from './SecondarySidebar';
 import { FinGPTWorkspace } from './FinGPTWorkspace';
+import './vibe/registerVibeExtensions';
 import { HarnessBridgeWidget } from './HarnessBridgeWidget';
 import { OverlaysHost } from './OverlaysHost';
 import type { DeliveryCenter } from './DeliveryCenter';
+import type { InstituteStudioWorkspaceProps } from './institute/InstituteStudioWorkspace';
 import type { LogicWorkspaceProps } from './LogicWorkspace';
 import type { TodayWorkspaceProps } from './TodayWorkspace';
 import type { TopicsWorkspaceProps } from './TopicsWorkspace';
@@ -142,6 +138,12 @@ function createLazyWorkspace<C extends ComponentType<any>>(
 const LazySettingsWorkbench = createLazyWorkspace(() =>
   import('./SettingsWorkbench').then((m) => ({ default: m.SettingsWorkbench })),
 );
+const LazyInstituteStudio = createLazyWorkspace(() =>
+  import('./institute/InstituteStudioWorkspace').then((m) => ({ default: m.InstituteStudioWorkspace })),
+);
+const LazyAgentHudRail = lazy(() =>
+  import('./vibe/AgentHudRail').then((m) => ({ default: m.AgentHudRail })),
+);
 const LazyMarketWorkspace = createLazyWorkspace(() =>
   import('./MarketWorkspace').then((m) => ({ default: m.MarketWorkspace })),
 );
@@ -199,6 +201,7 @@ const LazyTodayWorkspace = createLazyWorkspace(() =>
 );
 
 const MemoSettingsWorkbench = LazySettingsWorkbench.Component;
+const MemoInstituteStudio = LazyInstituteStudio.Component;
 const MemoMarketWorkspace = LazyMarketWorkspace.Component;
 const MemoAssetWorkspace = LazyAssetWorkspace.Component;
 const MemoIntelWorkspace = LazyIntelWorkspace.Component;
@@ -225,6 +228,7 @@ function resolveLazyWorkspaceForHref(href: string): LazyWorkspaceEntry<any> | nu
   const [rawPath = ''] = cleaned.split('?');
   const path = rawPath.replace(/\/+$/, '').toLowerCase();
   if (!path) return null;
+  if (path === 'institute' || path.startsWith('institute/')) return LazyInstituteStudio;
   if (path === 'market' || path.startsWith('market/')) return LazyMarketWorkspace;
   if (path === 'assets' || path.startsWith('assets/')) return LazyAssetWorkspace;
   if (path === 'intel' || path.startsWith('intel/') || path === 'aihot' || path.startsWith('aihot/')) {
@@ -276,8 +280,17 @@ function navigateToShellHash(href: string): void {
   }
 }
 
-function readShellLakeReadiness(): LocalLakeReadiness {
-  const injected = (globalThis as { __RWB_LAKE_READINESS__?: Partial<LocalLakeReadiness> })
+interface ShellLakeReadiness {
+  ready: boolean;
+  statusLabel?: string;
+  summary?: string;
+  coverageCount?: number;
+  latestTradeDate?: string;
+  degradedReason?: string;
+}
+
+function readShellLakeReadiness(): ShellLakeReadiness {
+  const injected = (globalThis as { __RWB_LAKE_READINESS__?: Partial<ShellLakeReadiness> })
     .__RWB_LAKE_READINESS__;
   if (injected && typeof injected === 'object') {
     return {
@@ -298,6 +311,15 @@ function readShellLakeReadiness(): LocalLakeReadiness {
 
 function buildShellCommandItems(onOpenCollab: () => void): CommandPaletteItem[] {
   return [
+    {
+      id: 'route-institute',
+      category: 'route',
+      title: '投研研究所',
+      subtitle: '#/institute · 15 位卖方×红队多 Agent 协作、组织架构树与技能演进',
+      keywords: ['institute', 'yanjiusuo', 'agents', 'chat', 'skills', 'decisions'],
+      icon: 'robot',
+      payload: { href: '#/institute' },
+    },
     {
       id: 'route-today',
       category: 'route',
@@ -583,6 +605,7 @@ export interface WorkbenchProps {
   appearance: { picker: string; fields: AppearanceField[] } | null;
   settings?: SettingsWorkbenchProps | null;
   fingpt?: FinGPTWorkspaceProps | null;
+  institute?: InstituteStudioWorkspaceProps | null;
   market?: MarketWorkspaceProps | null;
   assets?: AssetWorkspaceProps | null;
   intel?: IntelWorkspaceProps | null;
@@ -839,6 +862,7 @@ function Workbench({
   appearance,
   settings = null,
   fingpt = null,
+  institute = null,
   market = null,
   assets = null,
   intel = null,
@@ -875,6 +899,7 @@ function Workbench({
     settings ||
       isTodayView ||
       reactFinGPT ||
+      institute ||
       market ||
       assets ||
       intel ||
@@ -947,6 +972,10 @@ function Workbench({
   const renderNonSettingsMain = () => (reactFinGPT && fingpt ? (
     <div className="page-content" key="rwb-fingpt-page">
       <FinGPTWorkspace {...fingpt} historyDrawer={historyDrawer} workNotesOpen={contextProps?.selectedTab === 'workNotes'} referenceHost={referenceHost} requestedResearchTab={requestedResearchTab} researchSpaceOpen={topbarProps.contextOpen} notices={mergeWorkspaceNotices(notices, fingpt.notices)} />
+    </div>
+  ) : institute ? (
+    <div className="page-content inst-page-host" key="rwb-institute-page" data-rwb-react-institute="1">
+      <MemoInstituteStudio {...institute} />
     </div>
   ) : market ? (
     <div className="page-content" key="rwb-market-page">
@@ -1037,7 +1066,7 @@ function Workbench({
     />
   ));
   const nonSettingsMain = useMemo(renderNonSettingsMain, [
-    reactFinGPT, fingpt, historyDrawer, contextProps?.selectedTab, referenceHost,
+    reactFinGPT, fingpt, institute, historyDrawer, contextProps?.selectedTab, referenceHost,
     requestedResearchTab, topbarProps.contextOpen, notices, market, assets, intel,
     logic, strategyMacro, strategyFrameworks, strategyJournal, strategyEtf,
     simulation, skills, delivery, reports, topics, operations, progress,
@@ -1046,8 +1075,10 @@ function Workbench({
 
   const activeMainLazyEntry: LazyWorkspaceEntry<any> | null = reactFinGPT
     ? null
-    : market
-      ? LazyMarketWorkspace
+    : institute
+      ? LazyInstituteStudio
+      : market
+        ? LazyMarketWorkspace
       : assets
         ? LazyAssetWorkspace
         : intel
@@ -1136,7 +1167,7 @@ function Workbench({
       ? 'table'
       : intel || isTodayView || progress
         ? 'feed'
-        : logic || reports
+        : institute || logic || reports
           ? 'split'
           : skills || accountHistory
             ? 'detail'
@@ -1177,23 +1208,6 @@ function Workbench({
     if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
       try {
         window.dispatchEvent(new CustomEvent('rwb:copilot-quick-query', { detail: { query: trimmed } }));
-      } catch {
-        /* ignore FakeDOM CustomEvent limitations */
-      }
-    }
-  }, []);
-
-  const handleOnboardingStarter = useCallback((starter: OnboardingStarterAction) => {
-    if (starter.route) {
-      navigateToShellHash(starter.route);
-    }
-    if (starter.prompt && typeof window !== 'undefined' && typeof CustomEvent === 'function') {
-      try {
-        window.dispatchEvent(
-          new CustomEvent('rwb:onboarding-starter', {
-            detail: { id: starter.id, title: starter.title, prompt: starter.prompt, route: starter.route },
-          }),
-        );
       } catch {
         /* ignore FakeDOM CustomEvent limitations */
       }
@@ -1297,8 +1311,10 @@ function Workbench({
 
   const activeWorkspaceKey = reactFinGPT
     ? 'fingpt'
-    : market
-      ? 'market'
+    : institute
+      ? 'institute'
+      : market
+        ? 'market'
       : assets
         ? 'assets'
         : intel
@@ -1375,16 +1391,6 @@ function Workbench({
                     setIsOffline(false);
                   }
                 }}
-              />
-            </div>
-          ) : null}
-          {!settings ? (
-            <div className="rwb-onboarding-host">
-              <OnboardingGuideCard
-                readiness={lakeReadiness}
-                storageKey={DEFAULT_ONBOARDING_STORAGE_KEY}
-                onSelectStarter={handleOnboardingStarter}
-                onOpenDataHub={() => navigateToShellHash('#/settings/data')}
               />
             </div>
           ) : null}
@@ -1494,6 +1500,25 @@ function Workbench({
         <UndoToastHost items={undoToasts} onDismiss={handleDismissUndoToast} />
       ) : null}
       <MemoHarnessBridgeWidget />
+      {!institute &&
+      rail.page !== 'institute' &&
+      typeof window !== 'undefined' &&
+      /^https?:$/i.test(window.location?.protocol || '') ? (
+        <Suspense fallback={null}>
+          <LazyAgentHudRail
+            onOpenWarRoom={() => {
+              if (typeof window !== 'undefined') {
+                window.location.hash = '#/institute';
+              }
+            }}
+            onNavigate={(hash) => {
+              if (typeof window !== 'undefined' && hash) {
+                window.location.hash = hash.startsWith('#') ? hash : `#${hash}`;
+              }
+            }}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

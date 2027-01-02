@@ -483,12 +483,19 @@ def install_middlewares(
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         documentation_response = documentation_path and response.status_code == 200
-        # Vendored framework apps have a route-scoped same-origin iframe policy.
+        # Vendored framework apps and managed Paperclip embed have route-scoped same-origin iframe policies.
         embed_response = request.url.path.startswith("/frameworks-embed/")
+        paperclip_embed_response = (
+            request.url.path == "/paperclip-app" or request.url.path.startswith("/paperclip-app/")
+        )
         office_addin_response = request.url.path in {"/office-addin", "/office-addin/"}
         if embed_response:
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'self'"
+            )
+        elif paperclip_embed_response:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-src 'self'; object-src 'none'; frame-ancestors 'self'"
             )
         elif office_addin_response:
             response.headers["Content-Security-Policy"] = (
@@ -502,6 +509,15 @@ def install_middlewares(
             response.status_code == 200
             and request.url.path.startswith("/static/shell-dist/chunks/")
             and "immutable" in response.headers.get("Cache-Control", "")
+        ):
+            return response
+        if (
+            response.status_code == 200
+            and paperclip_embed_response
+            and request.url.path.startswith(
+                ("/paperclip-app/assets/", "/paperclip-app/fonts/", "/paperclip-app/brands/")
+            )
+            and "max-age=" in response.headers.get("Cache-Control", "")
         ):
             return response
         response.headers["Cache-Control"] = "no-store"

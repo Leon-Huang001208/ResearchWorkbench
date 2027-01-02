@@ -192,7 +192,7 @@ export function topbarModel({
     searchQuery: String(search || ''),
     breadcrumb: moduleLabel ? { moduleLabel, sectionLabel } : null,
     hasContextControl,
-    hasSidebarControl: !nativeFinGPTEntry,
+    hasSidebarControl: !nativeFinGPTEntry && activePage !== 'institute',
     contextOpen: Boolean(contextOpen),
     runtimeStatus,
     searchResults: searchResultsModel(search, sessions, skills, { native: nativeSearch }),
@@ -248,6 +248,7 @@ export function sidebarModel({
 } = {}) {
   if (nativeFinGPTEntry) return { mode: 'hidden' };
   const page = route.page || 'fingpt';
+  if (page === 'institute') return { mode: 'hidden' };
   if (['qa', 'specialist'].includes(page)) {
     const specialist = page === 'specialist';
     const title = specialist ? '专业协作' : 'FinGPT';
