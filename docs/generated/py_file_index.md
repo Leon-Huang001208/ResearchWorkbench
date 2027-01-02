@@ -17686,7 +17686,7 @@ Imports:
 - `fingpt_harness.mcp_bridge`
 - `fingpt_harness.routes`
 - `frameworks.routes`
-- ... 43 more
+- ... 44 more
 
 Functions:
 - `register_routers`
@@ -29047,6 +29047,170 @@ Classes:
   - Transparency & auditability metadata (zero synthetic data, zero cost, locked vault).
 - `PilotEvolutionResult`
   - Unified payload returned by Pilot A and Pilot B evolution engines.
+
+
+## `app/research_web/rsi_institute/__init__.py`
+
+Module docstring:
+> Virtual Research Institute Studio backend (`rsi_institute`).
+
+Imports:
+- `routes`
+- `service`
+
+
+## `app/research_web/rsi_institute/routes.py`
+
+Module docstring:
+> FastAPI router for Research Institute Studio (`/api/research/institute`).
+
+Imports:
+- `__future__`
+- `fastapi`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `CreateAgentBody`
+- `UpdateAgentBody`
+- `SendMessageBody`
+- `CreateTaskBody`
+- `UpdateTaskBody`
+- `SaveSkillBody`
+- `ResolveDecisionBody`
+- `ToggleRoutineBody`
+
+Functions:
+- `_resolve_store_and_owner`
+  - Fail-closed owner & store resolution matching `rsi_agent_hud.routes`.
+- `_require_user_action`
+  - Enforce explicit user action CSRF header `X-Research-User-Action: ?1`.
+- `get_institute_workspace`
+  - Return full Research Institute Studio workspace payload.
+- `create_institute_agent`
+  - Create a custom researcher agent (`built_in=false`).
+- `update_institute_agent`
+  - Update an agent's status, metadata, parent_id, or skill/connector bindings.
+- `get_institute_agent_messages`
+  - Return 1v1 message history with an agent (seeding 1 opening message on first open).
+- `post_institute_agent_message`
+  - Send a 1v1 message to an agent, receive a grounded reply, and optionally create a task.
+- `create_institute_task`
+  - Create a new research task (`RWB-xxx`).
+- `update_institute_task`
+  - Update an existing research task.
+- `save_institute_skill`
+  - Create a new Skill (`v1.0`) or bump version & changelog on an existing Skill.
+- `resolve_institute_decision`
+  - Resolve an investment committee decision (`approve` / `revise` / `reject`).
+- `toggle_institute_routine`
+  - Toggle a scheduled research routine on or off.
+
+
+## `app/research_web/rsi_institute/service.py`
+
+Module docstring:
+> Core service & tenant-isolated SQLite persistence for Research Institute Studio.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `importlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `rsi_autopilot`
+- `sqlite3`
+- `stat`
+- `store`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Functions:
+- `now_iso`
+- `today_date_str`
+- `_require_owner`
+- `_db_path`
+- `_store_lock`
+- `_harden_db_file`
+- `connect_db`
+  - Open the per-store WAL SQLite database with strict transaction discipline.
+- `_safe_json_loads`
+- `_dedupe_str_list`
+- `_bump_minor_version`
+- `_slugify_skill_id`
+- `clear_pilot_cache`
+  - Clear in-process TTL cache for Pilot A/B results (mainly for tests).
+- `load_evolution_lab_runners`
+  - Dynamically load real Pilot A & Pilot B runners from `rsi_evolution_lab`.
+- `load_f5_kline_analyzer`
+  - Dynamically load deterministic 0-Token F5 K-line analyzer when installed.
+- `_get_cached_pilots`
+  - Read real Pilot A/B outputs with TTL caching; never fabricate on absence.
+- `_summarize_pilot`
+  - Extract clean real metrics from a PilotEvolutionResult dict.
+- `_read_autopilot_budget`
+  - Read real budget spend and monthly cap from `rsi_autopilot.budget_guard`.
+- `_read_hud_runs_readonly`
+  - Read existing `rsi_agent_hud` squad runs read-only without mutating HUD state.
+- `_inspect_workdisk_status`
+  - Inspect real local WorkDisk bronze parquet directory without network calls.
+- `_read_configured_paperclip_url`
+  - Read local Paperclip URL config only (NEVER probe or curl port 8443).
+- `_build_connectors`
+  - Summarize real local connectors without any active external probing.
+- `_append_audit_conn`
+- `_ensure_seeded`
+  - Idempotently seed the 15-agent institute workspace for a new owner.
+- `_serialize_agent`
+- `_serialize_task`
+- `_serialize_decision`
+- `_serialize_skill`
+- `_serialize_routine`
+- `_serialize_message`
+- `_serialize_audit`
+- `_build_artifacts`
+- `_build_dashboard`
+- `_load_agent_task_stats`
+- `get_workspace`
+  - Return full Research Institute Studio workspace payload.
+- `create_agent`
+  - Create and persist a custom researcher agent (`built_in=False`).
+- `_has_parent_cycle`
+- `update_agent`
+  - Update an agent's status, metadata, parent_id, or skill/connector bindings.
+- `_default_drill_href_for_agent`
+- `_build_opening_message`
+  - Build a real, grounded opening readiness message for an agent.
+- `_extract_symbol`
+- `_try_f5_kline_snapshot`
+- `_build_assistant_reply`
+  - Generate a grounded, domain-specific research reply from real local facts.
+- `get_agent_messages`
+  - Return 1v1 message history for an agent (idempotently seeding 1 opening message).
+- `_next_task_seq_conn`
+- `post_agent_message`
+  - Persist user message, generate grounded reply, and optionally create a linked task.
+- `create_task`
+  - Create a new institute research task with auto-incrementing `RWB-xxx` code.
+- `update_task`
+  - Update a task's status, assignee, priority, or title and write an audit log.
+- `save_skill`
+  - Create a new Skill (`v1.0`) or bump minor version & changelog on existing Skill.
+- `resolve_decision`
+  - Resolve an investment committee decision (`approve` | `revise` | `reject`).
+- `toggle_routine`
+  - Toggle a scheduled research routine on or off and record an audit entry.
 
 
 ## `app/research_web/rsi_kline_annotator/__init__.py`

@@ -126,6 +126,15 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     ];
     selected = ['mine', 'market', 'connections'].includes(route.capabilityView)
       ? route.capabilityView : route.capabilityKind;
+  } else if (key === 'institute') {
+    rows = [
+      ['dashboard', '总览', '#/institute?section=dashboard'],
+      ['chat', '团队对话', '#/institute?section=chat'],
+      ['agents', '组织架构', '#/institute?section=agents'],
+      ['skills', '技能池', '#/institute?section=skills'],
+      ['decisions', '待拍板', '#/institute?section=decisions'],
+    ];
+    selected = route.instituteSection || 'dashboard';
   } else if (key === 'overview' || key === 'today') {
     rows = [['overview', '总览', '#/overview']];
     selected = 'overview';
@@ -141,6 +150,9 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
 }
 
 export function renderModuleSidebar({ route = {}, collapsed = false, mobileOpen = false, account = globalThis.__RWB_ACCOUNT__, ...options } = {}) {
+  if (route?.page === 'institute') {
+    return '<aside id="module-secondary-navigation" class="sidebar secondary-sidebar module-sidebar collapsed" hidden inert aria-hidden="true"></aside>';
+  }
   options.account = account;
   return `<aside id="module-secondary-navigation" class="sidebar secondary-sidebar module-sidebar ${collapsed?'collapsed':''} ${mobileOpen?'mobile-open':''}" aria-label="${e(moduleTitle(route))}子页面" ${collapsed&&!mobileOpen?'inert aria-hidden="true"':''}><header class="sidebar-top"><h2>${e(moduleTitle(route))}</h2><button type="button" class="icon-button sidebar-collapse" data-collapse-sidebar aria-label="收起二级导航" aria-controls="module-secondary-navigation" aria-expanded="true">${icon('sidebar')}</button></header><nav class="module-links" aria-label="${e(moduleTitle(route))}视图">${secondaryEntries(route, options).map(item=>`<a href="${e(item.href)}" ${item.active?'aria-current="page"':''}>${e(item.label)}</a>`).join('')}</nav></aside>`;
 }

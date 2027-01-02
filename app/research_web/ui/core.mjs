@@ -26,7 +26,7 @@ export function sessionRetryBlockReason({ dossierDraftOpening, state, catalog })
 const API_ROOT = '/api/research';
 import { ASSET_VIEWS, ASSET_TYPES, cleanAsset } from './asset-navigation.mjs';
 const segment = (value) => encodeURIComponent(value);
-const pages = new Set(['overview', 'today', 'fingpt', 'qa', 'specialist', 'claw', 'reports', 'delivery', 'topics', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
+const pages = new Set(['overview', 'today', 'fingpt', 'institute', 'qa', 'specialist', 'claw', 'reports', 'delivery', 'topics', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
 const workbenchSections = new Set(['market', 'assets', 'industry', 'documents', 'hot', 'etf-paper']);
 const searchSections = { news: 'market', research: 'industry', announcements: 'documents' };
 const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'agents', 'data', 'knowledge', 'local', 'channels', 'hot', 'system', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
@@ -51,6 +51,13 @@ export function parseRoute(hash = '') {
   if (page === 'fingpt' && !route.sessionId && params.has('symbol')) {
     const symbol = cleanAsset(params.get('symbol'));
     if (symbol) { route.terminal = true; route.symbol = symbol; }
+  }
+  if (page === 'institute') {
+    const rawSection = (params.get('section') || sectionSegment || '').trim().toLowerCase();
+    const validSections = new Set(['dashboard', 'decisions', 'chat', 'tasks', 'routines', 'artifacts', 'agents', 'skills', 'connectors', 'audit']);
+    route.instituteSection = validSections.has(rawSection) ? rawSection : 'dashboard';
+    const rawAgent = (params.get('agent') || '').trim();
+    if (/^[a-z0-9_-]{1,64}$/i.test(rawAgent)) route.instituteAgent = rawAgent;
   }
   if (page === 'progress') {
     route.progressTab = sectionSegment === 'changelog' ? 'changelog' : 'overview';
@@ -356,7 +363,7 @@ export function buildDeliveryWorkspaceModel({ accountNamespace, currentAccountId
 }
 
 const ROUTE_PAGE_TITLES = {
-  fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw',
+  fingpt: 'FinGPT', institute: '研究所', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw',
   overview: '总览', today: '总览', reports: '报告生产', delivery: '成果交付中心', topics: '专题研究', market: '全市场概览',
   assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史',
   skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯',

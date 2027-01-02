@@ -357,6 +357,7 @@ const QUICK_COMMANDS: Array<{
   keywords: string;
 }> = [
   { id: 'fingpt', label: 'FinGPT', group: '研究', href: '#/fingpt?view=ask', icon: 'chat', keywords: 'AI 问答 搜索 研究 Agent 数据 查询' },
+  { id: 'institute', label: '投研研究所', group: '研究', href: '#/institute', icon: 'robot', keywords: '研究所 投研研究所 多Agent 团队对话 组织架构 技能池 待拍板 Paperclip' },
   { id: 'market-dashboard', label: '市场全景', group: '市场', href: '#/market', icon: 'gauge', keywords: '市场 全景 全球指数 广度 规模风向标 大盘' },
   { id: 'market-ranking', label: '综合排名', group: '市场', href: '#/market?view=ranking', icon: 'candles', keywords: '综合排名 九宫格 涨跌幅 5分钟 换手率 个股热图 成交额' },
   { id: 'market-sectors', label: '板块与情绪', group: '市场', href: '#/market?view=sectors', icon: 'network', keywords: '板块 行业 概念 涨停池 连板梯队 资金流向 热图' },

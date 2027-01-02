@@ -4,7 +4,7 @@ import '../styles/vibe-agent-hud.css';
 
 export const AGENT_HUD_API_BASE = '/api/research/agent-hud';
 export const AGENT_HUD_USER_ACTION_HEADER = 'X-Research-User-Action';
-export const AGENT_HUD_WAR_ROOM_HASH = '#/fingpt?view=war-room';
+export const AGENT_HUD_WAR_ROOM_HASH = '#/institute';
 
 export type HudDivisionId = 'ic' | 'total' | 'industry' | 'quant' | 'redteam';
 export type HudDivisionState = 'idle' | 'running' | 'waiting_approval';
@@ -824,7 +824,7 @@ export function AgentHudRail({ fetchJson, onOpenWarRoom, onNavigate }: AgentHudR
               className="vibe-hud-edge-btn"
               onClick={handleOpenWarRoom}
               aria-label="进入作战台"
-              data-tooltip="进入 FinGPT 作战台"
+              data-tooltip="进入投研研究所"
               data-hud-open-warroom=""
             >
               <ShellIcon name="terminal" className="vibe-hud-mini-icon" />

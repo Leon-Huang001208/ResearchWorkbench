@@ -1322,6 +1322,14 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "app/research_web/rsi_institute/",
+        (
+            "test_rsi_institute.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+        ),
+    ),
+    (
         "app/research_web/rsi_kline_annotator/",
         (
             "test_kline_annotator.py",

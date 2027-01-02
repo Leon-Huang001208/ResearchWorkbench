@@ -61,6 +61,7 @@ from ..rsi_alphapurify.routes import router as rsi_alphapurify_router
 from ..rsi_autopilot.routes import router as rsi_autopilot_router
 from ..rsi_deep_research.routes import router as rsi_deep_research_router
 from ..rsi_evolution_lab.routes import router as rsi_evolution_lab_router
+from ..rsi_institute.routes import router as rsi_institute_router
 from ..rsi_kline_annotator.routes import router as rsi_kline_annotator_router
 from ..rsi_knowledge.routes import router as rsi_knowledge_router
 from ..rsi_live_bridge.routes import router as rsi_live_bridge_router
@@ -134,6 +135,7 @@ def register_routers(app: FastAPI, *, service_only: bool = False) -> None:
     app.include_router(rsi_alphapurify_router)
     app.include_router(rsi_evolution_lab_router)
     app.include_router(rsi_agent_hud_router)
+    app.include_router(rsi_institute_router)
     app.include_router(rsi_kline_annotator_router)
     app.include_router(rsi_shadow_router)
     app.include_router(vibe_workspace_router)

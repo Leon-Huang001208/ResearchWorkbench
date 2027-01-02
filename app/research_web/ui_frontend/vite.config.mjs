@@ -222,6 +222,12 @@ function classifyShellChunk(id) {
 
   // Vibe Investing Batch 2 isolated lazy chunks (each strictly <190 KiB, zero cycles).
   if (
+    norm.includes('/src/institute/') ||
+    norm.includes('/src/styles/vibe-institute-')
+  ) {
+    return 'ws-institute-studio';
+  }
+  if (
     norm.includes('/src/vibe/AgentHudRail') ||
     norm.includes('/src/vibe/AgentWarRoomPanel') ||
     norm.includes('/src/styles/vibe-agent-hud')

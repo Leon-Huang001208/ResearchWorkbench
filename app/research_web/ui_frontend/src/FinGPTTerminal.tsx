@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, StateView, notifyToast } from './components';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, notifyToast } from './components';
 import {
   serializeComposerSegments,
   type ComposerSegment,
@@ -55,18 +55,6 @@ import { TerminalComposer } from './fingpt/terminal/TerminalComposer';
 import { TerminalMessageList } from './fingpt/terminal/TerminalMessageList';
 import { TerminalModals } from './fingpt/terminal/TerminalModals';
 import { subscribeSelectToAsk } from './vibe/selectToAskBus';
-
-const LazyAgentWarRoomPanel = lazy(() =>
-  import('./vibe/AgentWarRoomPanel').then((m) => ({ default: m.AgentWarRoomPanel })),
-);
-
-function isWarRoomHash(): boolean {
-  if (typeof window === 'undefined') return false;
-  const hash = String(window.location?.hash || '');
-  const qIdx = hash.indexOf('?');
-  if (qIdx < 0) return false;
-  return new URLSearchParams(hash.slice(qIdx + 1)).get('mode') === 'warroom';
-}
 
 export type { FormProps, TerminalModel } from './fingpt/fingpt-types';
 
@@ -154,33 +142,9 @@ export function FinGPTTerminal(p: FormProps) {
     setRecord(undefined);
   }, [p.accountNamespace]);
 
-  const [warRoomMode, setWarRoomMode] = useState<boolean>(() => isWarRoomHash());
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onHash = () => setWarRoomMode(isWarRoomHash());
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
-
-  const enterWarRoom = useCallback(() => {
-    setWarRoomMode(true);
-    if (typeof window !== 'undefined' && !isWarRoomHash()) {
-      window.location.hash = '#/fingpt?mode=warroom';
-    }
-  }, []);
-
-  const exitWarRoom = useCallback(() => {
-    setWarRoomMode(false);
-    if (typeof window !== 'undefined' && isWarRoomHash()) {
-      window.location.hash = '#/fingpt?view=ask';
-    }
-  }, []);
-
   useEffect(() => {
     return subscribeSelectToAsk(
       (detail) => {
-        setWarRoomMode(false);
         setPlainDraft(detail.prompt);
         syncDraftToHost(detail.prompt);
         composerRef.current?.focus();
@@ -1150,51 +1114,12 @@ export function FinGPTTerminal(p: FormProps) {
           <Button variant="ghost" onClick={() => setSide(true)}><ShellIcon name="sidebar" />研究记录</Button>
           <Button variant="ghost" onClick={startNew}><ShellIcon name="edit" />新建研究</Button>
         </div>
-        <div
-          className="fg-mode-switch-bar"
-          role="group"
-          aria-label="FinGPT 视图模式切换"
-          data-fingpt-mode-switch="true"
-        >
-          <button
-            type="button"
-            className={`fg-mode-switch-btn${!warRoomMode ? ' is-active' : ''}`}
-            aria-pressed={!warRoomMode}
-            data-fingpt-mode="chat"
-            onClick={exitWarRoom}
-          >
-            对话
-          </button>
-          <button
-            type="button"
-            className={`fg-mode-switch-btn${warRoomMode ? ' is-active' : ''}`}
-            aria-pressed={warRoomMode}
-            data-fingpt-mode="warroom"
-            onClick={enterWarRoom}
-          >
-            作战台
-          </button>
-        </div>
         {p.notices
           ?.filter((n, i, a) => a.findIndex((x) => x.text === n.text) === i)
           .map((n, i) => (
             <div className="fg-notice" key={i} role="status">{n.text}</div>
           ))}
-        {warRoomMode ? (
-          <div className="fg-warroom-host" data-fingpt-warroom-host="true">
-            <Suspense fallback={<StateView variant="loading" layout="detail" title="正在加载虚拟研究所作战台…" />}>
-              <LazyAgentWarRoomPanel
-                onBackToChat={exitWarRoom}
-                onAskFinGPT={(prompt) => {
-                  exitWarRoom();
-                  setPlainDraft(prompt);
-                  syncDraftToHost(prompt);
-                  composerRef.current?.focus();
-                }}
-              />
-            </Suspense>
-          </div>
-        ) : home ? (
+        {home ? (
           <div className="fg-home">
             <header className="fg-welcome">
               <h1>

@@ -47,6 +47,7 @@ import './vibe/registerVibeExtensions';
 import { HarnessBridgeWidget } from './HarnessBridgeWidget';
 import { OverlaysHost } from './OverlaysHost';
 import type { DeliveryCenter } from './DeliveryCenter';
+import type { InstituteStudioWorkspaceProps } from './institute/InstituteStudioWorkspace';
 import type { LogicWorkspaceProps } from './LogicWorkspace';
 import type { TodayWorkspaceProps } from './TodayWorkspace';
 import type { TopicsWorkspaceProps } from './TopicsWorkspace';
@@ -137,6 +138,9 @@ function createLazyWorkspace<C extends ComponentType<any>>(
 const LazySettingsWorkbench = createLazyWorkspace(() =>
   import('./SettingsWorkbench').then((m) => ({ default: m.SettingsWorkbench })),
 );
+const LazyInstituteStudio = createLazyWorkspace(() =>
+  import('./institute/InstituteStudioWorkspace').then((m) => ({ default: m.InstituteStudioWorkspace })),
+);
 const LazyAgentHudRail = lazy(() =>
   import('./vibe/AgentHudRail').then((m) => ({ default: m.AgentHudRail })),
 );
@@ -197,6 +201,7 @@ const LazyTodayWorkspace = createLazyWorkspace(() =>
 );
 
 const MemoSettingsWorkbench = LazySettingsWorkbench.Component;
+const MemoInstituteStudio = LazyInstituteStudio.Component;
 const MemoMarketWorkspace = LazyMarketWorkspace.Component;
 const MemoAssetWorkspace = LazyAssetWorkspace.Component;
 const MemoIntelWorkspace = LazyIntelWorkspace.Component;
@@ -223,6 +228,7 @@ function resolveLazyWorkspaceForHref(href: string): LazyWorkspaceEntry<any> | nu
   const [rawPath = ''] = cleaned.split('?');
   const path = rawPath.replace(/\/+$/, '').toLowerCase();
   if (!path) return null;
+  if (path === 'institute' || path.startsWith('institute/')) return LazyInstituteStudio;
   if (path === 'market' || path.startsWith('market/')) return LazyMarketWorkspace;
   if (path === 'assets' || path.startsWith('assets/')) return LazyAssetWorkspace;
   if (path === 'intel' || path.startsWith('intel/') || path === 'aihot' || path.startsWith('aihot/')) {
@@ -305,6 +311,15 @@ function readShellLakeReadiness(): ShellLakeReadiness {
 
 function buildShellCommandItems(onOpenCollab: () => void): CommandPaletteItem[] {
   return [
+    {
+      id: 'route-institute',
+      category: 'route',
+      title: '投研研究所',
+      subtitle: '#/institute · 15 位卖方×红队多 Agent 协作、组织架构树与技能演进',
+      keywords: ['institute', 'yanjiusuo', 'agents', 'chat', 'skills', 'decisions'],
+      icon: 'robot',
+      payload: { href: '#/institute' },
+    },
     {
       id: 'route-today',
       category: 'route',
@@ -590,6 +605,7 @@ export interface WorkbenchProps {
   appearance: { picker: string; fields: AppearanceField[] } | null;
   settings?: SettingsWorkbenchProps | null;
   fingpt?: FinGPTWorkspaceProps | null;
+  institute?: InstituteStudioWorkspaceProps | null;
   market?: MarketWorkspaceProps | null;
   assets?: AssetWorkspaceProps | null;
   intel?: IntelWorkspaceProps | null;
@@ -846,6 +862,7 @@ function Workbench({
   appearance,
   settings = null,
   fingpt = null,
+  institute = null,
   market = null,
   assets = null,
   intel = null,
@@ -882,6 +899,7 @@ function Workbench({
     settings ||
       isTodayView ||
       reactFinGPT ||
+      institute ||
       market ||
       assets ||
       intel ||
@@ -954,6 +972,10 @@ function Workbench({
   const renderNonSettingsMain = () => (reactFinGPT && fingpt ? (
     <div className="page-content" key="rwb-fingpt-page">
       <FinGPTWorkspace {...fingpt} historyDrawer={historyDrawer} workNotesOpen={contextProps?.selectedTab === 'workNotes'} referenceHost={referenceHost} requestedResearchTab={requestedResearchTab} researchSpaceOpen={topbarProps.contextOpen} notices={mergeWorkspaceNotices(notices, fingpt.notices)} />
+    </div>
+  ) : institute ? (
+    <div className="page-content inst-page-host" key="rwb-institute-page" data-rwb-react-institute="1">
+      <MemoInstituteStudio {...institute} />
     </div>
   ) : market ? (
     <div className="page-content" key="rwb-market-page">
@@ -1044,7 +1066,7 @@ function Workbench({
     />
   ));
   const nonSettingsMain = useMemo(renderNonSettingsMain, [
-    reactFinGPT, fingpt, historyDrawer, contextProps?.selectedTab, referenceHost,
+    reactFinGPT, fingpt, institute, historyDrawer, contextProps?.selectedTab, referenceHost,
     requestedResearchTab, topbarProps.contextOpen, notices, market, assets, intel,
     logic, strategyMacro, strategyFrameworks, strategyJournal, strategyEtf,
     simulation, skills, delivery, reports, topics, operations, progress,
@@ -1053,8 +1075,10 @@ function Workbench({
 
   const activeMainLazyEntry: LazyWorkspaceEntry<any> | null = reactFinGPT
     ? null
-    : market
-      ? LazyMarketWorkspace
+    : institute
+      ? LazyInstituteStudio
+      : market
+        ? LazyMarketWorkspace
       : assets
         ? LazyAssetWorkspace
         : intel
@@ -1143,7 +1167,7 @@ function Workbench({
       ? 'table'
       : intel || isTodayView || progress
         ? 'feed'
-        : logic || reports
+        : institute || logic || reports
           ? 'split'
           : skills || accountHistory
             ? 'detail'
@@ -1287,8 +1311,10 @@ function Workbench({
 
   const activeWorkspaceKey = reactFinGPT
     ? 'fingpt'
-    : market
-      ? 'market'
+    : institute
+      ? 'institute'
+      : market
+        ? 'market'
       : assets
         ? 'assets'
         : intel
@@ -1474,20 +1500,22 @@ function Workbench({
         <UndoToastHost items={undoToasts} onDismiss={handleDismissUndoToast} />
       ) : null}
       <MemoHarnessBridgeWidget />
-      <Suspense fallback={null}>
-        <LazyAgentHudRail
-          onOpenWarRoom={() => {
-            if (typeof window !== 'undefined') {
-              window.location.hash = '#/fingpt?mode=warroom';
-            }
-          }}
-          onNavigate={(hash) => {
-            if (typeof window !== 'undefined' && hash) {
-              window.location.hash = hash.startsWith('#') ? hash : `#${hash}`;
-            }
-          }}
-        />
-      </Suspense>
+      {!institute && rail.page !== 'institute' ? (
+        <Suspense fallback={null}>
+          <LazyAgentHudRail
+            onOpenWarRoom={() => {
+              if (typeof window !== 'undefined') {
+                window.location.hash = '#/institute';
+              }
+            }}
+            onNavigate={(hash) => {
+              if (typeof window !== 'undefined' && hash) {
+                window.location.hash = hash.startsWith('#') ? hash : `#${hash}`;
+              }
+            }}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

@@ -1,6 +1,7 @@
 /* Shared presentation metadata; routes and permissions remain authoritative. */
 export const PRIMARY_NAVIGATION = [
   { page: 'fingpt', glyph: 'chat', title: '问答', name: 'FinGPT', href: '#/fingpt?view=ask' },
+  { page: 'institute', glyph: 'robot', title: '研究所', href: '#/institute' },
   { page: 'overview', glyph: 'calendarClock', title: '总览', href: '#/overview' },
   { page: 'market', glyph: 'globe', title: '市场', href: '#/market' },
   { page: 'assets', glyph: 'candles', title: '资产', href: '#/assets' },
@@ -20,7 +21,7 @@ export const PRIMARY_NAVIGATION = [
  */
 export const PRIMARY_IA_GROUPS = Object.freeze({
   coreBusinessPages: Object.freeze(['market', 'assets', 'intel', 'frameworks', 'simulation', 'reports']),
-  extendedBusinessPages: Object.freeze(['fingpt', 'delivery', 'topics']),
+  extendedBusinessPages: Object.freeze(['fingpt', 'institute', 'delivery', 'topics']),
   capabilitiesPage: 'skills',
   managementEntry: Object.freeze({
     page: 'settings',

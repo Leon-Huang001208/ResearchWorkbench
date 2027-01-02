@@ -24,6 +24,7 @@ DEFAULTS: dict[str, str] = {
     "header:X-Research-User-Action": "显式用户写意图确认头（固定为 ?1），防止跨源或后台误写",
     "header:idempotency-key": "客户端重试标识；结果复用与参数冲突规则由当前接口决定",
     "path:action": "机器人动作：run、enable、disable 或 delete",
+    "path:agent_id": "投研研究所研究员 Agent ID",
     "path:aid": "审批 ID",
     "path:alert_id": "资产提醒 ID",
     "path:approval_id": "MCP 审批 ID",
@@ -80,6 +81,7 @@ DEFAULTS: dict[str, str] = {
     "path:request_id": "请求 ID",
     "path:request_key": "交接请求键",
     "path:resource_path": "版本资源相对路径",
+    "path:routine_id": "投研研究所定时进化任务 ID",
     "path:run_id": "运行 ID",
     "path:scenario_id": "研究场景 ID",
     "path:scope_key": "系统数据域键（market、intel、calendar、discovery、frameworks、event_timeline、market_scoring）",
@@ -784,6 +786,18 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
         "sections",
         "/api/research/rsi-personal/templates/diff",
         "可选逗号分隔的对比区块白名单（如 steps、fixed_rules、per_run_inputs）",
+    ),
+    (
+        "path",
+        "task_id",
+        "/api/research/institute/",
+        "投研研究所任务工单 ID",
+    ),
+    (
+        "path",
+        "decision_id",
+        "/api/research/institute/",
+        "投研研究所待拍板决策 ID",
     ),
 )
 
