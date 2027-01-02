@@ -34,6 +34,19 @@ DEFAULT_WORKSPACE_DIR = Path.home() / ".research-workbench" / "paperclip-workspa
 DEFAULT_MCP_URL = "http://127.0.0.1:18088/api/research/paperclip/mcp"
 DEFAULT_MCP_TOKEN_FILE = Path("/Users/leon/.research-workbench/paperclip/rwb-mcp-token")
 DEFAULT_COMPANY_PREFIX = "RWB"
+DEFAULT_ANTIGRAVITY_ADAPTER_TYPE = "antigravity_local"
+DEFAULT_ANTIGRAVITY_MODEL = "gemini-4-neon-high"
+DEFAULT_ANTIGRAVITY_ADAPTER_DIR = (
+    Path(__file__).resolve().parents[1] / "adapters" / "paperclip-antigravity"
+)
+SUPPORTED_CLI_ADAPTERS = ("claude_local", "antigravity_local")
+PRESERVED_ADAPTER_CONFIG_KEYS = (
+    "paperclipSkillSync",
+    "instructionsFilePath",
+    "instructionsRootPath",
+    "instructionsEntryFile",
+    "instructionsBundleMode",
+)
 DEFAULT_RWB_PYTHON = (
     "/Users/leon/.research-workbench/test-envs/"
     "08644973dd0d8504548771fdc7e999143233ed2e818ac1cb088c8a7e8b0341c4/bin/python"
@@ -298,9 +311,21 @@ WORKSPACE_AGENTS_MD = f"""# AGENTS.md · 投研研究所 (RWB) 只读工作区�
 
 - **运行模式**：只读投研模式（`live_execution_enabled=0`），严禁修改主代码仓或触发任何实盘/外部写操作。
 - **优先取数通道**：
-  1. 已挂载的 `rwb-research-mcp` MCP 工具；
-  2. 本机只读命令：
-     `{DEFAULT_RWB_PYTHON} {DEFAULT_TOOL_CLI_PATH} call <tool> --args '...'`
+  1. 已挂载的 `rwb-research-mcp` MCP 工具（Claude / Paperclip Connector）；
+  2. 本机只读 CLI（Antigravity `agy` 与所有本地 Agent 均可直接调用）：
+     ```bash
+     {DEFAULT_RWB_PYTHON} {DEFAULT_TOOL_CLI_PATH} list
+     {DEFAULT_RWB_PYTHON} {DEFAULT_TOOL_CLI_PATH} call <tool> --args '{{}}'
+     ```
+- **RWB 8 大只读投研工具清单**：
+  1. `rwb_workdisk_catalog`：列举 WorkDisk 本地数据湖真实表、区间与最新 `as_of`。
+  2. `rwb_query_ohlcv`：按严格 PIT `as_of` 查询指数/ETF/股票日频行情（如 `{{"symbol": "510300.SH", "as_of": "2024-12-31", "limit": 20}}`）。
+  3. `rwb_query_macro`：查询中美国债收益率及宏观序列（如 `{{"series_prefix": "US_BOND", "as_of": "2024-12-31", "limit": 10}}`）。
+  4. `rwb_query_national_etf_flow`：查询国家队 8 大宽基 ETF 份额净申赎与护盘节奏。
+  5. `rwb_f5_kline_annotate`：执行 F5 0-Token 确定性 K 线结构与套牢筹码压力区白盒穿透。
+  6. `rwb_run_pilot_a_dividend`：运行/拉取 Pilot A（中证红利 H00922 PIT 锁仓实证）。
+  7. `rwb_run_pilot_b_national_etf`：运行/拉取 Pilot B（国家队宽基 ETF 锁仓实证）。
+  8. `rwb_institute_pit_audit`：执行 T-1 前视偏差、锁仓纪律与成本假设静态审计。
 - **确定性证据**：涉及 WorkDisk 数据湖、Pilot A/B 自进化实证或 F5 确定性 K 线结构时，必须实时调用上述只读工具获取真实输出，并在结论中显式标注**真实来源**与 **`as_of`**。
 - **分工与红队制衡**：总量研究、六大产业组、买方独立红队与 Skill 进化官按各自绑定的 RWB 专属 Skills 协同运作；任何策略结论须经红队反过拟合与 PIT 审查。
 """
@@ -485,34 +510,180 @@ def _list_active_agents(client: PaperclipClient, company_id: str) -> list[dict[s
     return [a for a in raw if isinstance(a, dict) and a.get("status") != "terminated"]
 
 
+def _ensure_antigravity_adapter(
+    client: PaperclipClient,
+    adapter_dir: Path = DEFAULT_ANTIGRAVITY_ADAPTER_DIR,
+) -> dict[str, Any]:
+    resolved_dir = adapter_dir.expanduser().resolve()
+    if not (resolved_dir / "package.json").is_file():
+        raise PaperclipWireError(
+            f"Antigravity external adapter package.json not found under {resolved_dir}"
+        )
+
+    adapters = client.get("/api/adapters")
+    if not isinstance(adapters, list):
+        raise PaperclipWireError("GET /api/adapters did not return a list")
+
+    existing = next(
+        (
+            item
+            for item in adapters
+            if isinstance(item, dict) and item.get("type") == DEFAULT_ANTIGRAVITY_ADAPTER_TYPE
+        ),
+        None,
+    )
+
+    action = "installed"
+    if existing is not None and existing.get("source") == "external":
+        try:
+            client.post(f"/api/adapters/{DEFAULT_ANTIGRAVITY_ADAPTER_TYPE}/reload", {})
+            action = "reloaded"
+        except PaperclipWireError as exc:
+            log.warning("antigravity_reload_failed_reinstalling err=%s", exc)
+            client.post(
+                "/api/adapters/install",
+                {"packageName": str(resolved_dir), "isLocalPath": True},
+            )
+            action = "reinstalled"
+    else:
+        client.post(
+            "/api/adapters/install",
+            {"packageName": str(resolved_dir), "isLocalPath": True},
+        )
+        action = "installed"
+
+    refreshed = client.get("/api/adapters")
+    if not isinstance(refreshed, list):
+        raise PaperclipWireError("GET /api/adapters after install did not return a list")
+    row = next(
+        (
+            item
+            for item in refreshed
+            if isinstance(item, dict) and item.get("type") == DEFAULT_ANTIGRAVITY_ADAPTER_TYPE
+        ),
+        None,
+    )
+    if (
+        not isinstance(row, dict)
+        or row.get("loaded") is not True
+        or row.get("source") != "external"
+        or int(row.get("modelsCount") or 0) < 20
+    ):
+        raise PaperclipWireError(
+            f"Antigravity adapter verification failed after {action}: "
+            f"{json.dumps(row, ensure_ascii=False)}"
+        )
+
+    log.info(
+        "antigravity_adapter_ready action=%s models=%s version=%s",
+        action,
+        row.get("modelsCount"),
+        row.get("version"),
+    )
+    return {
+        "status": "registered",
+        "action": action,
+        "type": row.get("type"),
+        "source": row.get("source"),
+        "loaded": row.get("loaded"),
+        "modelsCount": row.get("modelsCount"),
+        "version": row.get("version"),
+        "packageDir": str(resolved_dir),
+    }
+
+
+def _verify_adapter_env(
+    client: PaperclipClient,
+    company_id: str,
+    adapter_type: str,
+    workspace_dir: Path,
+    *,
+    model: str | None = None,
+) -> dict[str, Any]:
+    adapter_cfg: dict[str, Any] = {"cwd": str(workspace_dir)}
+    if model:
+        adapter_cfg["model"] = model
+    resp = client.post(
+        f"/api/companies/{company_id}/adapters/{adapter_type}/test-environment",
+        {"adapterConfig": adapter_cfg},
+    )
+    if not isinstance(resp, dict) or resp.get("status") != "pass":
+        raise PaperclipWireError(
+            f"{adapter_type} environment test did not pass: {json.dumps(resp, ensure_ascii=False)}"
+        )
+    log.info("adapter_env_verified adapter=%s status=%s", adapter_type, resp.get("status"))
+    return resp
+
+
 def _verify_claude_local_env(
     client: PaperclipClient,
     company_id: str,
     workspace_dir: Path,
 ) -> dict[str, Any]:
-    resp = client.post(
-        f"/api/companies/{company_id}/adapters/claude_local/test-environment",
-        {"adapterConfig": {"cwd": str(workspace_dir)}},
-    )
-    if not isinstance(resp, dict) or resp.get("status") != "pass":
-        raise PaperclipWireError(
-            f"claude_local environment test did not pass: {json.dumps(resp, ensure_ascii=False)}"
-        )
-    log.info("claude_local_env_verified status=%s", resp.get("status"))
-    return resp
+    return _verify_adapter_env(client, company_id, "claude_local", workspace_dir)
 
 
-def _agent_needs_adapter_upgrade(agent: dict[str, Any], workspace_dir: Path) -> bool:
+def _agent_is_clean_claude(agent: dict[str, Any], workspace_dir: Path) -> bool:
     cfg = agent.get("adapterConfig")
     if not isinstance(cfg, dict):
-        return True
+        return False
     if agent.get("adapterType") != "paperclip_runner":
-        return True
+        return False
     if cfg.get("provider") != "acpx" or cfg.get("acpxAgent") != "claude":
-        return True
+        return False
     if cfg.get("cwd") != str(workspace_dir):
-        return True
-    return cfg.get("model") == "gpt-6.1-sol"
+        return False
+    return cfg.get("model") != "gpt-6.1-sol"
+
+
+def _agent_is_clean_antigravity(
+    agent: dict[str, Any],
+    workspace_dir: Path,
+    *,
+    expected_model: str | None = None,
+) -> bool:
+    cfg = agent.get("adapterConfig")
+    if not isinstance(cfg, dict):
+        return False
+    if agent.get("adapterType") != DEFAULT_ANTIGRAVITY_ADAPTER_TYPE:
+        return False
+    if cfg.get("cwd") != str(workspace_dir):
+        return False
+    if expected_model and cfg.get("model") != expected_model:
+        return False
+    return bool(cfg.get("model"))
+
+
+def _agent_needs_adapter_upgrade(
+    agent: dict[str, Any],
+    workspace_dir: Path,
+    *,
+    target_adapter: str | None = None,
+    target_model: str | None = None,
+) -> bool:
+    if target_adapter == DEFAULT_ANTIGRAVITY_ADAPTER_TYPE:
+        return not _agent_is_clean_antigravity(
+            agent,
+            workspace_dir,
+            expected_model=target_model or DEFAULT_ANTIGRAVITY_MODEL,
+        )
+    if target_adapter == "claude_local":
+        return not _agent_is_clean_claude(agent, workspace_dir)
+    # Default preservation mode: accept either clean claude_local or clean antigravity_local.
+    return not (
+        _agent_is_clean_claude(agent, workspace_dir)
+        or _agent_is_clean_antigravity(agent, workspace_dir)
+    )
+
+
+def _preserved_adapter_fields(existing_cfg: Any) -> dict[str, Any]:
+    if not isinstance(existing_cfg, dict):
+        return {}
+    preserved: dict[str, Any] = {}
+    for key in PRESERVED_ADAPTER_CONFIG_KEYS:
+        if key in existing_cfg and existing_cfg[key] is not None:
+            preserved[key] = existing_cfg[key]
+    return preserved
 
 
 def _upgrade_and_resume_agents(
@@ -520,9 +691,18 @@ def _upgrade_and_resume_agents(
     company_id: str,
     workspace_dir: Path,
     *,
-    verify_timeout_sec: float = 30.0,
+    target_adapter: str | None = None,
+    target_model: str | None = None,
+    target_agent_names: tuple[str, ...] | None = None,
+    verify_timeout_sec: float = 45.0,
 ) -> dict[str, Any]:
+    if target_adapter is not None and target_adapter not in SUPPORTED_CLI_ADAPTERS:
+        raise PaperclipWireError(
+            f"Unsupported target adapter {target_adapter!r}; expected one of {SUPPORTED_CLI_ADAPTERS}"
+        )
+
     agents = _list_active_agents(client, company_id)
+    target_name_set = set(target_agent_names) if target_agent_names else None
     upgraded = 0
     already_clean = 0
     resumed = 0
@@ -532,32 +712,59 @@ def _upgrade_and_resume_agents(
     for agent in agents:
         agent_id = str(agent["id"])
         name = str(agent.get("name") or agent_id)
-        if _agent_needs_adapter_upgrade(agent, workspace_dir):
-            existing_cfg = agent.get("adapterConfig")
-            preserved_skill_sync = (
-                existing_cfg.get("paperclipSkillSync")
-                if isinstance(existing_cfg, dict)
-                and isinstance(existing_cfg.get("paperclipSkillSync"), dict)
-                else None
-            )
-            next_cfg: dict[str, Any] = {"cwd": str(workspace_dir)}
-            if preserved_skill_sync is not None:
-                next_cfg["paperclipSkillSync"] = preserved_skill_sync
-            client.patch(
-                f"/api/agents/{agent_id}",
-                {
-                    "adapterType": "claude_local",
-                    "runner": "paperclip",
-                    "adapterConfig": next_cfg,
-                    "replaceAdapterConfig": True,
-                },
-            )
-            upgraded += 1
-            log.info(
-                "upgraded_agent_adapter name=%s id=%s -> claude_local(runner=paperclip)",
-                name,
-                agent_id,
-            )
+        agent_target_adapter = (
+            target_adapter if (target_name_set is None or name in target_name_set) else None
+        )
+        if _agent_needs_adapter_upgrade(
+            agent,
+            workspace_dir,
+            target_adapter=agent_target_adapter,
+            target_model=target_model,
+        ):
+            preserved = _preserved_adapter_fields(agent.get("adapterConfig"))
+            if agent_target_adapter == DEFAULT_ANTIGRAVITY_ADAPTER_TYPE:
+                next_cfg: dict[str, Any] = {
+                    "cwd": str(workspace_dir),
+                    "model": target_model or DEFAULT_ANTIGRAVITY_MODEL,
+                    "effort": "high",
+                    "mode": "auto",
+                    "timeoutSec": 180,
+                    **preserved,
+                }
+                client.patch(
+                    f"/api/agents/{agent_id}",
+                    {
+                        "adapterType": DEFAULT_ANTIGRAVITY_ADAPTER_TYPE,
+                        "adapterConfig": next_cfg,
+                        "replaceAdapterConfig": True,
+                    },
+                )
+                upgraded += 1
+                log.info(
+                    "upgraded_agent_adapter name=%s id=%s -> antigravity_local(model=%s)",
+                    name,
+                    agent_id,
+                    next_cfg["model"],
+                )
+            else:
+                next_cfg = {"cwd": str(workspace_dir), **preserved}
+                if target_model and agent_target_adapter == "claude_local":
+                    next_cfg["model"] = target_model
+                client.patch(
+                    f"/api/agents/{agent_id}",
+                    {
+                        "adapterType": "claude_local",
+                        "runner": "paperclip",
+                        "adapterConfig": next_cfg,
+                        "replaceAdapterConfig": True,
+                    },
+                )
+                upgraded += 1
+                log.info(
+                    "upgraded_agent_adapter name=%s id=%s -> claude_local(runner=paperclip)",
+                    name,
+                    agent_id,
+                )
         else:
             already_clean += 1
 
@@ -608,13 +815,27 @@ def _upgrade_and_resume_agents(
         if a.get("status") != "idle"
         or a.get("lifecycleState") != "ready"
         or a.get("lifecycleError")
-        or _agent_needs_adapter_upgrade(a, workspace_dir)
+        or _agent_needs_adapter_upgrade(
+            a,
+            workspace_dir,
+            target_adapter=(
+                target_adapter
+                if (target_name_set is None or str(a.get("name") or "") in target_name_set)
+                else None
+            ),
+            target_model=target_model,
+        )
     ]
     if not_ready:
         raise PaperclipWireError(
-            f"{len(not_ready)} agent(s) failed to reach ready/idle claude_local state: "
+            f"{len(not_ready)} agent(s) failed to reach ready/idle state: "
             f"{json.dumps(not_ready, ensure_ascii=False)}"
         )
+
+    adapter_counts: dict[str, int] = {}
+    for a in final_agents:
+        atype = str(a.get("adapterType") or "unknown")
+        adapter_counts[atype] = adapter_counts.get(atype, 0) + 1
 
     return {
         "total": len(final_agents),
@@ -624,8 +845,9 @@ def _upgrade_and_resume_agents(
         "cleared_errors": cleared_errors,
         "retried_lifecycle": retried_lifecycle,
         "idle_ready_count": len(final_agents),
-        "adapter_types": sorted({str(a.get("adapterType")) for a in final_agents}),
-        "runtime_harness": "claude_local (paperclip_runner/acpx:claude)",
+        "adapter_types": sorted(adapter_counts.keys()),
+        "adapter_counts": adapter_counts,
+        "runtime_harness": target_adapter or "mixed/preserved",
     }
 
 
@@ -1049,6 +1271,11 @@ def wire_rwb_to_paperclip(
     mcp_url: str = DEFAULT_MCP_URL,
     mcp_token_file: Path = DEFAULT_MCP_TOKEN_FILE,
     skip_mcp_connector: bool = False,
+    adapter: str | None = None,
+    model: str | None = None,
+    agent_names: tuple[str, ...] | None = None,
+    adapter_dir: Path = DEFAULT_ANTIGRAVITY_ADAPTER_DIR,
+    skip_antigravity_adapter: bool = False,
 ) -> dict[str, Any]:
     client = PaperclipClient(base_url)
     health = client.get("/api/health")
@@ -1067,8 +1294,31 @@ def wire_rwb_to_paperclip(
     )
     resolved_workspace = Path(workspace_result["path"])
 
+    antigravity_adapter_result: dict[str, Any]
+    antigravity_env_test: dict[str, Any] | None = None
+    if skip_antigravity_adapter:
+        antigravity_adapter_result = {"status": "skipped_by_flag"}
+    else:
+        antigravity_adapter_result = _ensure_antigravity_adapter(client, adapter_dir=adapter_dir)
+        antigravity_env_test = _verify_adapter_env(
+            client,
+            resolved_company_id,
+            DEFAULT_ANTIGRAVITY_ADAPTER_TYPE,
+            resolved_workspace,
+            model=(
+                model if adapter == DEFAULT_ANTIGRAVITY_ADAPTER_TYPE else DEFAULT_ANTIGRAVITY_MODEL
+            ),
+        )
+
     env_test = _verify_claude_local_env(client, resolved_company_id, resolved_workspace)
-    agents_result = _upgrade_and_resume_agents(client, resolved_company_id, resolved_workspace)
+    agents_result = _upgrade_and_resume_agents(
+        client,
+        resolved_company_id,
+        resolved_workspace,
+        target_adapter=adapter,
+        target_model=model,
+        target_agent_names=agent_names,
+    )
     skills_by_slug, skills_result = _ensure_skills(client, resolved_company_id)
     skill_sync_result = _sync_agent_skills(client, resolved_company_id, skills_by_slug)
 
@@ -1089,6 +1339,16 @@ def wire_rwb_to_paperclip(
         "company_name": company.get("name"),
         "issue_prefix": company.get("issuePrefix"),
         "workspace": workspace_result,
+        "antigravity_adapter": antigravity_adapter_result,
+        "antigravity_env_test": (
+            {
+                "status": antigravity_env_test.get("status"),
+                "adapterType": antigravity_env_test.get("adapterType"),
+                "checks": antigravity_env_test.get("checks", []),
+            }
+            if antigravity_env_test
+            else None
+        ),
         "claude_local_env_test": {
             "status": env_test.get("status"),
             "adapterType": env_test.get("adapterType"),
@@ -1103,7 +1363,10 @@ def wire_rwb_to_paperclip(
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Idempotently wire RWB research skills, claude_local runtime, and MCP into Paperclip 8090."
+        description=(
+            "Idempotently wire RWB research skills, claude_local / antigravity_local adapters, "
+            "and MCP into Paperclip 8090."
+        )
     )
     parser.add_argument(
         "--base-url",
@@ -1137,6 +1400,41 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Skip Paperclip MCP connector and .mcp.json wiring (Phase A only)",
     )
+    parser.add_argument(
+        "--adapter",
+        choices=SUPPORTED_CLI_ADAPTERS,
+        default=None,
+        help=(
+            "Optional target runtime adapter to apply to all active agents (or --agent-name subset): "
+            "claude_local or antigravity_local. Omit to preserve existing clean adapters."
+        ),
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help=(
+            "Optional model override when switching adapters "
+            f"(default for antigravity_local: {DEFAULT_ANTIGRAVITY_MODEL})"
+        ),
+    )
+    parser.add_argument(
+        "--agent-name",
+        action="append",
+        dest="agent_names",
+        default=None,
+        help="Optional repeatable agent name filter when using --adapter (e.g. --agent-name 投委会总编)",
+    )
+    parser.add_argument(
+        "--adapter-dir",
+        type=Path,
+        default=DEFAULT_ANTIGRAVITY_ADAPTER_DIR,
+        help=f"Local path to Antigravity external adapter plugin (default: {DEFAULT_ANTIGRAVITY_ADAPTER_DIR})",
+    )
+    parser.add_argument(
+        "--skip-antigravity-adapter",
+        action="store_true",
+        help="Skip registering/reloading the external antigravity_local adapter on Paperclip",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON summary to stdout")
     return parser
 
@@ -1152,6 +1450,11 @@ def main(argv: list[str] | None = None) -> int:
             mcp_url=args.mcp_url,
             mcp_token_file=args.mcp_token_file,
             skip_mcp_connector=args.skip_mcp_connector,
+            adapter=args.adapter,
+            model=args.model,
+            agent_names=tuple(args.agent_names) if args.agent_names else None,
+            adapter_dir=args.adapter_dir,
+            skip_antigravity_adapter=args.skip_antigravity_adapter,
         )
         if args.json:
             print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -1159,6 +1462,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"Wired RWB ({result['company_id']}): "
                 f"agents_idle_ready={result['agents']['idle_ready_count']}/{result['agents']['total']}, "
+                f"adapters={result['agents'].get('adapter_counts')}, "
                 f"skills={result['skills']['total']}, "
                 f"mcp={result['mcp_connector'].get('status')}"
             )
