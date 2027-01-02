@@ -10,9 +10,27 @@ export type InstituteSection =
   | 'cases'
   | 'goals'
   | 'agents'
+  | 'org'
   | 'skills'
   | 'connectors'
   | 'audit';
+
+export interface PaperclipStatusPayload {
+  ok: boolean;
+  running: boolean;
+  upstream_url: string;
+  version: string | null;
+  deployment_mode: string | null;
+  company_prefix: string | null;
+  company_id: string | null;
+  company_name: string | null;
+  agents_count: number;
+  detail: string;
+  actions?: {
+    start?: Record<string, unknown>;
+    seed?: Record<string, unknown>;
+  };
+}
 
 export type InstituteOpsSection =
   | 'status'

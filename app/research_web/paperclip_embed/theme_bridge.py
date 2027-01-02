@@ -303,7 +303,20 @@ button[aria-label="Switch to dark mode"] {{
   }} catch {{}}
 
   try {{
-    const patchPropSetter = (proto, prop) => {{
+    const rewriteSrcset = (raw) => {{
+      if (typeof raw !== "string" || !raw) return raw;
+      return raw
+        .split(",")
+        .map((part) => {{
+          const trimmed = part.trim();
+          if (!trimmed) return part;
+          const wsIdx = trimmed.search(/\\s/);
+          if (wsIdx < 0) return rewriteUrl(trimmed);
+          return rewriteUrl(trimmed.slice(0, wsIdx)) + trimmed.slice(wsIdx);
+        }})
+        .join(", ");
+    }};
+    const patchPropSetter = (proto, prop, transform) => {{
       const desc = proto && Object.getOwnPropertyDescriptor(proto, prop);
       if (!desc || typeof desc.set !== "function") return;
       Object.defineProperty(proto, prop, {{
@@ -311,23 +324,32 @@ button[aria-label="Switch to dark mode"] {{
         enumerable: desc.enumerable,
         get: desc.get,
         set(value) {{
-          return desc.set.call(this, typeof value === "string" ? rewriteUrl(value) : value);
+          return desc.set.call(this, typeof value === "string" ? transform(value) : value);
         }},
       }});
     }};
-    if (typeof HTMLLinkElement !== "undefined") patchPropSetter(HTMLLinkElement.prototype, "href");
-    if (typeof HTMLScriptElement !== "undefined") patchPropSetter(HTMLScriptElement.prototype, "src");
-    if (typeof HTMLImageElement !== "undefined") patchPropSetter(HTMLImageElement.prototype, "src");
+    if (typeof HTMLLinkElement !== "undefined") patchPropSetter(HTMLLinkElement.prototype, "href", rewriteUrl);
+    if (typeof HTMLScriptElement !== "undefined") patchPropSetter(HTMLScriptElement.prototype, "src", rewriteUrl);
+    if (typeof HTMLImageElement !== "undefined") {{
+      patchPropSetter(HTMLImageElement.prototype, "src", rewriteUrl);
+      patchPropSetter(HTMLImageElement.prototype, "srcset", rewriteSrcset);
+    }}
+    if (typeof HTMLSourceElement !== "undefined") {{
+      patchPropSetter(HTMLSourceElement.prototype, "src", rewriteUrl);
+      patchPropSetter(HTMLSourceElement.prototype, "srcset", rewriteSrcset);
+    }}
     const origSetAttr = Element.prototype.setAttribute;
     Element.prototype.setAttribute = function (name, value) {{
-      if (
-        typeof name === "string" &&
-        typeof value === "string" &&
-        (name === "src" || name === "href")
-      ) {{
+      if (typeof name === "string" && typeof value === "string") {{
+        const lower = name.toLowerCase();
         const tag = this.tagName;
-        if (tag === "LINK" || tag === "SCRIPT" || tag === "IMG" || tag === "SOURCE") {{
+        if (
+          (lower === "src" || lower === "href") &&
+          (tag === "LINK" || tag === "SCRIPT" || tag === "IMG" || tag === "SOURCE")
+        ) {{
           value = rewriteUrl(value);
+        }} else if (lower === "srcset" && (tag === "IMG" || tag === "SOURCE")) {{
+          value = rewriteSrcset(value);
         }}
       }}
       return origSetAttr.call(this, name, value);

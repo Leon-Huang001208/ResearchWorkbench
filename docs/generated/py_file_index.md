@@ -17686,7 +17686,7 @@ Imports:
 - `fingpt_harness.mcp_bridge`
 - `fingpt_harness.routes`
 - `frameworks.routes`
-- ... 44 more
+- ... 45 more
 
 Functions:
 - `register_routers`
@@ -21866,6 +21866,105 @@ Classes:
 Functions:
 - `_parse_utc`
 - `_iso_utc`
+
+
+## `app/research_web/paperclip_embed/__init__.py`
+
+Module docstring:
+> Same-origin secure reverse proxy and theme bridge for embedded Paperclip (`127.0.0.1:8090`).
+
+Imports:
+- `__future__`
+- `routes`
+- `theme_bridge`
+
+
+## `app/research_web/paperclip_embed/routes.py`
+
+Module docstring:
+> FastAPI router for same-origin Paperclip reverse proxy, WS relay, and health control.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `contextlib`
+- `fastapi`
+- `fastapi.responses`
+- `httpx`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `starlette.requests`
+- `store`
+- `sys`
+- `theme_bridge`
+- `typing`
+- `urllib.parse`
+- `websockets`
+- `websockets.exceptions`
+- `websockets.typing`
+
+Functions:
+- `resolve_upstream_url`
+  - Resolve and strictly validate the loopback-only Paperclip upstream URL.
+- `_build_upstream_target_url`
+  - Join a request subpath onto a validated loopback base URL without SSRF escape.
+- `_to_ws_url`
+- `_resolve_store_and_owner`
+  - Fail-closed owner & store resolution matching `rsi_agent_hud.routes`.
+- `_require_user_action`
+  - Enforce explicit user action CSRF header `X-Research-User-Action: ?1`.
+- `_check_ws_same_origin`
+  - Verify same-origin constraints for WebSocket upgrade requests.
+- `rewrite_csp_header`
+  - Ensure proxied CSP allows same-origin iframe embedding (`frame-ancestors 'self'`).
+- `rewrite_location_header`
+  - Rewrite upstream root-relative or upstream-origin Location headers under mount_prefix.
+- `_cache_control_for_path`
+- `_create_http_client`
+- `_select_primary_company`
+- `_probe_paperclip_status`
+  - Probe Paperclip `/api/health` + `/api/companies` gracefully without raising 500.
+- `_run_helper_script`
+  - Execute a local maintenance script safely and capture structured JSON output.
+- `_build_forwarded_request_headers`
+- `_build_proxy_response_headers`
+- `get_paperclip_status`
+  - Return live Paperclip health, deployment mode, company prefix, and agent count.
+- `ensure_paperclip_running`
+  - Start local Paperclip service and seed the institute company (CSRF protected).
+- `_proxy_http_request`
+- `proxy_paperclip_root`
+  - Proxy root `/paperclip-app` requests to Paperclip upstream.
+- `proxy_paperclip_subpath`
+  - Proxy `/paperclip-app/{path}` HTTP requests to Paperclip upstream.
+- `proxy_paperclip_websocket`
+  - Bidirectional WebSocket relay for Paperclip real-time event streams.
+
+
+## `app/research_web/paperclip_embed/theme_bridge.py`
+
+Module docstring:
+> HTML rewriting, subpath network/router shim, and live RWB theme sync bridge for Paperclip.
+
+Imports:
+- `__future__`
+- `json`
+- `re`
+
+Functions:
+- `_normalize_mount_prefix`
+- `build_bootstrap_snippet`
+  - Build the `<style>` + `<script>` bootstrap injected before all Paperclip scripts.
+- `rewrite_paperclip_html`
+  - Rewrite root-relative asset URLs in Paperclip HTML and inject the bootstrap bridge.
+- `rewrite_paperclip_css`
+  - Rewrite root-relative `url(/fonts/...)` and `url(/brands/...)` in Paperclip CSS.
 
 
 ## `app/research_web/pit_cockpit_backtest.py`
@@ -38065,6 +38164,111 @@ Functions:
 - `sideload_status`
 - `uninstall_manifest`
 - `build_parser`
+- `main`
+
+
+## `scripts/paperclip_institute_seed.py`
+
+Module docstring:
+> Idempotent seed for the Research Workbench Institute (RWB) on local Paperclip (127.0.0.1:8090).
+
+Imports:
+- `__future__`
+- `argparse`
+- `dataclasses`
+- `importlib`
+- `json`
+- `logging`
+- `pathlib`
+- `sys`
+- `typing`
+- `urllib.error`
+- `urllib.parse`
+- `urllib.request`
+
+Classes:
+- `PaperclipSeedError`
+  - Fail-closed error raised during Paperclip Institute seeding.
+- `AgentSpec`
+- `GoalSpec`
+- `ProjectSpec`
+- `IssueSpec`
+- `PaperclipClient`
+  - Minimal stdlib JSON HTTP client for local Paperclip API.
+  - methods: __init__, request, get, post, patch
+
+Functions:
+- `_configure_logging`
+- `_validate_base_url`
+- `_load_real_pilot_summaries`
+  - Optionally load live Pilot A/B metrics from WorkDisk without failing when absent.
+- `_build_issue_specs`
+- `_select_adapter`
+- `_ensure_company`
+- `_ensure_agents`
+- `_ensure_goals`
+- `_ensure_projects`
+- `_ensure_issues`
+- `_measure_org_tree`
+  - Return (total_nodes, max_depth) for a Paperclip /org tree.
+- `seed_institute`
+- `_build_parser`
+- `main`
+
+
+## `scripts/paperclip_service.py`
+
+Module docstring:
+> Managed local Paperclip daemon controller for Research Workbench (127.0.0.1:8090).
+
+Imports:
+- `__future__`
+- `argparse`
+- `contextlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `shutil`
+- `signal`
+- `subprocess`
+- `sys`
+- `time`
+- `typing`
+- `urllib.error`
+- `urllib.request`
+
+Classes:
+- `PaperclipServiceError`
+  - Fail-closed error raised by the Paperclip service controller.
+
+Functions:
+- `_configure_logging`
+- `_validate_isolation`
+- `_pid_file`
+- `_log_file`
+- `_runtime_info_file`
+- `_base_url`
+- `_http_get_json`
+- `_is_pid_alive`
+- `_list_processes`
+- `_cmdline_is_protected`
+- `_cmdline_matches_managed_data_dir`
+- `_is_paperclip_server_cmdline`
+- `_read_pid_file`
+- `_read_runtime_info`
+- `_find_managed_pids`
+  - Find PIDs strictly belonging to this managed Paperclip instance.
+- `_select_primary_pid`
+- `_resolve_paperclip_cli`
+  - Prefer locally cached npx paperclipai binary; fallback to npx.
+- `get_status`
+- `start_service`
+- `_read_log_tail`
+- `stop_service`
+- `restart_service`
+- `_build_parser`
+- `_print_output`
 - `main`
 
 

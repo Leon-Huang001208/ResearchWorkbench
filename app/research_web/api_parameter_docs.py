@@ -70,6 +70,7 @@ DEFAULTS: dict[str, str] = {
     "path:note_id": "资产笔记 ID",
     "path:observation_id": "资产观察 ID",
     "path:page": "研究项目草稿所绑定材料的原文页码（从 1 开始）",
+    "path:path": "Paperclip 上游代理相对子路径（限定在受管本机回环上游内）",
     "path:pilot_id": "自进化实证台试点标识（pilot_a_dividend、pilot_b_national_etf）",
     "path:plan_id": "热点简报计划 ID",
     "path:probe_id": "数据源探测 ID",

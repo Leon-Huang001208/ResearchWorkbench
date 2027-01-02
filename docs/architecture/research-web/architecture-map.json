@@ -349,6 +349,7 @@
         "app/research_web/rsi_alphapurify/",
         "app/research_web/rsi_evolution_lab/",
         "app/research_web/rsi_institute/",
+        "app/research_web/paperclip_embed/",
         "app/research_web/rsi_kline_annotator/",
         "app/research_web/rsi_shadow/",
         "app/research_web/vibe_workspace/"
@@ -11645,6 +11646,118 @@
       "source": "app/research_web/rsi_institute/routes.py",
       "declaredPath": "/smoke",
       "prefix": "/api/research/institute"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/paperclip/status",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/api/research/paperclip/status",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/paperclip/ensure-running",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/api/research/paperclip/ensure-running",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "PUT",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "PATCH",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "HEAD",
+      "path": "/paperclip-app",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "PUT",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "PATCH",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "HEAD",
+      "path": "/paperclip-app/{path:path}",
+      "source": "app/research_web/paperclip_embed/routes.py",
+      "declaredPath": "/paperclip-app/{path:path}",
+      "prefix": ""
     },
     {
       "method": "GET",

@@ -54,7 +54,23 @@ export function parseRoute(hash = '') {
   }
   if (page === 'institute') {
     const rawSection = (params.get('section') || sectionSegment || '').trim().toLowerCase();
-    const validSections = new Set(['dashboard', 'decisions', 'chat', 'tasks', 'routines', 'artifacts', 'agents', 'skills', 'connectors', 'audit']);
+    const validSections = new Set([
+      'dashboard',
+      'decisions',
+      'status',
+      'chat',
+      'tasks',
+      'projects',
+      'routines',
+      'artifacts',
+      'cases',
+      'goals',
+      'agents',
+      'org',
+      'skills',
+      'connectors',
+      'audit',
+    ]);
     route.instituteSection = validSections.has(rawSection) ? rawSection : 'dashboard';
     const rawAgent = (params.get('agent') || '').trim();
     if (/^[a-z0-9_-]{1,64}$/i.test(rawAgent)) route.instituteAgent = rawAgent;

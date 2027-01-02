@@ -604,3 +604,14 @@ def test_live_local_paperclip_8090_status_and_html_proxy(
     assert 'id="rwb-paperclip-bridge"' in html_resp.text
     assert "/paperclip-app/assets/" in html_resp.text
     assert "frame-ancestors 'self'" in html_resp.headers.get("content-security-policy", "")
+
+
+def test_theme_bridge_patches_img_and_source_srcset() -> None:
+    """Retina srcset candidates (e.g. /api/agent-avatars/... 2x) must be prefixed cleanly."""
+    from app.research_web.paperclip_embed.theme_bridge import build_bootstrap_snippet
+
+    snippet = build_bootstrap_snippet()
+    assert "rewriteSrcset" in snippet
+    assert 'patchPropSetter(HTMLImageElement.prototype, "srcset", rewriteSrcset)' in snippet
+    assert 'patchPropSetter(HTMLSourceElement.prototype, "srcset", rewriteSrcset)' in snippet
+    assert 'lower === "srcset"' in snippet

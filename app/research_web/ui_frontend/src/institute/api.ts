@@ -21,6 +21,7 @@ import type {
   InstituteTaskDetailPayload,
   InstituteWorkspacePayload,
   MessageToTaskPayload,
+  PaperclipStatusPayload,
   PostTaskCommentPayload,
   ResolveDecisionPayload,
   RunTaskPayload,
@@ -34,6 +35,7 @@ import type {
 } from './types';
 
 export const INSTITUTE_API_BASE = '/api/research/institute';
+export const PAPERCLIP_API_BASE = '/api/research/paperclip';
 export const INSTITUTE_USER_ACTION_HEADER = 'X-Research-User-Action';
 
 export const VALID_INSTITUTE_SECTIONS: ReadonlySet<InstituteSection> = new Set([
@@ -48,6 +50,7 @@ export const VALID_INSTITUTE_SECTIONS: ReadonlySet<InstituteSection> = new Set([
   'cases',
   'goals',
   'agents',
+  'org',
   'skills',
   'connectors',
   'audit',
@@ -92,6 +95,21 @@ export async function instituteFetchJson<T>(path: string, init?: RequestInit): P
   }
 
   return (await resp.json()) as T;
+}
+
+export async function fetchPaperclipStatus(
+  signal?: AbortSignal,
+): Promise<PaperclipStatusPayload> {
+  return instituteFetchJson<PaperclipStatusPayload>(`${PAPERCLIP_API_BASE}/status`, {
+    method: 'GET',
+    signal,
+  });
+}
+
+export async function ensurePaperclipRunning(): Promise<PaperclipStatusPayload> {
+  return instituteFetchJson<PaperclipStatusPayload>(`${PAPERCLIP_API_BASE}/ensure-running`, {
+    method: 'POST',
+  });
 }
 
 export async function fetchInstituteWorkspace(

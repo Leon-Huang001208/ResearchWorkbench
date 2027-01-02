@@ -130,9 +130,11 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     rows = [
       ['dashboard', '总览', '#/institute?section=dashboard'],
       ['chat', '团队对话', '#/institute?section=chat'],
-      ['agents', '组织架构', '#/institute?section=agents'],
+      ['tasks', '任务工单', '#/institute?section=tasks'],
+      ['projects', '研究项目', '#/institute?section=projects'],
+      ['org', '组织架构', '#/institute?section=org'],
+      ['agents', '研究员', '#/institute?section=agents'],
       ['skills', '技能池', '#/institute?section=skills'],
-      ['decisions', '待拍板', '#/institute?section=decisions'],
     ];
     selected = route.instituteSection || 'dashboard';
   } else if (key === 'overview' || key === 'today') {

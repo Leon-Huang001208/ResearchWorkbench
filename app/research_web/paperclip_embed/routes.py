@@ -684,25 +684,30 @@ async def _proxy_http_request(request: Request, path: str) -> Response:
     )
 
 
-@router.api_route(
-    MOUNT_PREFIX,
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
-)
+@router.get("/paperclip-app")
+@router.post("/paperclip-app")
+@router.put("/paperclip-app")
+@router.patch("/paperclip-app")
+@router.delete("/paperclip-app")
+@router.options("/paperclip-app")
+@router.head("/paperclip-app")
 async def proxy_paperclip_root(request: Request) -> Response:
     """Proxy root `/paperclip-app` requests to Paperclip upstream."""
     return await _proxy_http_request(request, "")
 
 
-@router.api_route(
-    f"{MOUNT_PREFIX}/{{path:path}}",
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
-)
+@router.get("/paperclip-app/{path:path}")
+@router.post("/paperclip-app/{path:path}")
+@router.put("/paperclip-app/{path:path}")
+@router.patch("/paperclip-app/{path:path}")
+@router.delete("/paperclip-app/{path:path}")
+@router.options("/paperclip-app/{path:path}")
+@router.head("/paperclip-app/{path:path}")
 async def proxy_paperclip_subpath(request: Request, path: str) -> Response:
     """Proxy `/paperclip-app/{path}` HTTP requests to Paperclip upstream."""
     return await _proxy_http_request(request, path)
 
 
-@router.websocket(f"{MOUNT_PREFIX}/{{path:path}}")
 async def proxy_paperclip_websocket(websocket: WebSocket, path: str) -> None:
     """Bidirectional WebSocket relay for Paperclip real-time event streams."""
     if not _check_ws_same_origin(websocket):
@@ -787,3 +792,6 @@ async def proxy_paperclip_websocket(websocket: WebSocket, path: str) -> None:
             await upstream_ws.close()
         with suppress(Exception):
             await websocket.close()
+
+
+router.add_api_websocket_route("/paperclip-app/{path:path}", proxy_paperclip_websocket)
