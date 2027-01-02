@@ -495,7 +495,7 @@ def install_middlewares(
             )
         elif paperclip_embed_response:
             response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-src 'self'; object-src 'none'; frame-ancestors 'self'"
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-src 'self'; object-src 'none'; frame-ancestors 'self'"
             )
         elif office_addin_response:
             response.headers["Content-Security-Policy"] = (

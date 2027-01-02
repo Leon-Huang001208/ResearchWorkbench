@@ -457,7 +457,9 @@ def test_http_proxy_html_assets_redirect_and_api_forwarding(
     html_resp = client.get("/paperclip-app/RWB/dashboard")
     assert html_resp.status_code == 200
     assert "x-frame-options" not in html_resp.headers
-    assert "frame-ancestors 'self'" in html_resp.headers.get("content-security-policy", "")
+    csp = html_resp.headers.get("content-security-policy", "")
+    assert "frame-ancestors 'self'" in csp
+    assert "worker-src 'self' blob:" in csp
     assert html_resp.headers.get("cache-control") == "private, no-store"
     assert 'src="/paperclip-app/assets/app.js"' in html_resp.text
     assert 'id="rwb-paperclip-bridge"' in html_resp.text

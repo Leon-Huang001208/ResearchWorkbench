@@ -36,6 +36,41 @@ DEFAULT_MCP_TOKEN_FILE = Path("/Users/leon/.research-workbench/paperclip/rwb-mcp
 DEFAULT_COMPANY_PREFIX = "RWB"
 DEFAULT_ANTIGRAVITY_ADAPTER_TYPE = "antigravity_local"
 DEFAULT_ANTIGRAVITY_MODEL = "gemini-4-neon-high"
+DEFAULT_ANTIGRAVITY_INDUSTRY_MODEL = "gemini-helium-high"
+INDUSTRY_GROUP_AGENT_NAMES: frozenset[str] = frozenset(
+    {
+        "大科技研究员",
+        "制造新能源研究员",
+        "大消费研究员",
+        "医药保健研究员",
+        "能源基建研究员",
+        "金融地产研究员",
+    }
+)
+ANTIGRAVITY_ROLE_MODEL_MAP: dict[str, str] = {
+    name: (
+        DEFAULT_ANTIGRAVITY_INDUSTRY_MODEL
+        if name in INDUSTRY_GROUP_AGENT_NAMES
+        else DEFAULT_ANTIGRAVITY_MODEL
+    )
+    for name in (
+        "投委会总编",
+        "宏观经济首席",
+        "地缘政策首席",
+        "策略与资金流首席",
+        "固收与黄金大宗首席",
+        "金工量化首席",
+        "产业研究总监",
+        "买方独立红队首席",
+        "Skill 与工具进化官",
+        "大科技研究员",
+        "制造新能源研究员",
+        "大消费研究员",
+        "医药保健研究员",
+        "能源基建研究员",
+        "金融地产研究员",
+    )
+}
 DEFAULT_ANTIGRAVITY_ADAPTER_DIR = (
     Path(__file__).resolve().parents[1] / "adapters" / "paperclip-antigravity"
 )
@@ -686,6 +721,12 @@ def _preserved_adapter_fields(existing_cfg: Any) -> dict[str, Any]:
     return preserved
 
 
+def _resolve_antigravity_model_for_agent(agent_name: str, explicit_model: str | None) -> str:
+    if explicit_model:
+        return explicit_model
+    return ANTIGRAVITY_ROLE_MODEL_MAP.get(agent_name, DEFAULT_ANTIGRAVITY_MODEL)
+
+
 def _upgrade_and_resume_agents(
     client: PaperclipClient,
     company_id: str,
@@ -715,17 +756,22 @@ def _upgrade_and_resume_agents(
         agent_target_adapter = (
             target_adapter if (target_name_set is None or name in target_name_set) else None
         )
+        effective_target_model = (
+            _resolve_antigravity_model_for_agent(name, target_model)
+            if agent_target_adapter == DEFAULT_ANTIGRAVITY_ADAPTER_TYPE
+            else target_model
+        )
         if _agent_needs_adapter_upgrade(
             agent,
             workspace_dir,
             target_adapter=agent_target_adapter,
-            target_model=target_model,
+            target_model=effective_target_model,
         ):
             preserved = _preserved_adapter_fields(agent.get("adapterConfig"))
             if agent_target_adapter == DEFAULT_ANTIGRAVITY_ADAPTER_TYPE:
                 next_cfg: dict[str, Any] = {
                     "cwd": str(workspace_dir),
-                    "model": target_model or DEFAULT_ANTIGRAVITY_MODEL,
+                    "model": effective_target_model or DEFAULT_ANTIGRAVITY_MODEL,
                     "effort": "high",
                     "mode": "auto",
                     "timeoutSec": 180,
@@ -823,7 +869,14 @@ def _upgrade_and_resume_agents(
                 if (target_name_set is None or str(a.get("name") or "") in target_name_set)
                 else None
             ),
-            target_model=target_model,
+            target_model=(
+                _resolve_antigravity_model_for_agent(str(a.get("name") or ""), target_model)
+                if (
+                    target_adapter == DEFAULT_ANTIGRAVITY_ADAPTER_TYPE
+                    and (target_name_set is None or str(a.get("name") or "") in target_name_set)
+                )
+                else target_model
+            ),
         )
     ]
     if not_ready:

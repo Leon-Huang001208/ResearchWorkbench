@@ -97,6 +97,7 @@ _HOP_BY_HOP_RESPONSE_HEADERS = frozenset(
 _DEFAULT_EMBED_CSP = (
     "default-src 'self'; "
     "script-src 'self' 'unsafe-inline'; "
+    "worker-src 'self' blob:; "
     "style-src 'self' 'unsafe-inline'; "
     "font-src 'self' data:; "
     "img-src 'self' data: blob:; "
@@ -107,6 +108,7 @@ _DEFAULT_EMBED_CSP = (
 )
 
 _FRAME_ANCESTORS_RE = re.compile(r"frame-ancestors\s+[^;]*", re.IGNORECASE)
+_WORKER_SRC_RE = re.compile(r"worker-src\s+[^;]*", re.IGNORECASE)
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -256,13 +258,19 @@ def _check_ws_same_origin(websocket: WebSocket) -> bool:
 
 
 def rewrite_csp_header(upstream_csp: str | None) -> str:
-    """Ensure proxied CSP allows same-origin iframe embedding (`frame-ancestors 'self'`)."""
+    """Ensure proxied CSP allows same-origin iframe embedding and blob adapter UI-parser workers."""
     if not upstream_csp or not upstream_csp.strip():
         return _DEFAULT_EMBED_CSP
     if _FRAME_ANCESTORS_RE.search(upstream_csp):
-        return _FRAME_ANCESTORS_RE.sub("frame-ancestors 'self'", upstream_csp)
-    stripped = upstream_csp.strip().rstrip(";")
-    return f"{stripped}; frame-ancestors 'self'"
+        rewritten = _FRAME_ANCESTORS_RE.sub("frame-ancestors 'self'", upstream_csp)
+    else:
+        stripped = upstream_csp.strip().rstrip(";")
+        rewritten = f"{stripped}; frame-ancestors 'self'"
+    if _WORKER_SRC_RE.search(rewritten):
+        rewritten = _WORKER_SRC_RE.sub("worker-src 'self' blob:", rewritten)
+    else:
+        rewritten = f"{rewritten.strip().rstrip(';')}; worker-src 'self' blob:"
+    return rewritten
 
 
 def rewrite_location_header(
