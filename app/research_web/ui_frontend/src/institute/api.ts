@@ -1,19 +1,35 @@
 import type {
   AgentMessagesResponse,
   CreateAgentPayload,
+  CreateCasePayload,
+  CreateGoalPayload,
+  CreateProjectPayload,
   CreateTaskPayload,
   InstituteAgent,
+  InstituteArtifact,
+  InstituteCase,
   InstituteDecision,
+  InstituteGoal,
+  InstituteProject,
   InstituteRoutine,
+  InstituteRun,
   InstituteSection,
   InstituteSkill,
+  InstituteSmokeStatus,
   InstituteTask,
+  InstituteTaskComment,
+  InstituteTaskDetailPayload,
   InstituteWorkspacePayload,
+  MessageToTaskPayload,
+  PostTaskCommentPayload,
   ResolveDecisionPayload,
+  RunTaskPayload,
   SaveSkillPayload,
   SendMessagePayload,
   SendMessageResponse,
   UpdateAgentPayload,
+  UpdateGoalPayload,
+  UpdateProjectPayload,
   UpdateTaskPayload,
 } from './types';
 
@@ -23,10 +39,14 @@ export const INSTITUTE_USER_ACTION_HEADER = 'X-Research-User-Action';
 export const VALID_INSTITUTE_SECTIONS: ReadonlySet<InstituteSection> = new Set([
   'dashboard',
   'decisions',
+  'status',
   'chat',
   'tasks',
+  'projects',
   'routines',
   'artifacts',
+  'cases',
+  'goals',
   'agents',
   'skills',
   'connectors',
@@ -45,7 +65,9 @@ export async function instituteFetchJson<T>(path: string, init?: RequestInit): P
   const headers = new Headers(init?.headers || {});
   if (!headers.has('Accept')) headers.set('Accept', 'application/json');
   if (method !== 'GET' && method !== 'HEAD') {
-    if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    if (!headers.has('Content-Type') && init?.body !== undefined) {
+      headers.set('Content-Type', 'application/json');
+    }
     if (!headers.has(INSTITUTE_USER_ACTION_HEADER)) {
       headers.set(INSTITUTE_USER_ACTION_HEADER, '?1');
     }
@@ -106,6 +128,19 @@ export async function updateInstituteAgent(
   );
 }
 
+export async function fetchAgentRuns(
+  agentId: string,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; agent_id: string; runs: InstituteRun[] }> {
+  return instituteFetchJson<{ ok: boolean; agent_id: string; runs: InstituteRun[] }>(
+    `${INSTITUTE_API_BASE}/agents/${encodeURIComponent(agentId)}/runs`,
+    {
+      method: 'GET',
+      signal,
+    },
+  );
+}
+
 export async function fetchAgentMessages(
   agentId: string,
   signal?: AbortSignal,
@@ -128,6 +163,41 @@ export async function sendAgentMessage(
     {
       method: 'POST',
       body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function clearAgentMessages(agentId: string): Promise<AgentMessagesResponse> {
+  return instituteFetchJson<AgentMessagesResponse>(
+    `${INSTITUTE_API_BASE}/agents/${encodeURIComponent(agentId)}/messages`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+export async function submitMessageFeedback(
+  messageId: string,
+  feedback: 'up' | 'down' | 'clear',
+): Promise<{ ok: boolean; message_id: string; feedback: string }> {
+  return instituteFetchJson<{ ok: boolean; message_id: string; feedback: string }>(
+    `${INSTITUTE_API_BASE}/messages/${encodeURIComponent(messageId)}/feedback`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ feedback }),
+    },
+  );
+}
+
+export async function convertMessageToTask(
+  messageId: string,
+  payload?: MessageToTaskPayload,
+): Promise<{ ok: boolean; task: InstituteTask }> {
+  return instituteFetchJson<{ ok: boolean; task: InstituteTask }>(
+    `${INSTITUTE_API_BASE}/messages/${encodeURIComponent(messageId)}/to-task`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
     },
   );
 }
@@ -155,6 +225,63 @@ export async function updateInstituteTask(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export async function fetchTaskDetail(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<InstituteTaskDetailPayload> {
+  return instituteFetchJson<InstituteTaskDetailPayload>(
+    `${INSTITUTE_API_BASE}/tasks/${encodeURIComponent(taskId)}`,
+    {
+      method: 'GET',
+      signal,
+    },
+  );
+}
+
+export async function postTaskComment(
+  taskId: string,
+  payload: PostTaskCommentPayload,
+): Promise<{
+  ok: boolean;
+  comment: InstituteTaskComment;
+  run?: InstituteRun | null;
+  agent_comment?: InstituteTaskComment | null;
+  task: InstituteTask;
+}> {
+  return instituteFetchJson<{
+    ok: boolean;
+    comment: InstituteTaskComment;
+    run?: InstituteRun | null;
+    agent_comment?: InstituteTaskComment | null;
+    task: InstituteTask;
+  }>(`${INSTITUTE_API_BASE}/tasks/${encodeURIComponent(taskId)}/comments`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function runTaskAgent(
+  taskId: string,
+  payload?: RunTaskPayload,
+): Promise<{
+  ok: boolean;
+  task: InstituteTask;
+  run: InstituteRun;
+  comment: InstituteTaskComment;
+  artifact?: InstituteArtifact | null;
+}> {
+  return instituteFetchJson<{
+    ok: boolean;
+    task: InstituteTask;
+    run: InstituteRun;
+    comment: InstituteTaskComment;
+    artifact?: InstituteArtifact | null;
+  }>(`${INSTITUTE_API_BASE}/tasks/${encodeURIComponent(taskId)}/run`, {
+    method: 'POST',
+    body: JSON.stringify(payload || {}),
+  });
 }
 
 export async function saveInstituteSkill(
@@ -191,6 +318,81 @@ export async function toggleInstituteRoutine(
     {
       method: 'PATCH',
       body: JSON.stringify({ enabled }),
+    },
+  );
+}
+
+export async function createInstituteProject(
+  payload: CreateProjectPayload,
+): Promise<{ ok: boolean; project: InstituteProject }> {
+  return instituteFetchJson<{ ok: boolean; project: InstituteProject }>(
+    `${INSTITUTE_API_BASE}/projects`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function updateInstituteProject(
+  projectId: string,
+  payload: UpdateProjectPayload,
+): Promise<{ ok: boolean; project: InstituteProject }> {
+  return instituteFetchJson<{ ok: boolean; project: InstituteProject }>(
+    `${INSTITUTE_API_BASE}/projects/${encodeURIComponent(projectId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function createInstituteGoal(
+  payload: CreateGoalPayload,
+): Promise<{ ok: boolean; goal: InstituteGoal }> {
+  return instituteFetchJson<{ ok: boolean; goal: InstituteGoal }>(
+    `${INSTITUTE_API_BASE}/goals`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function updateInstituteGoal(
+  goalId: string,
+  payload: UpdateGoalPayload,
+): Promise<{ ok: boolean; goal: InstituteGoal }> {
+  return instituteFetchJson<{ ok: boolean; goal: InstituteGoal }>(
+    `${INSTITUTE_API_BASE}/goals/${encodeURIComponent(goalId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function createInstituteCase(
+  payload: CreateCasePayload,
+): Promise<{ ok: boolean; case: InstituteCase }> {
+  return instituteFetchJson<{ ok: boolean; case: InstituteCase }>(
+    `${INSTITUTE_API_BASE}/cases`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function runInstituteSmoke(): Promise<{
+  ok: boolean;
+  smoke_status: InstituteSmokeStatus;
+}> {
+  return instituteFetchJson<{ ok: boolean; smoke_status: InstituteSmokeStatus }>(
+    `${INSTITUTE_API_BASE}/smoke`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
     },
   );
 }
@@ -232,14 +434,14 @@ export function taskStatusMeta(status?: string | null): StatusDisplayMeta {
   const norm = String(status || '')
     .trim()
     .toLowerCase();
-  if (norm === 'done' || norm === 'completed' || norm === 'succeeded' || norm === 'pass') {
+  if (norm === 'done' || norm === 'completed' || norm === 'succeeded' || norm === 'pass' || norm === 'passed') {
     return { label: '已完成', icon: 'checkCircle', tone: 'success' };
   }
   if (norm === 'in_progress' || norm === 'running' || norm === 'active') {
     return { label: '进行中', icon: 'activity', tone: 'info' };
   }
-  if (norm === 'blocked' || norm === 'warning' || norm === 'waiting') {
-    return { label: '阻塞', icon: 'warning', tone: 'warning' };
+  if (norm === 'blocked' || norm === 'warning' || norm === 'waiting' || norm === 'degraded') {
+    return { label: norm === 'degraded' ? '降级' : '阻塞', icon: 'warning', tone: 'warning' };
   }
   if (norm === 'cancelled' || norm === 'failed' || norm === 'error' || norm === 'rejected') {
     return { label: norm === 'cancelled' ? '已取消' : '异常', icon: 'errorCircle', tone: 'danger' };
@@ -261,6 +463,42 @@ export function agentStatusMeta(status?: string | null): StatusDisplayMeta {
     return { label: '异常', icon: 'errorCircle', tone: 'danger' };
   }
   return { label: '待命', icon: 'clock', tone: 'neutral' };
+}
+
+export function smokeStatusMeta(status?: string | null): StatusDisplayMeta {
+  const norm = String(status || '')
+    .trim()
+    .toLowerCase();
+  if (norm === 'passed' || norm === 'pass' || norm === 'ok') {
+    return { label: '全部通过', icon: 'checkCircle', tone: 'success' };
+  }
+  if (norm === 'degraded' || norm === 'warning') {
+    return { label: '部分降级', icon: 'warning', tone: 'warning' };
+  }
+  if (norm === 'failed' || norm === 'error') {
+    return { label: '检查失败', icon: 'errorCircle', tone: 'danger' };
+  }
+  return { label: '未运行', icon: 'flask', tone: 'neutral' };
+}
+
+export function formatEngineModeLabel(mode?: string | null, modelLabel?: string | null): string {
+  const norm = String(mode || '')
+    .trim()
+    .toLowerCase();
+  if (norm === 'llm' || norm === 'openai_compatible' || norm === 'remote_llm') {
+    return modelLabel && modelLabel.trim() ? `LLM · ${modelLabel.trim()}` : 'LLM';
+  }
+  if (norm === 'local_deterministic' || norm === 'deterministic' || norm === 'local') {
+    return '本机 PIT';
+  }
+  if (modelLabel && modelLabel.trim()) return modelLabel.trim();
+  return '';
+}
+
+export function formatDurationMs(ms?: number | null): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '--';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
 }
 
 export function formatRelativeTime(iso?: string | null): string {

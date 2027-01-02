@@ -1,22 +1,39 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Button, StateView, StatusBanner, notifyToast } from '../components';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { Button, StateView, StatusBanner, TightSelect, notifyToast } from '../components';
 import { ShellIcon } from '../icons';
 import { sanitizeHref } from '../workspace-utils';
 import {
   agentAvatarInitials,
-  agentStatusMeta,
+  clearAgentMessages,
+  convertMessageToTask,
   fetchAgentMessages,
   formatClockTime,
+  formatCnyAmount,
+  formatDurationMs,
+  formatEngineModeLabel,
+  formatRelativeTime,
   formatShortDate,
   resolveAvatarToneClass,
   sendAgentMessage,
+  submitMessageFeedback,
   taskStatusMeta,
 } from './api';
 import type {
   InstituteAgent,
   InstituteMessage,
   InstituteMessageMetric,
+  InstituteModelOption,
+  InstituteRun,
   InstituteSection,
+  InstituteSkill,
   InstituteTask,
   UpdateTaskPayload,
 } from './types';
@@ -24,9 +41,14 @@ import type {
 export interface InstituteChatViewProps {
   agents: InstituteAgent[];
   tasks: InstituteTask[];
+  skills: InstituteSkill[];
+  runs: InstituteRun[];
+  availableModels: InstituteModelOption[];
   selectedAgentId: string;
   onSelectAgent: (agentId: string) => void;
   onNavigateSection: (section: InstituteSection) => void;
+  onOpenAgentConfig: (agentId: string) => void;
+  onOpenTask: (taskId: string) => void;
   onOpenCreateTask: (presetAgentId?: string) => void;
   onUpdateTask: (taskId: string, payload: UpdateTaskPayload) => Promise<void>;
   onWorkspaceMutated: () => Promise<void>;
@@ -56,11 +78,58 @@ function renderInlineFormatted(text: string): ReactNode[] {
   return parts;
 }
 
+function renderMarkdownBlocks(content: string): ReactNode[] {
+  const lines = String(content || '').split('\n');
+  const nodes: ReactNode[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      nodes.push(<div key={`sp-${i}`} className="inst-msg-spacer" aria-hidden="true" />);
+      continue;
+    }
+    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      nodes.push(
+        <p key={`h-${i}`} className="inst-msg-heading">
+          {renderInlineFormatted(headingMatch[2])}
+        </p>,
+      );
+      continue;
+    }
+    const bulletMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+    if (bulletMatch) {
+      nodes.push(
+        <p key={`li-${i}`} className="inst-msg-bullet">
+          <span className="inst-msg-bullet-mark" aria-hidden="true">
+            –
+          </span>
+          <span>{renderInlineFormatted(bulletMatch[1])}</span>
+        </p>,
+      );
+      continue;
+    }
+    nodes.push(
+      <p key={`p-${i}`} className="inst-msg-line">
+        {renderInlineFormatted(raw)}
+      </p>,
+    );
+  }
+  return nodes;
+}
+
 const DIVISION_ORDER = ['投委会', '总量研究', '产业研究', '独立制衡', '能力中枢'];
 
 function divisionRank(division: string): number {
   const idx = DIVISION_ORDER.indexOf(division);
   return idx >= 0 ? idx : DIVISION_ORDER.length;
+}
+
+function priorityRank(priority?: string | null): number {
+  const p = String(priority || '').toLowerCase();
+  if (p === 'high') return 0;
+  if (p === 'medium') return 1;
+  return 2;
 }
 
 function quickPromptsForAgent(agent: InstituteAgent | null): string[] {
@@ -117,9 +186,7 @@ function quickPromptsForAgent(agent: InstituteAgent | null): string[] {
   ];
 }
 
-function normalizeMessageMetrics(
-  raw: InstituteMessage['meta'],
-): InstituteMessageMetric[] {
+function normalizeMessageMetrics(raw: InstituteMessage['meta']): InstituteMessageMetric[] {
   if (!raw || !raw.metrics) return [];
   if (Array.isArray(raw.metrics)) {
     return raw.metrics.filter(
@@ -142,12 +209,52 @@ function nextCycleStatus(status: string): 'open' | 'in_progress' | 'done' {
   return 'open';
 }
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof document !== 'undefined') {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+const STATUS_FILTER_OPTIONS: ReadonlyArray<readonly [string, string]> = [
+  ['all', '全部状态'],
+  ['in_progress', '进行中'],
+  ['open', '待办'],
+  ['blocked', '阻塞'],
+  ['done', '已完成'],
+];
+
 export function InstituteChatView({
   agents,
   tasks,
+  skills,
+  runs,
+  availableModels,
   selectedAgentId,
   onSelectAgent,
   onNavigateSection,
+  onOpenAgentConfig,
+  onOpenTask,
   onOpenCreateTask,
   onUpdateTask,
   onWorkspaceMutated,
@@ -155,17 +262,32 @@ export function InstituteChatView({
 }: InstituteChatViewProps) {
   const [mateSearch, setMateSearch] = useState('');
   const [matesOpenMobile, setMatesOpenMobile] = useState(false);
-  const [tasksDrawerOpen, setTasksDrawerOpen] = useState(true);
+
+  // Column 4: Properties Drawer (Tasks | Details)
+  const [propsOpen, setPropsOpen] = useState(true);
+  const [propsTab, setPropsTab] = useState<'tasks' | 'details'>('tasks');
   const [taskScope, setTaskScope] = useState<'agent' | 'all'>('agent');
+  const [taskStatusFilter, setTaskStatusFilter] = useState<string>('all');
+  const [taskSort, setTaskSort] = useState<'recent' | 'priority'>('recent');
   const [taskSearch, setTaskSearch] = useState('');
 
+  // Messages & actions
   const [messages, setMessages] = useState<InstituteMessage[]>([]);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [msgsError, setMsgsError] = useState<string | null>(null);
+  const [clearingThread, setClearingThread] = useState(false);
+
+  // Modern unified composer state
   const [draft, setDraft] = useState('');
+  const [composerMenuOpen, setComposerMenuOpen] = useState(false);
   const [createTaskChecked, setCreateTaskChecked] = useState(false);
   const [symbolInput, setSymbolInput] = useState('');
   const [sending, setSending] = useState(false);
+
+  // Per-message action states
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [feedbackBusyId, setFeedbackBusyId] = useState<string | null>(null);
+  const [convertingMsgId, setConvertingMsgId] = useState<string | null>(null);
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
 
   const composingRef = useRef(false);
@@ -202,6 +324,7 @@ export function InstituteChatView({
 
   useEffect(() => {
     if (!activeAgentId) return;
+    setComposerMenuOpen(false);
     const controller = new AbortController();
     void loadMessages(activeAgentId, controller.signal);
     return () => controller.abort();
@@ -239,8 +362,11 @@ export function InstituteChatView({
 
   const drawerTasks = useMemo(() => {
     const q = taskSearch.trim().toLowerCase();
-    return tasks.filter((t) => {
+    const filtered = tasks.filter((t) => {
       if (taskScope === 'agent' && activeAgentId && t.agent_id !== activeAgentId) {
+        return false;
+      }
+      if (taskStatusFilter !== 'all' && String(t.status).toLowerCase() !== taskStatusFilter) {
         return false;
       }
       if (!q) return true;
@@ -251,14 +377,51 @@ export function InstituteChatView({
         (t.symbol && t.symbol.toLowerCase().includes(q))
       );
     });
-  }, [tasks, taskScope, activeAgentId, taskSearch]);
 
-  const agentTaskCount = useMemo(
-    () => tasks.filter((t) => t.agent_id === activeAgentId).length,
-    [tasks, activeAgentId],
-  );
+    return [...filtered].sort((a, b) => {
+      if (taskSort === 'priority') {
+        const diff = priorityRank(a.priority) - priorityRank(b.priority);
+        if (diff !== 0) return diff;
+      }
+      return String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
+    });
+  }, [tasks, taskScope, taskStatusFilter, taskSort, activeAgentId, taskSearch]);
+
+  const agentSkills = useMemo(() => {
+    if (!activeAgent) return [];
+    const ids = new Set(activeAgent.skill_ids || []);
+    return skills.filter((s) => ids.has(s.id));
+  }, [activeAgent, skills]);
+
+  const agentRecentRuns = useMemo(() => {
+    if (!activeAgentId) return [];
+    return runs.filter((r) => r.agent_id === activeAgentId).slice(0, 5);
+  }, [runs, activeAgentId]);
+
+  const activeModelLabel = useMemo(() => {
+    if (!activeAgent) return 'auto';
+    const match = availableModels.find((m) => m.id === activeAgent.model_id);
+    return match ? match.label : activeAgent.model_id || activeAgent.runtime || 'auto';
+  }, [activeAgent, availableModels]);
 
   const quickPrompts = useMemo(() => quickPromptsForAgent(activeAgent), [activeAgent]);
+
+  // ── Handlers ───────────────────────────────────────────────────────────
+
+  const handleNewThread = async () => {
+    if (!activeAgentId || clearingThread) return;
+    setClearingThread(true);
+    try {
+      const res = await clearAgentMessages(activeAgentId);
+      setMessages(Array.isArray(res.messages) ? res.messages : []);
+      notifyToast(`已开启与「${activeAgent?.name || '研究员'}」的新会话`, { tone: 'success' });
+      textareaRef.current?.focus();
+    } catch (err) {
+      notifyToast(err instanceof Error ? err.message : '新开会话失败', { tone: 'error' });
+    } finally {
+      setClearingThread(false);
+    }
+  };
 
   const handleSend = useCallback(async () => {
     if (!activeAgentId || sending) return;
@@ -267,6 +430,7 @@ export function InstituteChatView({
 
     setSending(true);
     setMsgsError(null);
+    setComposerMenuOpen(false);
     try {
       const resp = await sendAgentMessage(activeAgentId, {
         content,
@@ -305,6 +469,51 @@ export function InstituteChatView({
     void handleSend();
   };
 
+  const handleCopyMessage = async (msg: InstituteMessage) => {
+    const ok = await copyTextToClipboard(msg.content);
+    if (ok) {
+      setCopiedMsgId(msg.id);
+      window.setTimeout(() => {
+        setCopiedMsgId((prev) => (prev === msg.id ? null : prev));
+      }, 1400);
+    } else {
+      notifyToast('复制失败，请手动选中复制', { tone: 'warning' });
+    }
+  };
+
+  const handleFeedback = async (msg: InstituteMessage, target: 'up' | 'down') => {
+    if (feedbackBusyId) return;
+    const nextAction: 'up' | 'down' | 'clear' = msg.feedback === target ? 'clear' : target;
+    setFeedbackBusyId(msg.id);
+    try {
+      const res = await submitMessageFeedback(msg.id, nextAction);
+      const stored =
+        res.feedback === 'up' || res.feedback === 'down' ? res.feedback : '';
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msg.id ? { ...m, feedback: stored } : m)),
+      );
+    } catch (err) {
+      notifyToast(err instanceof Error ? err.message : '提交反馈失败', { tone: 'error' });
+    } finally {
+      setFeedbackBusyId(null);
+    }
+  };
+
+  const handleConvertToTask = async (msg: InstituteMessage) => {
+    if (convertingMsgId) return;
+    setConvertingMsgId(msg.id);
+    try {
+      const res = await convertMessageToTask(msg.id);
+      notifyToast(`已转为研究工单 ${res.task.code}`, { tone: 'success' });
+      await onWorkspaceMutated();
+      onOpenTask(res.task.id);
+    } catch (err) {
+      notifyToast(err instanceof Error ? err.message : '转为工单失败', { tone: 'error' });
+    } finally {
+      setConvertingMsgId(null);
+    }
+  };
+
   const handleToggleTaskStatus = async (task: InstituteTask) => {
     if (updatingTaskId) return;
     setUpdatingTaskId(task.id);
@@ -316,33 +525,53 @@ export function InstituteChatView({
     }
   };
 
+  const agentSpend = activeAgent?.spend_cny ?? 0;
+  const agentBudget = activeAgent?.budget_limit_cny ?? 100;
+  const agentBudgetPct =
+    agentBudget > 0 ? Math.min(100, Math.round((agentSpend / agentBudget) * 100)) : 0;
+
   return (
     <div
-      className={`inst-chat-layout${tasksDrawerOpen ? ' has-drawer' : ''}${
+      className={`inst-chat-layout${propsOpen ? ' has-drawer' : ''}${
         matesOpenMobile ? ' is-mates-open' : ''
       }`}
     >
-      {/* Column 2 (of 4): TEAMMATES list */}
+      {/* Column 2: TEAMMATES */}
       <aside className="inst-chat-mates" aria-label="研究员通讯录">
         <div className="inst-chat-mates-head">
           <div className="inst-chat-mates-title-row">
-            <span className="inst-section-eyebrow">TEAMMATES</span>
-            <span className="inst-count-inline">{agents.length}</span>
-            <button
-              type="button"
-              className="inst-icon-btn inst-mobile-only"
-              aria-label="关闭研究员列表"
-              onClick={() => setMatesOpenMobile(false)}
-            >
-              <ShellIcon name="close" className="inst-icon-sm" />
-            </button>
+            <span className="inst-chat-mates-heading">Chat</span>
+            <div className="inst-chat-mates-head-actions">
+              <button
+                type="button"
+                className="inst-icon-btn"
+                aria-label="新开会话"
+                data-tooltip="新开与当前研究员的会话"
+                disabled={!activeAgent || clearingThread}
+                onClick={() => void handleNewThread()}
+              >
+                <ShellIcon
+                  name={clearingThread ? 'spinner' : 'plus'}
+                  className={`inst-icon-sm${clearingThread ? ' is-spin' : ''}`}
+                />
+              </button>
+              <button
+                type="button"
+                className="inst-icon-btn inst-mobile-only"
+                aria-label="关闭研究员列表"
+                onClick={() => setMatesOpenMobile(false)}
+              >
+                <ShellIcon name="close" className="inst-icon-sm" />
+              </button>
+            </div>
           </div>
+
           <div className="inst-search-slot">
             <ShellIcon name="search" className="inst-search-icon" />
             <input
               type="search"
               className="inst-search-input"
-              placeholder="搜索研究员、部门…"
+              placeholder="搜索研究员..."
               aria-label="搜索研究员"
               value={mateSearch}
               onChange={(e) => setMateSearch(e.target.value)}
@@ -358,11 +587,9 @@ export function InstituteChatView({
               <div key={division} className="inst-mates-group">
                 <div className="inst-mates-group-label">
                   <span>{division}</span>
-                  <span className="inst-count-inline">{list.length}</span>
                 </div>
                 {list.map((ag, idx) => {
                   const selected = ag.id === activeAgentId;
-                  const st = agentStatusMeta(ag.status);
                   return (
                     <button
                       key={ag.id}
@@ -389,20 +616,6 @@ export function InstituteChatView({
                           {ag.role_title}
                         </span>
                       </span>
-                      <span className="inst-mate-trail">
-                        {ag.active_task_count > 0 ? (
-                          <span className="inst-count-inline" data-tooltip={`${ag.active_task_count} 个进行中工单`}>
-                            {ag.active_task_count}
-                          </span>
-                        ) : null}
-                        <span
-                          className={`inst-mate-status is-${st.tone}`}
-                          data-tooltip={st.label}
-                          aria-label={st.label}
-                        >
-                          <ShellIcon name={st.icon} className="inst-icon-xs" />
-                        </span>
-                      </span>
                     </button>
                   );
                 })}
@@ -418,12 +631,12 @@ export function InstituteChatView({
             onClick={() => onNavigateSection('agents')}
           >
             <ShellIcon name="network" className="inst-icon-sm" />
-            <span>浏览组织架构树</span>
+            <span>浏览全部研究员</span>
           </button>
         </footer>
       </aside>
 
-      {/* Column 3 (of 4): 1v1 conversation main stage */}
+      {/* Column 3: 1v1 Conversation Main Area */}
       <section className="inst-chat-main" aria-label="研究员 1v1 对话">
         <header className="inst-chat-header">
           <div className="inst-chat-header-left">
@@ -438,22 +651,17 @@ export function InstituteChatView({
             {activeAgent ? (
               <>
                 <span
-                  className={`inst-avatar ${resolveAvatarToneClass(activeAgent.avatar_tone, 0)}`}
+                  className={`inst-avatar is-sm ${resolveAvatarToneClass(activeAgent.avatar_tone, 0)}`}
                   aria-hidden="true"
                 >
                   {agentAvatarInitials(activeAgent.name)}
                 </span>
-                <div className="inst-chat-peer">
-                  <div className="inst-chat-peer-row">
-                    <h2 className="inst-chat-peer-name" data-tooltip={activeAgent.name}>
-                      {activeAgent.name}
-                    </h2>
-                    <span className="inst-peer-division">{activeAgent.division}</span>
-                  </div>
-                  <p className="inst-chat-peer-role" data-tooltip={activeAgent.bio || activeAgent.role_title}>
-                    {activeAgent.role_title}
-                  </p>
-                </div>
+                <h2
+                  className="inst-chat-peer-name"
+                  data-tooltip={`${activeAgent.name} · ${activeAgent.role_title}`}
+                >
+                  {activeAgent.name}
+                </h2>
               </>
             ) : (
               <h2 className="inst-chat-peer-name">选择一位研究员开始对话</h2>
@@ -462,35 +670,26 @@ export function InstituteChatView({
 
           <div className="inst-chat-header-right">
             {activeAgent ? (
-              <>
-                <button
-                  type="button"
-                  className="inst-meta-pill-btn"
-                  onClick={() => onNavigateSection('skills')}
-                  data-tooltip="查看绑定技能池"
-                >
-                  <ShellIcon name="spark" className="inst-icon-xs" />
-                  <span>{activeAgent.skill_ids.length} 项技能</span>
-                </button>
-                {activeAgent.runtime ? (
-                  <span className="inst-runtime-tag" data-tooltip={`执行引擎: ${activeAgent.runtime}`}>
-                    {activeAgent.runtime}
-                  </span>
-                ) : null}
-              </>
+              <button
+                type="button"
+                className="inst-icon-btn"
+                aria-label="配置研究员 Prompt 与模型"
+                data-tooltip="配置研究员 Prompt / 模型 / Skills"
+                onClick={() => onOpenAgentConfig(activeAgent.id)}
+              >
+                <ShellIcon name="settings" className="inst-icon-sm" />
+              </button>
             ) : null}
             <Button
               variant="ghost"
               size="sm"
-              pressed={tasksDrawerOpen}
-              aria-label={tasksDrawerOpen ? '收起任务抽屉' : '展开任务抽屉'}
-              data-tooltip={tasksDrawerOpen ? '收起任务抽屉' : '展开任务抽屉'}
-              onClick={() => setTasksDrawerOpen((prev) => !prev)}
+              pressed={propsOpen}
+              aria-label={propsOpen ? '收起 Properties 面板' : '展开 Properties 面板'}
+              data-tooltip={propsOpen ? '收起右侧属性面板' : '展开右侧属性面板'}
+              onClick={() => setPropsOpen((prev) => !prev)}
             >
               <ShellIcon name="panelRight" className="ui-icon" />
-              <span className="inst-drawer-toggle-text">
-                任务 <span className="inst-count-inline">{agentTaskCount}</span>
-              </span>
+              <span>Properties</span>
             </Button>
           </div>
         </header>
@@ -525,7 +724,7 @@ export function InstituteChatView({
               title={activeAgent ? `与 ${activeAgent.name} 开启 1v1 投研协作` : '暂无对话'}
               icon={<ShellIcon name="chat" className="ui-icon" />}
             >
-              {activeAgent?.bio || '输入研究问题，或直接勾选「同时建工单」将本次探讨沉淀为可追踪研究任务。'}
+              {activeAgent?.bio || '输入研究问题，或点左下 + 勾选「同时建工单」沉淀可追踪研究任务。'}
             </StateView>
           ) : (
             <div className="inst-msg-stack">
@@ -535,15 +734,29 @@ export function InstituteChatView({
                 const safeDrill = sanitizeHref(msg.meta?.drill_href);
                 const drillLabel =
                   (typeof msg.meta?.drill_label === 'string' && msg.meta.drill_label.trim()) ||
-                  '穿透查看实证与图表';
-                const lines = String(msg.content || '').split('\n');
+                  '穿透查看';
+                const engineLabel = formatEngineModeLabel(
+                  msg.meta?.engine_mode,
+                  msg.meta?.model_label,
+                );
+                const isCopied = copiedMsgId === msg.id;
+
+                if (isUser) {
+                  return (
+                    <article key={msg.id} className="inst-msg-row is-user">
+                      <div className="inst-msg-user-col">
+                        <div className="inst-msg-user-bubble">
+                          <div className="inst-msg-content">{renderMarkdownBlocks(msg.content)}</div>
+                        </div>
+                        <span className="inst-msg-user-time">{formatClockTime(msg.created_at)}</span>
+                      </div>
+                    </article>
+                  );
+                }
 
                 return (
-                  <article
-                    key={msg.id}
-                    className={`inst-msg-row${isUser ? ' is-user' : ' is-assistant'}`}
-                  >
-                    {!isUser && activeAgent ? (
+                  <article key={msg.id} className="inst-msg-row is-assistant">
+                    {activeAgent ? (
                       <span
                         className={`inst-avatar is-sm ${resolveAvatarToneClass(activeAgent.avatar_tone, 0)}`}
                         aria-hidden="true"
@@ -551,24 +764,22 @@ export function InstituteChatView({
                         {agentAvatarInitials(activeAgent.name)}
                       </span>
                     ) : null}
-                    <div className="inst-msg-bubble">
+
+                    <div className="inst-msg-stream-body">
                       <header className="inst-msg-head">
-                        <span className="inst-msg-author">
-                          {isUser ? '我 · 投委会' : activeAgent?.name || '研究员'}
-                        </span>
+                        <span className="inst-msg-author">{activeAgent?.name || '研究员'}</span>
+                        {engineLabel ? (
+                          <span className="inst-msg-engine-tag" data-tooltip={msg.meta?.fallback_reason || engineLabel}>
+                            {engineLabel}
+                          </span>
+                        ) : null}
+                        {typeof msg.meta?.duration_ms === 'number' && msg.meta.duration_ms > 0 ? (
+                          <span className="inst-msg-time">{formatDurationMs(msg.meta.duration_ms)}</span>
+                        ) : null}
                         <span className="inst-msg-time">{formatClockTime(msg.created_at)}</span>
                       </header>
-                      <div className="inst-msg-content">
-                        {lines.map((line, i) =>
-                          line.trim() === '' ? (
-                            <div key={i} className="inst-msg-spacer" aria-hidden="true" />
-                          ) : (
-                            <p key={i} className="inst-msg-line">
-                              {renderInlineFormatted(line)}
-                            </p>
-                          ),
-                        )}
-                      </div>
+
+                      <div className="inst-msg-content">{renderMarkdownBlocks(msg.content)}</div>
 
                       {metrics.length > 0 ? (
                         <div className="inst-msg-metrics">
@@ -588,12 +799,22 @@ export function InstituteChatView({
                       ) : null}
 
                       {safeDrill || msg.meta?.task_code ? (
-                        <footer className="inst-msg-foot">
+                        <div className="inst-msg-links">
                           {msg.meta?.task_code ? (
-                            <span className="inst-code-tag">
+                            <button
+                              type="button"
+                              className="inst-msg-task-link"
+                              onClick={() => {
+                                if (typeof msg.meta?.task_id === 'string' && msg.meta.task_id) {
+                                  onOpenTask(msg.meta.task_id);
+                                } else {
+                                  onNavigateSection('tasks');
+                                }
+                              }}
+                            >
                               <ShellIcon name="listChecks" className="inst-icon-xs" />
                               <span>{msg.meta.task_code}</span>
-                            </span>
+                            </button>
                           ) : null}
                           {safeDrill ? (
                             <a className="inst-msg-drill-link" href={safeDrill}>
@@ -601,8 +822,61 @@ export function InstituteChatView({
                               <ShellIcon name="externalLink" className="inst-icon-xs" />
                             </a>
                           ) : null}
-                        </footer>
+                        </div>
                       ) : null}
+
+                      {/* Minimalist assistant message action bar: Copy / ThumbsUp / ThumbsDown / To Task */}
+                      <div className="inst-msg-actions" role="toolbar" aria-label="消息操作">
+                        <button
+                          type="button"
+                          className={`inst-msg-action-btn${isCopied ? ' is-success' : ''}`}
+                          aria-label="复制消息内容"
+                          data-tooltip={isCopied ? '已复制' : '复制'}
+                          onClick={() => void handleCopyMessage(msg)}
+                        >
+                          <ShellIcon name={isCopied ? 'check' : 'copy'} className="inst-icon-xs" />
+                          <span>{isCopied ? '已复制' : '复制'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className={`inst-msg-action-btn${msg.feedback === 'up' ? ' is-active' : ''}`}
+                          aria-label="赞同此回答"
+                          aria-pressed={msg.feedback === 'up'}
+                          data-tooltip="有帮助"
+                          disabled={feedbackBusyId === msg.id}
+                          onClick={() => void handleFeedback(msg, 'up')}
+                        >
+                          <ShellIcon name="thumbUp" className="inst-icon-xs" />
+                        </button>
+
+                        <button
+                          type="button"
+                          className={`inst-msg-action-btn${msg.feedback === 'down' ? ' is-danger' : ''}`}
+                          aria-label="标记回答需改进"
+                          aria-pressed={msg.feedback === 'down'}
+                          data-tooltip="待改进"
+                          disabled={feedbackBusyId === msg.id}
+                          onClick={() => void handleFeedback(msg, 'down')}
+                        >
+                          <ShellIcon name="thumbDown" className="inst-icon-xs" />
+                        </button>
+
+                        <button
+                          type="button"
+                          className="inst-msg-action-btn"
+                          aria-label="转为研究工单"
+                          data-tooltip="将本条分析转为可追踪工单"
+                          disabled={convertingMsgId === msg.id}
+                          onClick={() => void handleConvertToTask(msg)}
+                        >
+                          <ShellIcon
+                            name={convertingMsgId === msg.id ? 'spinner' : 'listChecks'}
+                            className={`inst-icon-xs${convertingMsgId === msg.id ? ' is-spin' : ''}`}
+                          />
+                          <span>转为工单</span>
+                        </button>
+                      </div>
                     </div>
                   </article>
                 );
@@ -612,33 +886,60 @@ export function InstituteChatView({
           )}
         </div>
 
+        {/* Modern unified rounded bottom composer box (Paperclip screenshot 1) */}
         <footer className="inst-chat-composer">
-          <div className="inst-prompt-chips" aria-label="常用投研快捷指令">
-            {quickPrompts.map((prompt, idx) => (
-              <button
-                key={idx}
-                type="button"
-                className="inst-prompt-chip"
-                data-tooltip={prompt}
-                onClick={() => {
-                  setDraft(prompt);
-                  textareaRef.current?.focus();
-                }}
-              >
-                <ShellIcon name="spark" className="inst-icon-xs" />
-                <span className="inst-prompt-chip-text">{prompt}</span>
-              </button>
-            ))}
-          </div>
-
           <div className="inst-composer-box">
+            {composerMenuOpen ? (
+              <div className="inst-composer-popover" role="region" aria-label="快捷附加与指令">
+                <div className="inst-composer-popover-row">
+                  <label className="inst-check-option">
+                    <input
+                      type="checkbox"
+                      checked={createTaskChecked}
+                      onChange={(e) => setCreateTaskChecked(e.target.checked)}
+                      disabled={sending}
+                    />
+                    <span className="inst-check-box" aria-hidden="true" />
+                    <span>同时建工单</span>
+                  </label>
+                  <input
+                    type="text"
+                    className="inst-symbol-mini-input"
+                    placeholder="关联标的 (如 510300.SH)"
+                    aria-label="关联证券代码"
+                    value={symbolInput}
+                    onChange={(e) => setSymbolInput(e.target.value)}
+                    disabled={sending}
+                  />
+                </div>
+                <div className="inst-composer-prompts">
+                  {quickPrompts.map((prompt, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      className="inst-prompt-chip"
+                      data-tooltip={prompt}
+                      onClick={() => {
+                        setDraft(prompt);
+                        setComposerMenuOpen(false);
+                        textareaRef.current?.focus();
+                      }}
+                    >
+                      <ShellIcon name="spark" className="inst-icon-xs" />
+                      <span className="inst-prompt-chip-text">{prompt}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             <textarea
               ref={textareaRef}
               className="inst-composer-textarea"
               rows={2}
               placeholder={
                 activeAgent
-                  ? `向 ${activeAgent.name} 提问或派发研究指令…（Enter 发送，Shift+Enter 换行）`
+                  ? `向 ${activeAgent.name} 发送投研指令…（Enter 发送，Shift+Enter 换行）`
                   : '选择研究员后输入消息…'
               }
               value={draft}
@@ -652,172 +953,357 @@ export function InstituteChatView({
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={handleKeyDown}
             />
+
             <div className="inst-composer-toolbar">
               <div className="inst-composer-options">
-                <label className="inst-check-option">
-                  <input
-                    type="checkbox"
-                    checked={createTaskChecked}
-                    onChange={(e) => setCreateTaskChecked(e.target.checked)}
-                    disabled={sending}
-                  />
-                  <span className="inst-check-box" aria-hidden="true" />
-                  <span>同时建工单</span>
-                </label>
-                <input
-                  type="text"
-                  className="inst-symbol-mini-input"
-                  placeholder="关联标的 (如 600519.SH)"
-                  aria-label="关联证券代码"
-                  value={symbolInput}
-                  onChange={(e) => setSymbolInput(e.target.value)}
-                  disabled={sending}
-                />
+                <button
+                  type="button"
+                  className={`inst-cmd-plus-btn${composerMenuOpen ? ' is-open' : ''}`}
+                  aria-label="附加标的、同步建工单或快捷指令"
+                  aria-expanded={composerMenuOpen}
+                  data-tooltip="附加选项与快捷投研指令"
+                  onClick={() => setComposerMenuOpen((prev) => !prev)}
+                >
+                  <ShellIcon name="plus" className="inst-icon-sm" />
+                </button>
+
+                {createTaskChecked ? (
+                  <button
+                    type="button"
+                    className="inst-cmd-chip is-accent"
+                    onClick={() => setCreateTaskChecked(false)}
+                  >
+                    <ShellIcon name="listChecks" className="inst-icon-xs" />
+                    <span>同时建工单</span>
+                    <ShellIcon name="close" className="inst-icon-xs" />
+                  </button>
+                ) : null}
+
+                {symbolInput.trim() ? (
+                  <button
+                    type="button"
+                    className="inst-cmd-chip"
+                    onClick={() => setSymbolInput('')}
+                  >
+                    <span>{symbolInput.trim()}</span>
+                    <ShellIcon name="close" className="inst-icon-xs" />
+                  </button>
+                ) : null}
               </div>
 
-              <Button
-                variant="primary"
-                size="sm"
-                className="inst-send-btn"
-                pending={sending}
+              <button
+                type="button"
+                className="inst-circle-send-btn"
+                aria-label={sending ? '正在发送消息' : '发送消息'}
+                data-tooltip="发送 (Enter)"
                 disabled={!activeAgent || !draft.trim() || sending}
                 onClick={() => void handleSend()}
               >
-                <ShellIcon name="send" className="inst-icon-sm" />
-                <span>{sending ? '发送中…' : '发送'}</span>
-              </Button>
+                <ShellIcon
+                  name={sending ? 'spinner' : 'arrowUp'}
+                  className={`inst-icon-sm${sending ? ' is-spin' : ''}`}
+                />
+              </button>
             </div>
           </div>
         </footer>
       </section>
 
-      {/* Column 4 (of 4): Right Properties / Tasks Drawer */}
-      {tasksDrawerOpen ? (
-        <aside className="inst-chat-tasks" aria-label="关联任务抽屉">
+      {/* Column 4: Properties Drawer (Tasks | Details) */}
+      {propsOpen ? (
+        <aside className="inst-chat-tasks" aria-label="右侧属性面板">
           <header className="inst-drawer-head">
-            <div className="inst-drawer-title-group">
-              <h3 className="inst-drawer-title">Tasks</h3>
-              <span className="inst-count-inline">{drawerTasks.length}</span>
-            </div>
-            <div className="inst-drawer-actions">
-              <button
-                type="button"
-                className="inst-icon-btn"
-                aria-label="新建关联工单"
-                data-tooltip="新建关联工单"
-                onClick={() => onOpenCreateTask(activeAgentId || undefined)}
-              >
-                <ShellIcon name="plus" className="inst-icon-sm" />
-              </button>
-              <button
-                type="button"
-                className="inst-icon-btn"
-                aria-label="关闭任务抽屉"
-                data-tooltip="收起任务抽屉"
-                onClick={() => setTasksDrawerOpen(false)}
-              >
-                <ShellIcon name="close" className="inst-icon-sm" />
-              </button>
-            </div>
+            <h3 className="inst-drawer-title">Properties</h3>
+            <button
+              type="button"
+              className="inst-icon-btn"
+              aria-label="关闭 Properties 面板"
+              data-tooltip="收起属性面板"
+              onClick={() => setPropsOpen(false)}
+            >
+              <ShellIcon name="close" className="inst-icon-sm" />
+            </button>
           </header>
 
-          <div className="inst-drawer-controls">
-            <div className="inst-search-slot">
-              <ShellIcon name="search" className="inst-search-icon" />
-              <input
-                type="search"
-                className="inst-search-input"
-                placeholder="筛选工单…"
-                aria-label="筛选工单"
-                value={taskSearch}
-                onChange={(e) => setTaskSearch(e.target.value)}
-              />
-            </div>
-
-            <div className="inst-pure-switch" role="group" aria-label="任务范围筛选">
-              <button
-                type="button"
-                aria-pressed={taskScope === 'agent'}
-                onClick={() => setTaskScope('agent')}
-              >
-                本研究员
-              </button>
-              <button
-                type="button"
-                aria-pressed={taskScope === 'all'}
-                onClick={() => setTaskScope('all')}
-              >
-                全研究所
-              </button>
-            </div>
+          <div className="inst-drawer-tabs" role="tablist" aria-label="属性页签">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={propsTab === 'tasks'}
+              className={`inst-drawer-tab${propsTab === 'tasks' ? ' is-active' : ''}`}
+              onClick={() => setPropsTab('tasks')}
+            >
+              <span>Tasks</span>
+              <span className="inst-count-inline">{drawerTasks.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={propsTab === 'details'}
+              className={`inst-drawer-tab${propsTab === 'details' ? ' is-active' : ''}`}
+              onClick={() => setPropsTab('details')}
+            >
+              <span>Details</span>
+            </button>
           </div>
 
-          <div className="inst-drawer-scroll">
-            {drawerTasks.length === 0 ? (
-              <div className="inst-drawer-empty">
-                <p>当前筛选下暂无工单</p>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => onOpenCreateTask(activeAgentId || undefined)}
-                >
-                  <ShellIcon name="plus" className="inst-icon-xs" />
-                  <span>新建工单</span>
-                </Button>
+          {propsTab === 'tasks' ? (
+            <>
+              <div className="inst-drawer-controls">
+                <div className="inst-drawer-search-row">
+                  <div className="inst-search-slot">
+                    <ShellIcon name="search" className="inst-search-icon" />
+                    <input
+                      type="search"
+                      className="inst-search-input"
+                      placeholder="搜索工单…"
+                      aria-label="搜索工单"
+                      value={taskSearch}
+                      onChange={(e) => setTaskSearch(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="inst-icon-btn"
+                    aria-label="新建关联工单"
+                    data-tooltip="新建工单"
+                    onClick={() => onOpenCreateTask(activeAgentId || undefined)}
+                  >
+                    <ShellIcon name="plus" className="inst-icon-sm" />
+                  </button>
+                </div>
+
+                <div className="inst-drawer-filter-row">
+                  <TightSelect
+                    label="按状态筛选"
+                    value={taskStatusFilter}
+                    options={STATUS_FILTER_OPTIONS}
+                    onChange={setTaskStatusFilter}
+                  />
+                  <button
+                    type="button"
+                    className="inst-drawer-sort-btn"
+                    data-tooltip={taskSort === 'recent' ? '按最近更新排序' : '按优先级排序'}
+                    onClick={() =>
+                      setTaskSort((prev) => (prev === 'recent' ? 'priority' : 'recent'))
+                    }
+                  >
+                    <ShellIcon name="arrowUpDown" className="inst-icon-xs" />
+                    <span>{taskSort === 'recent' ? '最新' : '优先级'}</span>
+                  </button>
+                </div>
+
+                <div className="inst-pure-switch" role="group" aria-label="任务范围筛选">
+                  <button
+                    type="button"
+                    aria-pressed={taskScope === 'agent'}
+                    onClick={() => setTaskScope('agent')}
+                  >
+                    本研究员
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={taskScope === 'all'}
+                    onClick={() => setTaskScope('all')}
+                  >
+                    全研究所
+                  </button>
+                </div>
               </div>
-            ) : (
-              <ul className="inst-drawer-task-list">
-                {drawerTasks.map((task) => {
-                  const st = taskStatusMeta(task.status);
-                  const safeDrill = sanitizeHref(task.drill_href);
-                  const isUpdating = updatingTaskId === task.id;
-                  return (
-                    <li key={task.id} className="inst-drawer-task-item">
+
+              <div className="inst-drawer-scroll">
+                {drawerTasks.length === 0 ? (
+                  <div className="inst-drawer-empty">
+                    <p>当前筛选下暂无工单</p>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => onOpenCreateTask(activeAgentId || undefined)}
+                    >
+                      <ShellIcon name="plus" className="inst-icon-xs" />
+                      <span>新建工单</span>
+                    </Button>
+                  </div>
+                ) : (
+                  <ul className="inst-drawer-task-list">
+                    {drawerTasks.map((task) => {
+                      const st = taskStatusMeta(task.status);
+                      const isUpdating = updatingTaskId === task.id;
+                      return (
+                        <li key={task.id} className="inst-drawer-task-item">
+                          <button
+                            type="button"
+                            className={`inst-task-cycle-btn is-${st.tone}`}
+                            disabled={isUpdating || busy}
+                            aria-label={`切换状态（当前：${st.label}）`}
+                            data-tooltip={`当前：${st.label}，点击流转状态`}
+                            onClick={() => void handleToggleTaskStatus(task)}
+                          >
+                            <ShellIcon
+                              name={isUpdating ? 'spinner' : st.icon}
+                              className={`inst-icon-sm${isUpdating ? ' is-spin' : ''}`}
+                            />
+                          </button>
+
+                          <button
+                            type="button"
+                            className="inst-drawer-task-main"
+                            onClick={() => onOpenTask(task.id)}
+                          >
+                            <span className="inst-drawer-task-title" data-tooltip={task.title}>
+                              {task.title}
+                            </span>
+                            <span className="inst-drawer-task-meta">
+                              <span className="inst-code-tag">{task.code}</span>
+                              {taskScope === 'all' ? (
+                                <span
+                                  className="inst-drawer-task-owner"
+                                  data-tooltip={task.agent_name}
+                                >
+                                  {task.agent_name}
+                                </span>
+                              ) : null}
+                              <span className="inst-meta-time">
+                                {formatShortDate(task.updated_at)}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="inst-drawer-scroll">
+              {activeAgent ? (
+                <div className="inst-details-pane">
+                  <section className="inst-details-group">
+                    <div className="inst-details-head">
+                      <span className="inst-section-eyebrow">模型与预算</span>
                       <button
                         type="button"
-                        className={`inst-task-cycle-btn is-${st.tone}`}
-                        disabled={isUpdating || busy}
-                        aria-label={`切换状态（当前：${st.label}）`}
-                        data-tooltip={`当前：${st.label}，点击流转状态`}
-                        onClick={() => void handleToggleTaskStatus(task)}
+                        className="inst-inline-link"
+                        onClick={() => onOpenAgentConfig(activeAgent.id)}
                       >
-                        <ShellIcon
-                          name={isUpdating ? 'spinner' : st.icon}
-                          className={`inst-icon-sm${isUpdating ? ' is-spin' : ''}`}
-                        />
+                        <span>配置</span>
+                        <ShellIcon name="chevronRight" className="inst-icon-xs" />
                       </button>
-
-                      <div className="inst-drawer-task-body">
-                        <div className="inst-drawer-task-title" data-tooltip={task.title}>
-                          {task.title}
-                        </div>
-                        <div className="inst-drawer-task-meta">
-                          <span className="inst-code-tag">{task.code}</span>
-                          {taskScope === 'all' ? (
-                            <span className="inst-drawer-task-owner" data-tooltip={task.agent_name}>
-                              {task.agent_name}
-                            </span>
-                          ) : null}
-                          <span className="inst-meta-time">{formatShortDate(task.updated_at)}</span>
-                        </div>
+                    </div>
+                    <dl className="inst-details-kv">
+                      <div className="inst-details-kv-row">
+                        <dt>岗位</dt>
+                        <dd data-tooltip={activeAgent.role_title}>{activeAgent.role_title}</dd>
                       </div>
+                      <div className="inst-details-kv-row">
+                        <dt>部门</dt>
+                        <dd>{activeAgent.division}</dd>
+                      </div>
+                      <div className="inst-details-kv-row">
+                        <dt>模型</dt>
+                        <dd className="inst-mono-val" data-tooltip={activeModelLabel}>
+                          {activeModelLabel}
+                        </dd>
+                      </div>
+                      <div className="inst-details-kv-row">
+                        <dt>本月预算</dt>
+                        <dd className="inst-num-val">
+                          {formatCnyAmount(agentSpend)} / {formatCnyAmount(agentBudget)}
+                        </dd>
+                      </div>
+                    </dl>
+                    <div className="inst-budget-track" aria-label={`预算已使用 ${agentBudgetPct}%`}>
+                      <span
+                        className="inst-budget-fill"
+                        style={{ width: `${agentBudgetPct}%` }}
+                      />
+                    </div>
+                  </section>
 
-                      {safeDrill ? (
-                        <a
-                          className="inst-drill-icon-link"
-                          href={safeDrill}
-                          aria-label={`穿透查看 ${task.title}`}
-                          data-tooltip="打开关联页面"
-                        >
-                          <ShellIcon name="externalLink" className="inst-icon-xs" />
-                        </a>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
+                  <section className="inst-details-group">
+                    <div className="inst-details-head">
+                      <span className="inst-section-eyebrow">
+                        绑定技能 ({agentSkills.length})
+                      </span>
+                      <button
+                        type="button"
+                        className="inst-inline-link"
+                        onClick={() => onNavigateSection('skills')}
+                      >
+                        <span>技能池</span>
+                        <ShellIcon name="chevronRight" className="inst-icon-xs" />
+                      </button>
+                    </div>
+                    {agentSkills.length === 0 ? (
+                      <p className="inst-details-empty">暂未绑定专属技能</p>
+                    ) : (
+                      <div className="inst-details-skill-tags">
+                        {agentSkills.map((sk) => (
+                          <span
+                            key={sk.id}
+                            className="inst-details-skill-tag"
+                            data-tooltip={`${sk.name} (${sk.version}) · ${sk.description}`}
+                          >
+                            {sk.name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="inst-details-group">
+                    <div className="inst-details-head">
+                      <span className="inst-section-eyebrow">最近 5 次运行</span>
+                    </div>
+                    {agentRecentRuns.length === 0 ? (
+                      <p className="inst-details-empty">暂无最近运行记录</p>
+                    ) : (
+                      <ul className="inst-details-runs">
+                        {agentRecentRuns.map((run) => {
+                          const st = taskStatusMeta(run.status);
+                          const eng = formatEngineModeLabel(run.engine_mode, run.model_label);
+                          return (
+                            <li key={run.id} className="inst-details-run-row">
+                              <button
+                                type="button"
+                                className="inst-details-run-btn"
+                                onClick={() => {
+                                  if (run.task_id) {
+                                    onOpenTask(run.task_id);
+                                  } else {
+                                    onOpenAgentConfig(activeAgent.id);
+                                  }
+                                }}
+                              >
+                                <span className={`inst-task-status-icon is-${st.tone}`} aria-hidden="true">
+                                  <ShellIcon name={st.icon} className="inst-icon-xs" />
+                                </span>
+                                <span className="inst-details-run-copy">
+                                  <span className="inst-details-run-title" data-tooltip={run.summary}>
+                                    {run.summary || run.trigger}
+                                  </span>
+                                  <span className="inst-details-run-meta">
+                                    <span>{eng || run.trigger}</span>
+                                    <span>{formatDurationMs(run.duration_ms)}</span>
+                                    <span>{formatRelativeTime(run.finished_at || run.started_at)}</span>
+                                  </span>
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </section>
+                </div>
+              ) : (
+                <div className="inst-drawer-empty">
+                  <p>请先选择一位研究员</p>
+                </div>
+              )}
+            </div>
+          )}
         </aside>
       ) : null}
     </div>

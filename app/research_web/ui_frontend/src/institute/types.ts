@@ -1,22 +1,30 @@
 export type InstituteSection =
   | 'dashboard'
   | 'decisions'
+  | 'status'
   | 'chat'
   | 'tasks'
+  | 'projects'
   | 'routines'
   | 'artifacts'
+  | 'cases'
+  | 'goals'
   | 'agents'
   | 'skills'
   | 'connectors'
   | 'audit';
 
 export type InstituteOpsSection =
+  | 'status'
   | 'tasks'
+  | 'projects'
+  | 'routines'
+  | 'artifacts'
+  | 'cases'
+  | 'goals'
   | 'decisions'
   | 'skills'
   | 'connectors'
-  | 'routines'
-  | 'artifacts'
   | 'audit';
 
 export type InstituteAgentStatus = 'active' | 'paused' | 'error' | 'idle';
@@ -25,6 +33,9 @@ export type InstituteTaskPriority = 'high' | 'medium' | 'low';
 export type InstituteDecisionStatus = 'pending' | 'approved' | 'revised' | 'rejected';
 export type InstituteDecisionAction = 'approve' | 'revise' | 'reject';
 export type InstituteSkillScope = 'shared' | 'agent_specific';
+export type InstituteProjectStatus = 'active' | 'paused' | 'completed';
+export type InstituteGoalStatus = 'on_track' | 'at_risk' | 'achieved' | 'paused';
+export type InstituteCaseVerdict = 'validated' | 'rejected' | 'observing';
 
 export interface InstituteAgent {
   id: string;
@@ -43,6 +54,10 @@ export interface InstituteAgent {
   last_run_at: string | null;
   recent_task_code: string | null;
   active_task_count: number;
+  system_prompt?: string;
+  model_id?: string;
+  budget_limit_cny?: number;
+  spend_cny?: number;
 }
 
 export interface InstituteTask {
@@ -56,8 +71,129 @@ export interface InstituteTask {
   agent_name: string;
   symbol: string | null;
   drill_href: string | null;
+  project_id?: string | null;
+  goal_id?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface InstituteRun {
+  id: string;
+  agent_id: string;
+  agent_name: string;
+  task_id?: string | null;
+  task_code?: string | null;
+  trigger: string;
+  status: string;
+  engine_mode: string;
+  model_label: string;
+  duration_ms: number;
+  tokens_est: number;
+  cost_cny: number;
+  summary: string;
+  output_excerpt?: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface InstituteTaskComment {
+  id: string;
+  task_id: string;
+  author_type: 'user' | 'agent' | 'system' | string;
+  author_id: string;
+  author_name: string;
+  content: string;
+  run_id?: string | null;
+  created_at: string;
+}
+
+export interface InstituteTaskDetailPayload {
+  ok: boolean;
+  task: InstituteTask;
+  comments: InstituteTaskComment[];
+  runs: InstituteRun[];
+}
+
+export interface InstituteProject {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  status: InstituteProjectStatus | string;
+  lead_agent_id: string | null;
+  lead_agent_name: string;
+  goal_id?: string | null;
+  progress_pct: number;
+  target_date: string | null;
+  task_count: number;
+  done_task_count: number;
+  updated_at: string;
+}
+
+export interface InstituteGoal {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  parent_id: string | null;
+  status: InstituteGoalStatus | string;
+  owner_agent_id: string | null;
+  owner_agent_name: string;
+  progress_pct: number;
+  target_metric: string;
+  updated_at: string;
+}
+
+export interface InstituteCase {
+  id: string;
+  code: string;
+  title: string;
+  event_date: string;
+  symbol: string | null;
+  market_regime: string;
+  verdict: InstituteCaseVerdict | string;
+  summary: string;
+  lesson: string;
+  agent_id: string | null;
+  agent_name: string;
+  drill_href: string | null;
+  created_at: string;
+}
+
+export interface InstituteSmokeCheck {
+  id: string;
+  name: string;
+  status: string;
+  detail: string;
+  duration_ms: number;
+}
+
+export interface InstituteSmokeStatus {
+  status: 'idle' | 'passed' | 'degraded' | 'failed' | string;
+  passed_count: number;
+  total_count: number;
+  duration_ms: number;
+  ran_at: string | null;
+  checks: InstituteSmokeCheck[];
+}
+
+export interface InstituteSystemStatus {
+  live_execution_enabled: number;
+  llm_runtime_mode: string;
+  llm_model_label: string;
+  workdisk_ready: boolean;
+  workdisk_table_count: number;
+  paperclip_bridge_status: string;
+  agent_active_count: number;
+  runs_24h: number;
+  avg_run_ms: number;
+}
+
+export interface InstituteModelOption {
+  id: string;
+  label: string;
+  provider: string;
+  ready: boolean;
 }
 
 export interface InstituteMessageMetric {
@@ -74,6 +210,10 @@ export interface InstituteMessageMeta {
   task_code?: string | null;
   task_id?: string | null;
   source?: string | null;
+  engine_mode?: string | null;
+  model_label?: string | null;
+  duration_ms?: number | null;
+  fallback_reason?: string | null;
   [key: string]: unknown;
 }
 
@@ -83,6 +223,7 @@ export interface InstituteMessage {
   role: 'user' | 'assistant' | 'system' | string;
   content: string;
   created_at: string;
+  feedback?: 'up' | 'down' | '';
   meta?: InstituteMessageMeta | null;
 }
 
@@ -184,6 +325,7 @@ export interface InstituteRecentAgentRun {
   agent_id: string;
   agent_name: string;
   role_title: string;
+  task_id?: string | null;
   task_code: string;
   task_title: string;
   status: string;
@@ -239,6 +381,13 @@ export interface InstituteWorkspacePayload {
   routines: InstituteRoutine[];
   artifacts: InstituteArtifact[];
   audit_logs: InstituteAuditLog[];
+  projects: InstituteProject[];
+  goals: InstituteGoal[];
+  cases: InstituteCase[];
+  recent_runs: InstituteRun[];
+  smoke_status: InstituteSmokeStatus;
+  system_status: InstituteSystemStatus;
+  available_models: InstituteModelOption[];
 }
 
 export interface CreateAgentPayload {
@@ -249,6 +398,9 @@ export interface CreateAgentPayload {
   bio?: string;
   runtime?: string;
   avatar_tone?: string;
+  system_prompt?: string;
+  model_id?: string;
+  budget_limit_cny?: number;
   skill_ids?: string[];
   connector_ids?: string[];
 }
@@ -259,6 +411,10 @@ export interface UpdateAgentPayload {
   division?: string;
   parent_id?: string | null;
   bio?: string;
+  runtime?: string;
+  system_prompt?: string;
+  model_id?: string;
+  budget_limit_cny?: number;
   skill_ids?: string[];
   connector_ids?: string[];
 }
@@ -270,6 +426,8 @@ export interface CreateTaskPayload {
   priority?: 'high' | 'medium' | 'low';
   symbol?: string;
   drill_href?: string;
+  project_id?: string | null;
+  goal_id?: string | null;
 }
 
 export interface UpdateTaskPayload {
@@ -277,6 +435,67 @@ export interface UpdateTaskPayload {
   agent_id?: string;
   priority?: string;
   title?: string;
+  description?: string;
+  symbol?: string | null;
+  project_id?: string | null;
+  goal_id?: string | null;
+}
+
+export interface PostTaskCommentPayload {
+  content: string;
+  trigger_run?: boolean;
+}
+
+export interface RunTaskPayload {
+  instruction?: string;
+}
+
+export interface CreateProjectPayload {
+  name: string;
+  description?: string;
+  lead_agent_id?: string | null;
+  goal_id?: string | null;
+  target_date?: string | null;
+}
+
+export interface UpdateProjectPayload {
+  status?: InstituteProjectStatus | string;
+  progress_pct?: number;
+  name?: string;
+  description?: string;
+  lead_agent_id?: string | null;
+  goal_id?: string | null;
+  target_date?: string | null;
+}
+
+export interface CreateGoalPayload {
+  title: string;
+  description?: string;
+  parent_id?: string | null;
+  owner_agent_id?: string | null;
+  target_metric?: string;
+  progress_pct?: number;
+}
+
+export interface UpdateGoalPayload {
+  status?: InstituteGoalStatus | string;
+  progress_pct?: number;
+  title?: string;
+  description?: string;
+  target_metric?: string;
+  owner_agent_id?: string | null;
+}
+
+export interface CreateCasePayload {
+  title: string;
+  event_date: string;
+  symbol?: string;
+  market_regime?: string;
+  verdict?: InstituteCaseVerdict | string;
+  summary: string;
+  lesson?: string;
+  agent_id?: string | null;
+  drill_href?: string;
 }
 
 export interface SaveSkillPayload {
@@ -293,6 +512,15 @@ export interface SendMessagePayload {
   content: string;
   create_task?: boolean;
   symbol?: string;
+}
+
+export interface MessageFeedbackPayload {
+  feedback: 'up' | 'down' | 'clear';
+}
+
+export interface MessageToTaskPayload {
+  title?: string;
+  priority?: InstituteTaskPriority | string;
 }
 
 export interface ResolveDecisionPayload {
@@ -313,11 +541,27 @@ export interface SendMessageResponse {
   created_task?: InstituteTask | null;
 }
 
+export interface TaskDetailModalProps {
+  taskId: string | null;
+  open: boolean;
+  onClose: () => void;
+  agents: InstituteAgent[];
+  projects: InstituteProject[];
+  goals: InstituteGoal[];
+  onTaskMutated: () => Promise<void>;
+  onOpenChat: (agentId: string) => void;
+}
+
 export interface InstituteOrgViewProps {
   agents: InstituteAgent[];
   skills: InstituteSkill[];
   connectors: InstituteConnector[];
+  runs: InstituteRun[];
+  availableModels: InstituteModelOption[];
+  initialAgentId?: string | null;
+  onClearInitialAgent?: () => void;
   onOpenChat: (agentId: string) => void;
+  onOpenTask: (taskId: string) => void;
   onCreateAgent: (payload: CreateAgentPayload) => Promise<void>;
   onUpdateAgent: (agentId: string, payload: UpdateAgentPayload) => Promise<void>;
   busy?: boolean;
@@ -327,8 +571,10 @@ export interface InstituteOpsViewsProps {
   section: InstituteOpsSection;
   data: InstituteWorkspacePayload;
   onOpenChat: (agentId: string) => void;
+  onOpenTask: (taskId: string) => void;
   onCreateTask: (payload: CreateTaskPayload) => Promise<void>;
   onUpdateTask: (taskId: string, payload: UpdateTaskPayload) => Promise<void>;
+  onRunTask: (taskId: string) => Promise<void>;
   onResolveDecision: (
     decisionId: string,
     decision: InstituteDecisionAction,
@@ -336,5 +582,12 @@ export interface InstituteOpsViewsProps {
   ) => Promise<void>;
   onSaveSkill: (payload: SaveSkillPayload) => Promise<void>;
   onToggleRoutine: (routineId: string, enabled: boolean) => Promise<void>;
+  onCreateProject: (payload: CreateProjectPayload) => Promise<void>;
+  onUpdateProject: (projectId: string, payload: UpdateProjectPayload) => Promise<void>;
+  onCreateGoal: (payload: CreateGoalPayload) => Promise<void>;
+  onUpdateGoal: (goalId: string, payload: UpdateGoalPayload) => Promise<void>;
+  onCreateCase: (payload: CreateCasePayload) => Promise<void>;
+  onRunSmoke: () => Promise<void>;
+  smokeRunning?: boolean;
   busy?: boolean;
 }
