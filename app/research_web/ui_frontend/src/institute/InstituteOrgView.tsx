@@ -414,16 +414,21 @@ export function InstituteOrgView({
     const sh = stage.scrollHeight;
     if (cw <= 0 || ch <= 0 || sw <= 0 || sh <= 0) return;
 
-    const pad = 28;
-    const scaleX = (cw - pad * 2) / sw;
-    const scaleY = (ch - pad * 2) / sh;
-    const nextScale = clampZoom(Math.min(1, Math.max(0.45, Math.min(scaleX, scaleY))));
+    const padX = 16;
+    const padY = 16;
+    const scaleX = (cw - padX * 2) / sw;
+    const scaleY = (ch - padY * 2) / sh;
+    const nextScale = clampZoom(Math.min(1.05, Math.max(0.5, Math.min(scaleX, scaleY))));
     const nextX = Math.round((cw - sw * nextScale) / 2);
-    const nextY = Math.max(16, Math.round((ch - sh * nextScale) / 2));
+    const nextY = Math.max(12, Math.round((ch - sh * nextScale) / 2));
 
     setAnimateStage(smooth);
     setTransform({ x: nextX, y: nextY, scale: nextScale });
   }, []);
+
+  const inspectorOpen = Boolean(selectedAgent);
+  const prevInspectorOpenRef = useRef(inspectorOpen);
+  const lastCanvasSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
 
   useLayoutEffect(() => {
     if (viewMode !== 'tree' || forest.length === 0) return;
@@ -439,6 +444,40 @@ export function InstituteOrgView({
     const id = window.requestAnimationFrame(() => fitToView(false));
     return () => window.cancelAnimationFrame(id);
   }, [filter, viewMode, forest.length, fitToView]);
+
+  // Smoothly re-center & avoid clipping when the right inspector drawer opens or closes
+  useEffect(() => {
+    const wasOpen = prevInspectorOpenRef.current;
+    prevInspectorOpenRef.current = inspectorOpen;
+    if (wasOpen === inspectorOpen || viewMode !== 'tree' || forest.length === 0) return;
+    const id = window.requestAnimationFrame(() => fitToView(true));
+    return () => window.cancelAnimationFrame(id);
+  }, [inspectorOpen, viewMode, forest.length, fitToView]);
+
+  // Re-fit when canvas container size changes (viewport resize / sidebar toggle)
+  useEffect(() => {
+    if (viewMode !== 'tree' || forest.length === 0) return;
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    let rafId = 0;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const w = Math.round(entry.contentRect.width);
+      const h = Math.round(entry.contentRect.height);
+      const prev = lastCanvasSizeRef.current;
+      if (w <= 0 || h <= 0) return;
+      if (Math.abs(w - prev.w) < 8 && Math.abs(h - prev.h) < 8) return;
+      lastCanvasSizeRef.current = { w, h };
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => fitToView(prev.w > 0));
+    });
+    ro.observe(canvas);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [viewMode, forest.length, fitToView]);
 
   const applyZoomDelta = useCallback((delta: number) => {
     const canvas = canvasRef.current;
