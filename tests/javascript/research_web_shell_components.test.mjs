@@ -1923,7 +1923,7 @@ test('site Dock renders permitted business destinations without duplicating topb
       // The initial hash sync closes any open flyout. Focus only after the mount effect has run.
       await t.waitFor(() => assert.ok(env.hasWindowListener('hashchange')), { interval: 1, timeout: 1000 });
       const links = host.querySelectorAll('.rwb-dock-module-btn');
-      const expected = ['#/fingpt?view=ask', '#/overview', '#/market', '#/assets/search', '#/intel/discovery', '#/frameworks',
+      const expected = ['#/fingpt?view=ask', '#/institute', '#/overview', '#/market', '#/assets/search', '#/intel/discovery', '#/frameworks',
         '#/simulation/macro', '#/delivery', '#/topics', '#/skills',
         account && !account.primary ? '#/reports?view=local' : '#/reports'];
       assert.deepEqual(links.map(href).sort(), expected.sort(), context);

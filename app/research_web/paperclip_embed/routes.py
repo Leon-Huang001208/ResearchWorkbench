@@ -697,7 +697,7 @@ async def _proxy_http_request(request: Request, path: str) -> Response:
 @router.put("/paperclip-app")
 @router.patch("/paperclip-app")
 @router.delete("/paperclip-app")
-@router.options("/paperclip-app")
+@router.options("/paperclip-app", include_in_schema=False)
 @router.head("/paperclip-app")
 async def proxy_paperclip_root(request: Request) -> Response:
     """Proxy root `/paperclip-app` requests to Paperclip upstream."""
@@ -709,7 +709,7 @@ async def proxy_paperclip_root(request: Request) -> Response:
 @router.put("/paperclip-app/{path:path}")
 @router.patch("/paperclip-app/{path:path}")
 @router.delete("/paperclip-app/{path:path}")
-@router.options("/paperclip-app/{path:path}")
+@router.options("/paperclip-app/{path:path}", include_in_schema=False)
 @router.head("/paperclip-app/{path:path}")
 async def proxy_paperclip_subpath(request: Request, path: str) -> Response:
     """Proxy `/paperclip-app/{path}` HTTP requests to Paperclip upstream."""

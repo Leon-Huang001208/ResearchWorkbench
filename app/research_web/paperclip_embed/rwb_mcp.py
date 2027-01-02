@@ -65,8 +65,8 @@ MCP_CAPABILITIES: Final[dict[str, Any]] = {
     "tools": {"listChanged": False},
 }
 
-DEFAULT_MCP_TOKEN_PATH: Final[Path] = Path(
-    "/Users/leon/.research-workbench/paperclip/rwb-mcp-token"
+DEFAULT_MCP_TOKEN_PATH: Final[Path] = (
+    Path.home() / ".research-workbench" / "paperclip" / "rwb-mcp-token"
 )
 MCP_TOKEN_ENV: Final[str] = "RWB_PAPERCLIP_MCP_TOKEN"
 _LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})

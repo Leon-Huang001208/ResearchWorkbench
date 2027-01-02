@@ -4,10 +4,12 @@
 Responsibilities (strictly scoped to 127.0.0.1:8090 and ~/.research-workbench/paperclip*):
 1. Provision isolated read-only research workspace (~/.research-workbench/paperclip-workspace/)
    with CLAUDE.md, AGENTS.md, and optional project-level .mcp.json (0600).
-2. Upgrade all 15 RWB Institute agents to verified `claude_local` runtime pointing at the
-   isolated workspace, clear stale verification errors, and resume paused agents to `idle`.
-3. Idempotently create/update 6 RWB-exclusive investment research Skills in Paperclip and
-   bind them by role via POST /api/agents/{agentId}/skills/sync.
+2. Upgrade all 15 RWB Institute agents to verified `claude_local` / `antigravity_local` runtime
+   pointing at the isolated workspace, clear stale verification errors, and resume paused agents.
+3. Idempotently create/update all 171 RWB investment research Skills in Paperclip (6 core `rwb-*`
+   MCP/PIT Skills + 165 offline builtin RWB capability catalog Skills) and bind them by role
+   (`INSTITUTE_GROUP_TO_AGENTS`, preserving Paperclip builtin skills) via
+   POST /api/agents/{agentId}/skills/sync.
 4. Optionally register & install the native Paperclip `mcp_remote` connector pointing at
    RWB's local MCP endpoint (http://127.0.0.1:18088/api/research/paperclip/mcp) with Bearer
    secret ref when available.
@@ -16,15 +18,20 @@ Responsibilities (strictly scoped to 127.0.0.1:8090 and ~/.research-workbench/pa
 from __future__ import annotations
 
 import argparse
+import contextlib
+import http.client
 import json
 import logging
 import os
+import re
 import stat
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,7 +39,7 @@ from typing import Any
 DEFAULT_PAPERCLIP_URL = "http://127.0.0.1:8090"
 DEFAULT_WORKSPACE_DIR = Path.home() / ".research-workbench" / "paperclip-workspace"
 DEFAULT_MCP_URL = "http://127.0.0.1:18088/api/research/paperclip/mcp"
-DEFAULT_MCP_TOKEN_FILE = Path("/Users/leon/.research-workbench/paperclip/rwb-mcp-token")
+DEFAULT_MCP_TOKEN_FILE = Path.home() / ".research-workbench" / "paperclip" / "rwb-mcp-token"
 DEFAULT_COMPANY_PREFIX = "RWB"
 DEFAULT_ANTIGRAVITY_ADAPTER_TYPE = "antigravity_local"
 DEFAULT_ANTIGRAVITY_MODEL = "gemini-4-neon-high"
@@ -82,10 +89,7 @@ PRESERVED_ADAPTER_CONFIG_KEYS = (
     "instructionsEntryFile",
     "instructionsBundleMode",
 )
-DEFAULT_RWB_PYTHON = (
-    "/Users/leon/.research-workbench/test-envs/"
-    "08644973dd0d8504548771fdc7e999143233ed2e818ac1cb088c8a7e8b0341c4/bin/python"
-)
+DEFAULT_RWB_PYTHON = sys.executable
 DEFAULT_TOOL_CLI_PATH = str(Path(__file__).resolve().parent / "rwb_research_tool.py")
 
 FORBIDDEN_PORTS = frozenset({8088, 8443, 8097})
@@ -110,6 +114,26 @@ ALL_AGENT_NAMES: tuple[str, ...] = (
     "金融地产研究员",
 )
 
+INSTITUTE_GROUP_TO_AGENTS: dict[str, tuple[str, ...]] = {
+    "common": ALL_AGENT_NAMES,
+    "macro": ("投委会总编", "宏观经济首席"),
+    "geopolitics": ("投委会总编", "地缘政策首席"),
+    "strategy": ("投委会总编", "策略与资金流首席", "产业研究总监"),
+    "fixed_income": ("投委会总编", "固收与黄金大宗首席"),
+    "quant": ("投委会总编", "金工量化首席", "买方独立红队首席"),
+    "tech": ("产业研究总监", "大科技研究员"),
+    "manufacturing": ("产业研究总监", "制造新能源研究员"),
+    "consumer": ("产业研究总监", "大消费研究员"),
+    "healthcare": ("产业研究总监", "医药保健研究员"),
+    "energy_materials": ("产业研究总监", "能源基建研究员"),
+    "financials": ("产业研究总监", "金融地产研究员"),
+    "investors": ("投委会总编", "买方独立红队首席", "Skill 与工具进化官"),
+}
+DEFAULT_INSTITUTE_FALLBACK_AGENTS: tuple[str, ...] = ("投委会总编",)
+PAPERCLIP_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+SKILL_TAGLINE_MAX_LEN = 120
+SKILL_DIFF_MAX_WORKERS = 12
+
 STALE_ADAPTER_CONFIG_KEYS = frozenset({"model", "provider", "codexPermissionMode"})
 
 log = logging.getLogger("scripts.paperclip_rwb_wire")
@@ -128,9 +152,16 @@ class RwbSkillSpec:
     categories: tuple[str, ...]
     target_agents: tuple[str, ...]
     body_markdown: str
+    institute_group: str = "core"
+    source_kind: str = "rwb_core"
 
     def render_markdown(self) -> str:
-        safe_desc = self.description.replace('"', '\\"')
+        safe_desc = (
+            " ".join(self.description.splitlines())
+            .strip()
+            .replace("\\", "\\\\")
+            .replace('"', '\\"')
+        )
         return (
             "---\n"
             f"name: {self.name}\n"
@@ -162,8 +193,7 @@ RWB_SKILL_SPECS: tuple[RwbSkillSpec, ...] = (
    - `rwb_query_ohlcv` / `rwb_query_macro` / `rwb_query_national_etf_flow`：按严格 PIT 截止日查询真实行情、宏观利率与国家队宽基 ETF 资金流序列。
 2. **本机只读 CLI 备选**：
    ```bash
-   /Users/leon/.research-workbench/test-envs/08644973dd0d8504548771fdc7e999143233ed2e818ac1cb088c8a7e8b0341c4/bin/python \\
-     /Users/leon/Developer/rwb-vibe-batch2/scripts/rwb_research_tool.py call rwb_workdisk_catalog --args '{}'
+   python3 scripts/rwb_research_tool.py call rwb_workdisk_catalog --args '{}'
    ```
 
 ## 强制 PIT 与证据纪律
@@ -193,8 +223,7 @@ RWB_SKILL_SPECS: tuple[RwbSkillSpec, ...] = (
   `{"symbol": "510300.SH", "lookback_bars": 250}`
 - **只读 CLI**：
   ```bash
-  /Users/leon/.research-workbench/test-envs/08644973dd0d8504548771fdc7e999143233ed2e818ac1cb088c8a7e8b0341c4/bin/python \\
-    /Users/leon/Developer/rwb-vibe-batch2/scripts/rwb_research_tool.py call rwb_f5_kline_annotate \\
+  python3 scripts/rwb_research_tool.py call rwb_f5_kline_annotate \\
     --args '{"symbol": "510300.SH"}'
   ```
 
@@ -324,7 +353,7 @@ WORKSPACE_CLAUDE_MD = f"""# Research Workbench (RWB) 隔离只读投研工作区
 
 ## 1. 安全红线（必须严格遵守）
 - **只读投研模式**：`live_execution_enabled=0`。严禁执行任何实盘下单、账户交易、资金划转或外部写入操作。
-- **代码仓隔离**：严禁修改、删除或向主代码仓库（`/Users/leon/Developer/...`）或生产运行时目录写入任何文件。
+- **代码仓隔离**：严禁修改、删除或向主代码仓库或生产运行时目录写入任何文件。
 - **产物边界**：研究笔记、临时数据核对稿仅可放在本工作区或提交到 Paperclip Issue/Comment。
 
 ## 2. 真实数据获取规范（优先 MCP，备选只读 CLI）
@@ -446,6 +475,178 @@ class PaperclipClient:
 
     def put(self, path: str, payload: dict[str, Any]) -> Any:
         return self.request("PUT", path, payload)
+
+    def batch_get_skill_files(
+        self,
+        company_id: str,
+        skill_ids: list[str],
+        *,
+        file_path: str = "SKILL.md",
+        max_workers: int = SKILL_DIFF_MAX_WORKERS,
+    ) -> dict[str, str | None]:
+        """Fetch SKILL.md for many skills concurrently via keep-alive loopback connections."""
+        if not skill_ids:
+            return {}
+
+        parsed = urllib.parse.urlsplit(self.base_url)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        base_prefix = parsed.path.rstrip("/")
+        use_https = parsed.scheme == "https"
+        encoded_path = urllib.parse.quote(file_path, safe="")
+
+        tls = threading.local()
+        conns_lock = threading.Lock()
+        all_conns: list[http.client.HTTPConnection] = []
+
+        def _get_conn() -> http.client.HTTPConnection:
+            conn: http.client.HTTPConnection | None = getattr(tls, "conn", None)
+            if conn is None:
+                conn = (
+                    http.client.HTTPSConnection(host, port, timeout=self.timeout)
+                    if use_https
+                    else http.client.HTTPConnection(host, port, timeout=self.timeout)
+                )
+                tls.conn = conn
+                with conns_lock:
+                    all_conns.append(conn)
+            return conn
+
+        def _reset_conn() -> None:
+            conn: http.client.HTTPConnection | None = getattr(tls, "conn", None)
+            if conn is not None:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                tls.conn = None
+
+        def _fetch_one(skill_id: str) -> tuple[str, str | None]:
+            req_path = (
+                f"{base_prefix}/api/companies/{company_id}/skills/{skill_id}"
+                f"/files?path={encoded_path}"
+            )
+            for attempt in range(2):
+                try:
+                    conn = _get_conn()
+                    conn.request("GET", req_path, headers={"Accept": "application/json"})
+                    resp = conn.getresponse()
+                    raw = resp.read().decode("utf-8", errors="replace")
+                    if resp.status != 200:
+                        return skill_id, None
+                    detail = json.loads(raw) if raw.strip() else None
+                    if isinstance(detail, dict) and isinstance(detail.get("content"), str):
+                        return skill_id, detail["content"]
+                    return skill_id, None
+                except (http.client.HTTPException, OSError, TimeoutError, json.JSONDecodeError):
+                    _reset_conn()
+                    if attempt == 1:
+                        return skill_id, None
+            return skill_id, None
+
+        worker_count = max(1, min(max_workers, len(skill_ids)))
+        try:
+            with ThreadPoolExecutor(max_workers=worker_count) as executor:
+                return dict(executor.map(_fetch_one, skill_ids))
+        finally:
+            for conn in all_conns:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+
+def _build_catalog_tagline(display_name: str, group_label: str) -> str:
+    clean_name = " ".join(display_name.splitlines()).strip()
+    clean_group = " ".join(group_label.splitlines()).strip()
+    if clean_group and clean_group not in clean_name:
+        candidate = f"{clean_name} · {clean_group}"
+    else:
+        candidate = clean_name
+    return candidate[:SKILL_TAGLINE_MAX_LEN]
+
+
+def load_rwb_catalog_skill_specs() -> tuple[RwbSkillSpec, ...]:
+    """Load all builtin RWB capability-module Skills offline (no 18088 HTTP dependency)."""
+    repo_root = Path(__file__).resolve().parents[1]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+
+    try:
+        from app.research_web.capabilities.institute import resolve_institute_metadata
+        from app.research_web.capabilities.packages import frontmatter
+        from app.research_web.capabilities.seeds import seed_packages
+    except Exception as exc:
+        raise PaperclipWireError(f"Failed importing RWB offline capability catalog: {exc}") from exc
+
+    # Redirect stdout to stderr while building seed packages so incidental structlog
+    # output never corrupts `--json` stdout.
+    with contextlib.redirect_stdout(sys.stderr):
+        raw_packages = seed_packages()
+
+    specs: list[RwbSkillSpec] = []
+    seen_slugs: set[str] = set()
+    for cid, draft in raw_packages:
+        if not isinstance(draft, dict) or draft.get("kind") != "skill":
+            continue
+        slug = str(cid).strip()
+        if not PAPERCLIP_SLUG_RE.fullmatch(slug):
+            raise PaperclipWireError(f"Invalid Paperclip skill slug in RWB catalog: {slug!r}")
+        if slug in seen_slugs:
+            raise PaperclipWireError(f"Duplicate RWB catalog skill slug detected: {slug!r}")
+        seen_slugs.add(slug)
+
+        metadata = draft.get("metadata") if isinstance(draft.get("metadata"), dict) else {}
+        display_name = str(metadata.get("name") or slug).strip()
+        category = str(metadata.get("category") or "").strip()
+        raw_instructions = str(draft.get("instructions") or "").strip()
+        if not raw_instructions:
+            raise PaperclipWireError(f"RWB catalog skill {slug!r} has empty SKILL.md instructions")
+
+        fm_header, body = frontmatter(raw_instructions)
+        body_markdown = body.strip() if body.strip() else raw_instructions
+        raw_desc = (
+            str(metadata.get("description") or "").strip()
+            or str(fm_header.get("description") or "").strip()
+            or display_name
+        )
+        description = " ".join(raw_desc.splitlines()).strip()
+
+        institute_meta = resolve_institute_metadata(slug, kind="skill", category=category)
+        group = str(institute_meta.get("institute_group") or "common")
+        group_label = str(institute_meta.get("institute_group_label") or group)
+        target_agents = INSTITUTE_GROUP_TO_AGENTS.get(group, DEFAULT_INSTITUTE_FALLBACK_AGENTS)
+        tagline = _build_catalog_tagline(display_name, group_label)
+
+        specs.append(
+            RwbSkillSpec(
+                slug=slug,
+                name=slug,
+                tagline=tagline,
+                description=description,
+                categories=("rwb-catalog", f"group-{group}"),
+                target_agents=target_agents,
+                body_markdown=body_markdown,
+                institute_group=group,
+                source_kind="rwb_catalog",
+            )
+        )
+
+    if not specs:
+        raise PaperclipWireError("RWB offline capability catalog returned zero builtin Skills")
+    return tuple(specs)
+
+
+def build_all_rwb_skill_specs() -> tuple[RwbSkillSpec, ...]:
+    """Merge the 6 core `rwb-*` MCP/PIT Skills with all offline RWB capability-module Skills."""
+    catalog_specs = load_rwb_catalog_skill_specs()
+    core_slugs = {spec.slug for spec in RWB_SKILL_SPECS}
+    collisions = [spec.slug for spec in catalog_specs if spec.slug in core_slugs]
+    if collisions:
+        raise PaperclipWireError(
+            f"Slug collision between core RWB skills and catalog skills: {collisions}"
+        )
+    return (*RWB_SKILL_SPECS, *catalog_specs)
 
 
 def _write_text_idempotent(path: Path, content: str, *, mode: int | None = None) -> str:
@@ -907,7 +1108,11 @@ def _upgrade_and_resume_agents(
 def _ensure_skills(
     client: PaperclipClient,
     company_id: str,
+    skill_specs: tuple[RwbSkillSpec, ...] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    started_at = time.monotonic()
+    specs = skill_specs if skill_specs is not None else build_all_rwb_skill_specs()
+
     existing_raw = client.get(f"/api/companies/{company_id}/skills")
     if not isinstance(existing_raw, list):
         raise PaperclipWireError("GET /api/companies/:companyId/skills did not return a list")
@@ -917,12 +1122,21 @@ def _ensure_skills(
         if isinstance(item, dict) and isinstance(item.get("slug"), str)
     }
 
+    existing_ids_to_check = [
+        str(by_slug[spec.slug]["id"])
+        for spec in specs
+        if spec.slug in by_slug and by_slug[spec.slug].get("id")
+    ]
+    current_markdown_by_id = client.batch_get_skill_files(company_id, existing_ids_to_check)
+
     skills_by_slug: dict[str, dict[str, Any]] = {}
     created = 0
     updated = 0
-    reused = 0
+    unchanged = 0
+    group_counts: dict[str, int] = {}
 
-    for spec in RWB_SKILL_SPECS:
+    for spec in specs:
+        group_counts[spec.institute_group] = group_counts.get(spec.institute_group, 0) + 1
         desired_markdown = spec.render_markdown()
         existing = by_slug.get(spec.slug)
         if existing is None:
@@ -946,10 +1160,10 @@ def _ensure_skills(
             skills_by_slug[spec.slug] = created_skill
             created += 1
             log.info(
-                "created_skill slug=%s id=%s key=%s",
+                "created_skill slug=%s group=%s id=%s",
                 spec.slug,
+                spec.institute_group,
                 created_skill["id"],
-                created_skill.get("key"),
             )
             continue
 
@@ -957,20 +1171,29 @@ def _ensure_skills(
         meta_changed = (
             existing.get("description") != spec.description
             or existing.get("tagline") != spec.tagline
+            or existing.get("authorName") != "Research Workbench (RWB)"
             or sorted(existing.get("categories") or []) != sorted(spec.categories)
             or existing.get("sharingScope") != "company"
         )
-        file_changed = False
-        try:
-            file_detail = client.get(
-                f"/api/companies/{company_id}/skills/{skill_id}/files?path=SKILL.md"
-            )
-            current_md = file_detail.get("content") if isinstance(file_detail, dict) else None
-            file_changed = current_md != desired_markdown
-        except PaperclipWireError:
-            file_changed = True
+        current_md = current_markdown_by_id.get(skill_id)
+        file_changed = current_md != desired_markdown
 
-        if meta_changed:
+        if not meta_changed and not file_changed:
+            unchanged += 1
+            skills_by_slug[spec.slug] = existing
+            continue
+
+        # Update SKILL.md first because Paperclip's file update re-derives store metadata
+        # (tagline/categories/authorName) from frontmatter; apply metadata PATCH afterwards.
+        if file_changed:
+            client.patch(
+                f"/api/companies/{company_id}/skills/{skill_id}/files",
+                {
+                    "path": "SKILL.md",
+                    "content": desired_markdown,
+                },
+            )
+        if meta_changed or file_changed:
             existing = client.patch(
                 f"/api/companies/{company_id}/skills/{skill_id}",
                 {
@@ -981,27 +1204,40 @@ def _ensure_skills(
                     "sharingScope": "company",
                 },
             )
-        if file_changed:
-            client.patch(
-                f"/api/companies/{company_id}/skills/{skill_id}/files",
-                {
-                    "path": "SKILL.md",
-                    "content": desired_markdown,
-                },
-            )
-        if meta_changed or file_changed:
-            updated += 1
-            log.info("updated_skill slug=%s id=%s", spec.slug, skill_id)
-        else:
-            reused += 1
+        updated += 1
+        log.info(
+            "updated_skill slug=%s id=%s file_changed=%s meta_changed=%s",
+            spec.slug,
+            skill_id,
+            file_changed,
+            meta_changed,
+        )
         skills_by_slug[spec.slug] = existing
 
+    elapsed_sec = round(time.monotonic() - started_at, 3)
+    core_total = sum(1 for spec in specs if spec.source_kind == "rwb_core")
+    catalog_total = sum(1 for spec in specs if spec.source_kind == "rwb_catalog")
+    log.info(
+        "skills_ensured total=%d core=%d catalog=%d created=%d updated=%d unchanged=%d elapsed=%.3fs",
+        len(skills_by_slug),
+        core_total,
+        catalog_total,
+        created,
+        updated,
+        unchanged,
+        elapsed_sec,
+    )
     return skills_by_slug, {
         "total": len(skills_by_slug),
+        "core_total": core_total,
+        "catalog_total": catalog_total,
         "created": created,
         "updated": updated,
-        "reused": reused,
-        "slugs": [spec.slug for spec in RWB_SKILL_SPECS],
+        "unchanged": unchanged,
+        "reused": unchanged,
+        "elapsed_sec": elapsed_sec,
+        "group_counts": group_counts,
+        "slugs": [spec.slug for spec in specs],
     }
 
 
@@ -1009,16 +1245,22 @@ def _sync_agent_skills(
     client: PaperclipClient,
     company_id: str,
     skills_by_slug: dict[str, dict[str, Any]],
+    skill_specs: tuple[RwbSkillSpec, ...] | None = None,
 ) -> dict[str, Any]:
+    specs = skill_specs if skill_specs is not None else build_all_rwb_skill_specs()
     agents = _list_active_agents(client, company_id)
     by_name = {str(a.get("name")): a for a in agents if isinstance(a.get("name"), str)}
 
+    all_rwb_keys: set[str] = set()
     desired_by_agent_name: dict[str, list[str]] = {name: [] for name in by_name}
-    for spec in RWB_SKILL_SPECS:
+    core_count_by_agent: dict[str, int] = {name: 0 for name in by_name}
+    catalog_count_by_agent: dict[str, int] = {name: 0 for name in by_name}
+    for spec in specs:
         skill = skills_by_slug.get(spec.slug)
         if not skill or not skill.get("key"):
             raise PaperclipWireError(f"Missing skill key for slug={spec.slug}")
         skill_key = str(skill["key"])
+        all_rwb_keys.add(skill_key)
         for agent_name in spec.target_agents:
             if agent_name not in desired_by_agent_name:
                 raise PaperclipWireError(
@@ -1026,10 +1268,17 @@ def _sync_agent_skills(
                 )
             if skill_key not in desired_by_agent_name[agent_name]:
                 desired_by_agent_name[agent_name].append(skill_key)
+                if spec.source_kind == "rwb_core":
+                    core_count_by_agent[agent_name] += 1
+                else:
+                    catalog_count_by_agent[agent_name] += 1
 
     synced_agents = 0
     already_synced_agents = 0
-    per_agent_counts: dict[str, int] = {}
+    per_agent_rwb_counts: dict[str, int] = {}
+    per_agent_total_counts: dict[str, int] = {}
+    per_agent_builtin_counts: dict[str, int] = {}
+    per_agent_breakdown: dict[str, dict[str, int]] = {}
 
     for agent_name, rwb_keys in desired_by_agent_name.items():
         agent = by_name[agent_name]
@@ -1042,20 +1291,47 @@ def _sync_agent_skills(
             str(entry["key"]) if isinstance(entry, dict) else str(entry)
             for entry in (skill_sync.get("desiredSkills") or [])
         ]
-        missing = [key for key in rwb_keys if key not in current_desired]
-        if missing:
+        # Preserve Paperclip built-in skills (e.g. paperclip-* / para-memory-files)
+        # and any non-RWB skills already attached to the agent.
+        preserved_non_rwb = list(
+            dict.fromkeys(key for key in current_desired if key not in all_rwb_keys)
+        )
+        target_keys = list(dict.fromkeys([*preserved_non_rwb, *rwb_keys]))
+
+        current_unique = set(current_desired)
+        needs_sync = current_unique != set(target_keys) or len(current_desired) != len(target_keys)
+        if needs_sync:
             client.post(
                 f"/api/agents/{agent_id}/skills/sync",
                 {
-                    "mode": "add",
-                    "desiredSkills": rwb_keys,
+                    "mode": "replace",
+                    "desiredSkills": target_keys,
                 },
             )
             synced_agents += 1
-            log.info("synced_agent_skills name=%s added=%d", agent_name, len(missing))
+            added_count = len(set(target_keys) - current_unique)
+            removed_count = len(current_unique - set(target_keys))
+            log.info(
+                "synced_agent_skills name=%s total=%d added=%d removed=%d preserved_builtin=%d",
+                agent_name,
+                len(target_keys),
+                added_count,
+                removed_count,
+                len(preserved_non_rwb),
+            )
         else:
             already_synced_agents += 1
-        per_agent_counts[agent_name] = len(rwb_keys)
+
+        per_agent_rwb_counts[agent_name] = len(rwb_keys)
+        per_agent_builtin_counts[agent_name] = len(preserved_non_rwb)
+        per_agent_total_counts[agent_name] = len(target_keys)
+        per_agent_breakdown[agent_name] = {
+            "total": len(target_keys),
+            "rwb_total": len(rwb_keys),
+            "rwb_core": core_count_by_agent[agent_name],
+            "rwb_catalog": catalog_count_by_agent[agent_name],
+            "paperclip_builtin": len(preserved_non_rwb),
+        }
 
     # Read back company skills to report authoritative attachedAgentCount from Paperclip.
     refreshed_skills = client.get(f"/api/companies/{company_id}/skills")
@@ -1069,7 +1345,10 @@ def _sync_agent_skills(
         "agents_synced": synced_agents,
         "agents_already_synced": already_synced_agents,
         "attached_agent_counts": attached_counts,
-        "per_agent_rwb_skill_counts": per_agent_counts,
+        "per_agent_rwb_skill_counts": per_agent_rwb_counts,
+        "per_agent_builtin_skill_counts": per_agent_builtin_counts,
+        "per_agent_total_skill_counts": per_agent_total_counts,
+        "per_agent_breakdown": per_agent_breakdown,
     }
 
 
@@ -1372,8 +1651,18 @@ def wire_rwb_to_paperclip(
         target_model=model,
         target_agent_names=agent_names,
     )
-    skills_by_slug, skills_result = _ensure_skills(client, resolved_company_id)
-    skill_sync_result = _sync_agent_skills(client, resolved_company_id, skills_by_slug)
+    all_skill_specs = build_all_rwb_skill_specs()
+    skills_by_slug, skills_result = _ensure_skills(
+        client,
+        resolved_company_id,
+        skill_specs=all_skill_specs,
+    )
+    skill_sync_result = _sync_agent_skills(
+        client,
+        resolved_company_id,
+        skills_by_slug,
+        skill_specs=all_skill_specs,
+    )
 
     if skip_mcp_connector:
         connector_result: dict[str, Any] = {"status": "skipped_by_flag"}

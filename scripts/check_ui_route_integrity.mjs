@@ -16,6 +16,7 @@ const KNOWN_PAGES = new Set([
   'overview',
   'today',
   'fingpt',
+  'institute',
   'qa',
   'specialist',
   'claw',
@@ -141,6 +142,7 @@ function expectedGuideIdForHref(href) {
   const view = (params.get('view') || '').toLowerCase();
   const kind = (params.get('kind') || '').toLowerCase();
   if (p === 'overview' || p === 'today') return 'overview';
+  if (p === 'institute') return 'institute';
   if (p === 'fingpt' && view === 'projects') return 'fingpt-projects';
   if (p === 'fingpt' && view === 'ask') return 'fingpt-terminal';
   if (p === 'history' && params.get('mode') === 'fingpt') return 'fingpt-history';

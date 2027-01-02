@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -8,8 +9,8 @@ const execFileAsync = promisify(execFile);
 
 export const ADAPTER_TYPE = "antigravity_local";
 export const ADAPTER_LABEL = "Antigravity (agy)";
-export const DEFAULT_COMMAND = "/Users/leon/.local/bin/agy";
-export const DEFAULT_CWD = "/Users/leon/.research-workbench/paperclip-workspace";
+export const DEFAULT_COMMAND = path.join(os.homedir(), ".local", "bin", "agy");
+export const DEFAULT_CWD = path.join(os.homedir(), ".research-workbench", "paperclip-workspace");
 export const DEFAULT_MODEL = "gemini-4-neon-high";
 export const DEFAULT_EFFORT = "high";
 export const DEFAULT_MODE = "auto";

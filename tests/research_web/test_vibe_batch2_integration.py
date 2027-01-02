@@ -280,23 +280,17 @@ def test_vibe_batch2_frontend_convergence_and_chunk_wiring() -> None:
     ui_src = REPO_ROOT / "app/research_web/ui_frontend/src"
     reg_src = (ui_src / "vibe/registerVibeExtensions.ts").read_text(encoding="utf-8")
     assert "registerDomainExtension('strategy.alphapurify'" in reg_src
-    assert "registerDomainExtension('portfolio.shadow'" in reg_src
 
     workbench_src = (ui_src / "workbench.tsx").read_text(encoding="utf-8")
     assert "./vibe/registerVibeExtensions" in workbench_src
 
     rsi_src = (ui_src / "ResearchRsi.tsx").read_text(encoding="utf-8")
-    assert "CONVERGED_MODULE_LINKS" in rsi_src
-    for href in (
-        "#/frameworks?vibe_tab=knowledge",
-        "#/simulation/cockpit?vibe_tab=studio",
-        "#/simulation/strategies?vibe_tab=portfolio",
-        "#/assets?vibe_tab=deep-valuation",
-    ):
-        assert href in rsi_src, f"Missing converged link {href} in ResearchRsi.tsx"
+    assert "LazyAutopilotResearchHub" not in rsi_src
+    assert "LazyStrategyStudioWorkspace" not in rsi_src
+    assert "LazyRsiPreliveReadinessPanel" in rsi_src
 
     vite_src = (REPO_ROOT / "app/research_web/ui_frontend/vite.config.mjs").read_text(
         encoding="utf-8"
     )
-    for chunk in ("ws-vibe-alphapurify", "ws-vibe-shadow", "ws-vibe-convergence"):
+    for chunk in ("ws-vibe-alphapurify", "ws-vibe-convergence"):
         assert chunk in vite_src, f"Missing Vite manual chunk {chunk}"

@@ -21922,7 +21922,7 @@ Functions:
 - `_check_ws_same_origin`
   - Verify same-origin constraints for WebSocket upgrade requests.
 - `rewrite_csp_header`
-  - Ensure proxied CSP allows same-origin iframe embedding (`frame-ancestors 'self'`).
+  - Ensure proxied CSP allows same-origin iframe embedding and blob adapter UI-parser workers.
 - `rewrite_location_header`
   - Rewrite upstream root-relative or upstream-origin Location headers under mount_prefix.
 - `_cache_control_for_path`
@@ -38305,13 +38305,18 @@ Module docstring:
 Imports:
 - `__future__`
 - `argparse`
+- `concurrent.futures`
+- `contextlib`
 - `dataclasses`
+- `http.client`
 - `json`
 - `logging`
 - `os`
 - `pathlib`
+- `re`
 - `stat`
 - `sys`
+- `threading`
 - `time`
 - `typing`
 - `urllib.error`
@@ -38325,18 +38330,29 @@ Classes:
   - methods: render_markdown
 - `PaperclipClient`
   - Minimal stdlib JSON HTTP client for local Paperclip API.
-  - methods: __init__, request, get, post, patch, put
+  - methods: __init__, request, get, post, patch, put, batch_get_skill_files
 
 Functions:
 - `_configure_logging`
 - `_validate_loopback_url`
 - `_validate_workspace_dir`
+- `_build_catalog_tagline`
+- `load_rwb_catalog_skill_specs`
+  - Load all builtin RWB capability-module Skills offline (no 18088 HTTP dependency).
+- `build_all_rwb_skill_specs`
+  - Merge the 6 core `rwb-*` MCP/PIT Skills with all offline RWB capability-module Skills.
 - `_write_text_idempotent`
 - `_provision_workspace`
 - `_resolve_company`
 - `_list_active_agents`
+- `_ensure_antigravity_adapter`
+- `_verify_adapter_env`
 - `_verify_claude_local_env`
+- `_agent_is_clean_claude`
+- `_agent_is_clean_antigravity`
 - `_agent_needs_adapter_upgrade`
+- `_preserved_adapter_fields`
+- `_resolve_antigravity_model_for_agent`
 - `_upgrade_and_resume_agents`
 - `_ensure_skills`
 - `_sync_agent_skills`

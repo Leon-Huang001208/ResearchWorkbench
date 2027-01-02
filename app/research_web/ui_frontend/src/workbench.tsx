@@ -1500,7 +1500,10 @@ function Workbench({
         <UndoToastHost items={undoToasts} onDismiss={handleDismissUndoToast} />
       ) : null}
       <MemoHarnessBridgeWidget />
-      {!institute && rail.page !== 'institute' ? (
+      {!institute &&
+      rail.page !== 'institute' &&
+      typeof window !== 'undefined' &&
+      /^https?:$/i.test(window.location?.protocol || '') ? (
         <Suspense fallback={null}>
           <LazyAgentHudRail
             onOpenWarRoom={() => {

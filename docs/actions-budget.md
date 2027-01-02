@@ -1,6 +1,6 @@
 # GitHub Actions 免费额度治理
 
-> **2027-01-01**：登记 Vibe Batch 1（4 项）、Batch 2（3 项）、自进化实证台（3 项）、Agent HUD & F5 K线标注（`test_agent_hud.py`、`test_kline_annotator.py`）及 `test_architecture_topology.py`（403→416），不改拓扑或时限。
+> **2027-01-01**：登记 Vibe Batch 1/2（7 项）、自进化台（3 项）、HUD/K线/架构（3 项）及研究所/Paperclip（3 项，403→419），不改拓扑或时限。
 
 > **2026-12-27~31**：登记 DataHub/RSI（364→367）及 RSI W1–11/600Q 30 项（389→403），不改拓扑或时限。
 

@@ -519,13 +519,13 @@ export function AgentHudRail({ fetchJson, onOpenWarRoom, onNavigate }: AgentHudR
           method: 'GET',
           signal: ctrl.signal,
         });
-        if (ctrl.signal.aborted) return;
+        if (ctrl.signal.aborted || typeof window === 'undefined') return;
         setSnapshot(normalizeHudSnapshot(data));
       } catch (err) {
-        if (ctrl.signal.aborted) return;
+        if (ctrl.signal.aborted || typeof window === 'undefined') return;
         setErrorMsg(err instanceof Error ? err.message : '无法加载投研 HUD 状态');
       } finally {
-        if (!ctrl.signal.aborted) {
+        if (!ctrl.signal.aborted && typeof window !== 'undefined') {
           setLoading(false);
           setRefreshing(false);
         }
